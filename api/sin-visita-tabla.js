@@ -94,7 +94,11 @@ function tarjetaGrupo({ rutas, desde, hasta, tipo, actualizado }) {
   const conObj = rutas.filter((r) => r.objetivo);
   const objTotal = conObj.reduce((s, r) => s + r.objetivo, 0);
   const visTotal = conObj.reduce((s, r) => s + Math.max(r.objetivo - r.total, 0), 0);
-  const subRuta = (r) => (r.objetivo ? `${corta(r.nombre, 12)} · ${Math.max(r.objetivo - r.total, 0)} de ${r.objetivo}` : corta(r.nombre, 20));
+  // Ruta que en este corte NO se pudo leer: se queda con su dato anterior y se marca la hora de ese dato
+  const viejo = (r) => actualizado && r.actualizado_en && Date.parse(actualizado) - Date.parse(r.actualizado_en) > 10 * 60000;
+  const subRuta = (r) => (viejo(r)
+    ? `⚠ dato de ${horaMX(r.actualizado_en)}`
+    : r.objetivo ? `${corta(r.nombre, 12)} · ${Math.max(r.objetivo - r.total, 0)} de ${r.objetivo}` : corta(r.nombre, 20));
   return marco('SIN VISITA', C.ambar,
     h('div', { fontSize: 56, fontWeight: 800, marginTop: 22, height: 70 }, 'Clientes sin visita'),
     h('div', { fontSize: 27, color: C.gris, marginTop: 6, height: 40 },
@@ -122,7 +126,7 @@ function tarjetaGrupo({ rutas, desde, hasta, tipo, actualizado }) {
       },
         h('div', { width: 300, flexDirection: 'column' },
           h('div', { fontSize: 32, fontWeight: 800 }, r.ruta),
-          h('div', { fontSize: 22, color: C.gris }, subRuta(r)),
+          h('div', { fontSize: 22, color: viejo(r) ? C.ambar : C.gris }, subRuta(r)),
         ),
         h('div', { flex: 1, height: 22, borderRadius: 11, background: 'rgba(255,255,255,0.08)' },
           r.total ? h('div', { width: `${Math.max(4, Math.round((r.total / max) * 100))}%`, height: 22, borderRadius: 11, background: C.rojo }) : null,
@@ -257,7 +261,7 @@ export default async function handler(req) {
   const opciones = (alto) => ({ width: 1080, height: alto, ...(fuentesOk.length ? { fonts: fuentesOk } : {}), headers: { 'Cache-Control': 'no-store' } });
 
   if (ruta === 'GRUPO') {
-    const rutas = filas.map((f) => ({ ruta: f.ruta, nombre: nombreDe(f.ruta), total: Array.isArray(f.clientes) ? f.clientes.length : (f.total || 0), objetivo: objetivos[f.ruta] ?? null }));
+    const rutas = filas.map((f) => ({ ruta: f.ruta, nombre: nombreDe(f.ruta), total: Array.isArray(f.clientes) ? f.clientes.length : (f.total || 0), objetivo: objetivos[f.ruta] ?? null, actualizado_en: f.actualizado_en }));
     return new ImageResponse(tarjetaGrupo({ rutas, desde, hasta, tipo, actualizado }), opciones(altoGrupo(rutas.length)));
   }
   const clientes = Array.isArray(filas[0].clientes) ? filas[0].clientes : [];
