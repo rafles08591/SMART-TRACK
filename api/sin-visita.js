@@ -95,7 +95,8 @@ async function armarMensajes({ tipo, desde, hasta, rutas, errores, vendedores, u
   const imgGrupo = await urlTabla('GRUPO');
   const mensajes = [{
     numero: GRUPO, texto: G.join('\n'), mencionados: [...new Set(mencionados)],
-    ...(imgGrupo ? { imagen: imgGrupo, caption: G.slice(0, 2).join('\n') } : {}),
+    // En el pie de la imagen también va el aviso de rutas sin dato (la imagen solo muestra las que sí se leyeron)
+    ...(imgGrupo ? { imagen: imgGrupo, caption: [...G.slice(0, 2), ...(conError ? [G[2], ...G.filter((l) => l.startsWith('⚠️ *'))] : [])].filter(Boolean).join('\n') } : {}),
   }];
 
   // ── Cada vendedor: su lista ──
@@ -194,14 +195,15 @@ export default async function handler(req) {
     const k = claveRuta(r);
     if (k) rutas[k] = (Array.isArray(lista) ? lista : []).map(cliente).filter((c) => c.cliente || c.nombre);
   }
-  // Si el reporte de una ruta no trajo nada es porque no tiene clientes pendientes (PowerStreet
-  // lo muestra vacío): se toma como 0 en lugar de error.
-  for (const r of Object.keys(b.errores || {})) {
-    const k = claveRuta(r);
-    if (k && !rutas[k]) rutas[k] = [];
-  }
+  // Rutas que el robot NO pudo leer: se quedan como "sin dato" (⚠️), NO como "completa".
+  // (Antes se tomaban como 0 clientes y una ruta con pendientes salía como completa.) El reporte vacío
+  // de verdad (vendedor que ya terminó) el robot ya lo manda como lista vacía, no como error.
   const errores = {};
-  if (!Object.keys(rutas).length) return json({ error: 'sin rutas' }, 400);
+  for (const [r, msg] of Object.entries(b.errores || {})) {
+    const k = claveRuta(r);
+    if (k && !rutas[k]) errores[k] = String(msg || 'no se pudo leer').slice(0, 120);
+  }
+  if (!Object.keys(rutas).length && !Object.keys(errores).length) return json({ error: 'sin rutas' }, 400);
 
   // El objetivo se toma UNA vez al día (7:30, antes de que visiten). Si ya está, no se pisa (más tarde
   // la lista sale más corta porque ya visitaron, y el "visitó X de N" quedaría mal) ni se vuelve a mandar.
