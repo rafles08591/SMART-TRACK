@@ -322,6 +322,9 @@ export default function SinVisitaPwstView({ rol, puesto, rutaPropia }) {
                     <div style={{ fontSize: 11.5, color: T.muted }}>
                       {nombreRuta(f.ruta)}
                       {pestana === "dia" && vista.objetivos[f.ruta] ? ` · visitó ${Math.max(vista.objetivos[f.ruta] - clientes.length, 0)} de ${vista.objetivos[f.ruta]}` : ""}
+                      {vista.actualizado && f.actualizado_en && Date.parse(vista.actualizado) - Date.parse(f.actualizado_en) > 10 * 60000 && (
+                        <span style={{ color: T.primary }}> · ⚠ dato de {horaCorta(f.actualizado_en)} (en el último corte no se pudo leer)</span>
+                      )}
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
