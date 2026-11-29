@@ -232,6 +232,119 @@ async function avisar(pedido) {
   } catch { /* el pedido ya quedó guardado; el aviso es extra */ }
 }
 
+// ---------- invitación oficial (plantilla con botón al catálogo)
+async function enviarInvitacion(tel, nombreCompleto) {
+  if (!WA_TOKEN) return { ok: false, error: 'Falta la variable WHATSAPP_TOKEN en Vercel.' };
+  const nombre = String(nombreCompleto || 'cliente').split(/\s+/).slice(0, 3).join(' ');
+  const r = await fetch(`https://graph.facebook.com/v22.0/${WA_PHONE_ID}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp', to: tel, type: 'template',
+      template: { name: PLANTILLA, language: { code: 'es_MX' }, components: [
+        { type: 'header', parameters: [{ type: 'image', image: { link: PLANTILLA_IMG } }] },
+        { type: 'body', parameters: [{ type: 'text', parameter_name: 'customer_name', text: nombre }] },
+        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: `${tel}.${await firma(tel)}` }] },
+      ] },
+    }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { ok: false, error: 'WhatsApp no lo aceptó: ' + (j?.error?.error_data?.details || j?.error?.message || r.status) };
+  await rest(`clientes_otc?telefono=eq.${tel}`, { method: 'PATCH', body: JSON.stringify({ invitado_en: new Date().toISOString() }) }).catch(() => {});
+  return { ok: true, id: j?.messages?.[0]?.id || null };
+}
+
+// ---------- consulta pública: cualquiera (sin sesión) revisa si un cliente ya está en OTC, lo da de alta o lo corrige.
+// Candados porque no hay sesión:
+//  · solo se buscan por CÓDIGO de cliente que exista en la base de JMD (clientes_ruta); ruta, nombre y día salen de ahí
+//  · el teléfono registrado se muestra oculto (solo los últimos 4)
+//  · para corregir o reenviar hay que escribir el teléfono que YA tiene registrado
+//  · máximo ALTAS_PUBLICAS_HORA altas por hora desde esta pantalla
+const ALTAS_PUBLICAS_HORA = Number(process.env.OTC_ALTAS_PUBLICAS_HORA || 40);
+const codigoVariantes = (c) => {
+  const t = String(c || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!/^[0-9A-Z-]{4,20}$/.test(t)) return [];
+  const sinCeros = t.replace(/^0+/, '');
+  return [...new Set([t, sinCeros, sinCeros.padStart(10, '0')].filter(Boolean))];
+};
+const enLista = (arr) => `in.(${arr.map((v) => `"${v}"`).join(',')})`;
+const telOculto = (t) => (t ? `•••• ${String(t).slice(-4)}` : '');
+async function buscarPorCodigo(codigo) {
+  const v = codigoVariantes(codigo);
+  if (!v.length) return { error: 'Escribe un código de cliente válido.' };
+  const [ruta] = await rest(`clientes_ruta?codigo_cliente=${enLista(v)}&select=codigo_cliente,nombre,ruta,dia&limit=1`);
+  const [otc] = await rest(`clientes_otc?codigo_cliente=${enLista(v)}&select=*&limit=1`);
+  return { ruta, otc };
+}
+function vistaOtc(c) {
+  return c ? { nombre: c.nombre || '', ruta: normRuta(c.ruta), codigo: c.codigo_cliente || '', dia: c.dia_visita || '', tel: telOculto(c.telefono),
+    activo: c.activo !== false, baja: c.whatsapp_baja ? String(c.whatsapp_baja).slice(0, 10) : null, invitado: c.invitado_en || null } : null;
+}
+async function consultaPublica(req, accion, d) {
+  const { ruta, otc, error } = await buscarPorCodigo(d.codigo);
+  if (error) return [{ error }, 400];
+  const base = ruta ? { nombre: ruta.nombre || '', ruta: normRuta(ruta.ruta), dia: ruta.dia ? normDia(ruta.dia) : '', codigo: ruta.codigo_cliente } : null;
+
+  if (accion === 'consulta_publica') return [{ cliente: base, otc: vistaOtc(otc) }];
+
+  if (req.method !== 'POST') return [{ error: 'método no permitido' }, 405];
+
+  if (accion === 'alta_publica') {
+    if (!base) return [{ error: 'Ese código no está en la base de clientes de JMD.' }, 404];
+    if (otc) return [{ error: 'Este cliente ya está dado de alta.', otc: vistaOtc(otc) }, 409];
+    const tel = normTel(d.telefono);
+    if (tel.length !== 12) return [{ error: 'El teléfono debe tener 10 dígitos.' }, 400];
+    const [ya] = await rest(`clientes_otc?telefono=eq.${tel}&select=ruta,codigo_cliente&limit=1`);
+    if (ya) return [{ error: `Ese teléfono ya es de otro cliente (${normRuta(ya.ruta)}${ya.codigo_cliente ? ` #${ya.codigo_cliente}` : ''}).` }, 409];
+    const hace1h = new Date(Date.now() - 3600e3).toISOString();
+    const recientes = await rest(`clientes_otc?origen=eq.publico&creado_en=gte.${hace1h}&select=telefono`)
+      .catch(() => rest(`clientes_otc?creado_por=is.null&creado_en=gte.${hace1h}&select=telefono`).catch(() => []));
+    if (recientes.length >= ALTAS_PUBLICAS_HORA) return [{ error: 'Se alcanzó el límite de altas por hora desde esta pantalla. Inténtalo más tarde o entra a SMART-TRACK.' }, 429];
+    const fila = { telefono: tel, ruta: base.ruta, codigo_cliente: base.codigo, nombre: base.nombre, dia_visita: base.dia || null,
+      activo: true, actualizado_en: new Date().toISOString() };
+    try {
+      await rest('clientes_otc', { method: 'POST', body: JSON.stringify({ ...fila, origen: 'publico' }) });
+    } catch (e) {
+      if (!/origen/i.test(String(e.message))) throw e; // la columna origen aún no existe → se guarda sin ella
+      await rest('clientes_otc', { method: 'POST', body: JSON.stringify(fila) });
+    }
+    const env = d.invitar === false ? { ok: false, error: null } : await enviarInvitacion(tel, base.nombre);
+    const [nuevo] = await rest(`clientes_otc?telefono=eq.${tel}&select=*`);
+    return [{ ok: true, otc: vistaOtc(nuevo), enviado: env.ok, error_envio: env.error }];
+  }
+
+  // corregir / reenviar: hay que saber el teléfono que ya tiene
+  if (!otc) return [{ error: 'Este cliente todavía no está dado de alta.' }, 404];
+  const actual = normTel(d.telefono_actual);
+  if (actual !== otc.telefono) return [{ error: 'El teléfono actual no coincide con el registrado. Pídeselo al cliente o pide el cambio a tu supervisor.' }, 403];
+
+  if (accion === 'reenviar_publico') {
+    if (otc.whatsapp_baja) return [{ error: 'Este cliente pidió NO recibir promociones por WhatsApp. Si quiere volver, que escriba ALTA.' }, 409];
+    if (otc.invitado_en && Date.now() - new Date(otc.invitado_en).getTime() < 2 * 60 * 1000) return [{ error: 'Ya se le mandó hace menos de 2 minutos.' }, 429];
+    const env = await enviarInvitacion(otc.telefono, otc.nombre);
+    return env.ok ? [{ ok: true, enviado: true }] : [{ error: env.error }, 502];
+  }
+
+  // modificar_publico: nombre y/o teléfono nuevo
+  const cambios = { actualizado_en: new Date().toISOString() };
+  const nombre = String(d.nombre || '').trim().slice(0, 80);
+  if (nombre && nombre !== otc.nombre) cambios.nombre = nombre;
+  const nuevoTel = d.telefono_nuevo ? normTel(d.telefono_nuevo) : '';
+  if (nuevoTel && nuevoTel !== otc.telefono) {
+    if (nuevoTel.length !== 12) return [{ error: 'El teléfono nuevo debe tener 10 dígitos.' }, 400];
+    const [ya] = await rest(`clientes_otc?telefono=eq.${nuevoTel}&select=ruta,codigo_cliente&limit=1`);
+    if (ya) return [{ error: `Ese teléfono ya es de otro cliente (${normRuta(ya.ruta)}${ya.codigo_cliente ? ` #${ya.codigo_cliente}` : ''}).` }, 409];
+    cambios.telefono = nuevoTel;
+    cambios.invitado_en = null;
+  }
+  if (Object.keys(cambios).length === 1) return [{ ok: true, sinCambios: true, otc: vistaOtc(otc) }];
+  const [act] = await rest(`clientes_otc?telefono=eq.${otc.telefono}`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(cambios) });
+  let env = { ok: false, error: null };
+  if (cambios.telefono && d.invitar !== false && !act?.whatsapp_baja) env = await enviarInvitacion(cambios.telefono, act?.nombre);
+  const [fin] = await rest(`clientes_otc?telefono=eq.${act?.telefono || otc.telefono}&select=*`);
+  return [{ ok: true, otc: vistaOtc(fin), enviado: env.ok, error_envio: env.error }];
+}
+
 export default async function handler(req) {
   const url = new URL(req.url);
   if (req.method === 'OPTIONS') return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'GET,POST' } });
@@ -345,23 +458,14 @@ export default async function handler(req) {
       if (cli.invitado_en && Date.now() - new Date(cli.invitado_en).getTime() < 2 * 60 * 1000) {
         return json({ error: 'Ya se le mandó hace menos de 2 minutos. Espera un poco antes de reenviar.' }, 429);
       }
-      const nombre = String(cli.nombre || 'cliente').split(/\s+/).slice(0, 3).join(' ');
-      const r = await fetch(`https://graph.facebook.com/v22.0/${WA_PHONE_ID}/messages`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp', to: tel, type: 'template',
-          template: { name: PLANTILLA, language: { code: 'es_MX' }, components: [
-            { type: 'header', parameters: [{ type: 'image', image: { link: PLANTILLA_IMG } }] },
-            { type: 'body', parameters: [{ type: 'text', parameter_name: 'customer_name', text: nombre }] },
-            { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: `${tel}.${await firma(tel)}` }] },
-          ] },
-        }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) return json({ error: 'WhatsApp no lo aceptó: ' + (j?.error?.error_data?.details || j?.error?.message || r.status) }, 502);
-      await rest(`clientes_otc?telefono=eq.${tel}`, { method: 'PATCH', body: JSON.stringify({ invitado_en: new Date().toISOString() }) }).catch(() => {});
-      return json({ ok: true, id: j?.messages?.[0]?.id || null });
+      const env = await enviarInvitacion(tel, cli.nombre);
+      if (!env.ok) return json({ error: env.error }, 502);
+      return json({ ok: true, id: env.id });
+    }
+
+    // ============ CONSULTA PÚBLICA (pantalla de inicio, sin iniciar sesión) ============
+    if (accion === 'consulta_publica' || accion === 'alta_publica' || accion === 'modificar_publico' || accion === 'reenviar_publico') {
+      return json(...(await consultaPublica(req, accion, req.method === 'GET' ? Object.fromEntries(url.searchParams) : body)));
     }
 
     // ======================= BOT =======================
