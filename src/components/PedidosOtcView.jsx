@@ -261,6 +261,7 @@ function ClientesOtc({ rutaFija, puedeImportar }) {
   const [cargando, setCargando] = useState(true);
   const [estado, setEstado] = useState("");
   const [buscar, setBuscar] = useState("");
+  const [soloBaja, setSoloBaja] = useState(false); // clientes que pidieron no recibir WhatsApp
   const [filtroRuta, setFiltroRuta] = useState("todas");
   const [editando, setEditando] = useState(null); // {} = nuevo, cliente = editar
   const esVendedor = !!rutaFija;
@@ -303,6 +304,9 @@ function ClientesOtc({ rutaFija, puedeImportar }) {
       const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" });
       const nuevos = leerClientes(filas);
       if (!nuevos.length) throw new Error("No encontré teléfonos válidos (10 dígitos).");
+      // Los que se dieron de baja de WhatsApp se quedan sin invitación aunque vengan en el Excel
+      const bajas = new Set(clientes.filter((c) => c.whatsapp_baja).map((c) => c.telefono));
+      for (const n of nuevos) if (bajas.has(n.telefono)) n.activo = false;
       setEstado(`Guardando ${nuevos.length} clientes…`);
       for (let i = 0; i < nuevos.length; i += 500) {
         const { error } = await supabase.from("clientes_otc").upsert(nuevos.slice(i, i + 500), { onConflict: "telefono" });
@@ -325,8 +329,9 @@ function ClientesOtc({ rutaFija, puedeImportar }) {
   }
 
   const q = sinAcento(buscar);
-  const visibles = clientes.filter((c) => (rutaFija || filtroRuta === "todas" || c.ruta === filtroRuta) && (!q || sinAcento(`${c.nombre} ${c.codigo_cliente} ${c.telefono} ${c.ruta}`).includes(q)));
-  const porDia = DIAS.map((d) => [d, visibles.filter((c) => c.activo && normDia(c.dia_visita) === d).length]);
+  const visibles = clientes.filter((c) => (rutaFija || filtroRuta === "todas" || c.ruta === filtroRuta) && (!soloBaja || c.whatsapp_baja) && (!q || sinAcento(`${c.nombre} ${c.codigo_cliente} ${c.telefono} ${c.ruta}`).includes(q)));
+  const nBaja = clientes.filter((c) => c.whatsapp_baja && (rutaFija || filtroRuta === "todas" || c.ruta === filtroRuta)).length;
+  const porDia = DIAS.map((d) => [d, visibles.filter((c) => c.activo && !c.whatsapp_baja && normDia(c.dia_visita) === d).length]);
 
   return (
     <div>
@@ -366,6 +371,11 @@ function ClientesOtc({ rutaFija, puedeImportar }) {
           ))}
         </div>
       )}
+      {nBaja > 0 && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+          <Pill activo={soloBaja} onClick={() => setSoloBaja((v) => !v)} color="#f87171">🚫 Se dieron de baja de WhatsApp ({nBaja})</Pill>
+        </div>
+      )}
       <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar nombre, código o teléfono…"
         style={{ width: "100%", boxSizing: "border-box", padding: "8px 10px", fontSize: 13, marginBottom: 10 }} />
       {cargando ? <div style={{ color: "#9AA7BD", fontSize: 13 }}>Cargando…</div> : !visibles.length ? (
@@ -373,15 +383,20 @@ function ClientesOtc({ rutaFija, puedeImportar }) {
       ) : (
         <>
           {visibles.slice(0, 300).map((c) => (
-            <div key={c.telefono} className="card" style={{ padding: 10, marginBottom: 8, display: "flex", gap: 10, alignItems: "center", opacity: c.activo ? 1 : 0.5 }}>
+            <div key={c.telefono} className="card" style={{ padding: 10, marginBottom: 8, display: "flex", gap: 10, alignItems: "center", opacity: c.activo && !c.whatsapp_baja ? 1 : 0.5 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 700, color: "#E8EDF5", fontSize: 14 }}>{c.nombre || "Sin nombre"}</div>
                 <div style={{ fontSize: 12, color: "#9AA7BD" }}>
                   {[!rutaFija && c.ruta, c.codigo_cliente && `#${c.codigo_cliente}`, c.telefono.slice(2), c.dia_visita && c.dia_visita.toLowerCase()].filter(Boolean).join(" · ")}
                 </div>
                 {c.invitado_en && <div style={{ fontSize: 11, color: "#64748b" }}>📩 invitado {new Date(c.invitado_en).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}</div>}
+                {c.whatsapp_baja ? (
+                  <div style={{ fontSize: 11, color: "#f87171" }}>🚫 pidió no recibir WhatsApp · {new Date(c.whatsapp_baja).toLocaleDateString("es-MX", { day: "numeric", month: "short" })} (vuelve si escribe ALTA)</div>
+                ) : c.no_interesa_en ? (
+                  <div style={{ fontSize: 11, color: "#f59e0b" }}>🙅 tocó "No me interesa" · {new Date(c.no_interesa_en).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}</div>
+                ) : null}
               </div>
-              <span title={c.activo ? "Recibe la invitación" : "No recibe la invitación"}>{c.activo ? "🟢" : "⚪"}</span>
+              <span title={c.whatsapp_baja ? "Se dio de baja de WhatsApp" : c.activo ? "Recibe la invitación" : "No recibe la invitación"}>{c.whatsapp_baja ? "🚫" : c.activo ? "🟢" : "⚪"}</span>
               <button className="btn-ghost" style={{ fontSize: 12 }} title="Mandarle el WhatsApp oficial con el catálogo" disabled={enviando === c.telefono} onClick={() => reenviar(c)}>{enviando === c.telefono ? "…" : "📩"}</button>
               {puedeEditar(c) && (
                 <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => { setEditando(c); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
