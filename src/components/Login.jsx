@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { usePedidosOtcNuevos } from "./avisoPedidosOtc";
+import ConsultaOtcPublica from "./ConsultaOtcPublica";
 
 const USER_EMAIL_MAP = {
   "RUTA J201": "j201@smarttrack.local",
@@ -86,6 +87,7 @@ export default function Login({ onLogin }) {
   }, []);
 
   const [step, setStep] = useState("root");
+  const [consultaOtc, setConsultaOtc] = useState(false);
   // aviso de pedidos OTC sin surtir (se ve antes de entrar)
   const { total: otcNuevos, porRuta: otcPorRuta } = usePedidosOtcNuevos(null);
   const [origin, setOrigin] = useState("root");
@@ -457,6 +459,7 @@ export default function Login({ onLogin }) {
         }
         .otc-aviso { animation: otcFlash 0.8s ease-in-out infinite; }
       `}</style>
+      {consultaOtc && <ConsultaOtcPublica onCerrar={() => setConsultaOtc(false)} />}
 
       <div style={{
         position: "absolute", top: -150, left: -110,
@@ -593,6 +596,19 @@ export default function Login({ onLogin }) {
                   <MapPin size={16} /> Merch
                 </button>
               </div>
+
+              <button
+                className="card-btn"
+                onClick={() => setConsultaOtc(true)}
+                style={{
+                  width: "100%", marginTop: 10, borderRadius: 16, padding: "13px 0",
+                  background: "transparent", border: `1.5px solid ${COLOR.emerald}`,
+                  color: COLOR.emerald, fontWeight: 600, cursor: "pointer",
+                  display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+                }}
+              >
+                🔎 ¿Cliente en programa OTC? · Consultar / dar de alta
+              </button>
             </div>
           )}
 
