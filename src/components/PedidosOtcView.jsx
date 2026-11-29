@@ -163,7 +163,7 @@ export function minutosParaCorregir(c, uid) {
 }
 
 // Formulario de alta / edición de un cliente. El teléfono es con lo que el cliente se identifica en el catálogo.
-function FormCliente({ inicial, rutaFija, esVendedor, uid, onGuardado, onCerrar }) {
+function FormCliente({ inicial, rutaFija, esVendedor, uid, onGuardado, onCerrar, onEditarExistente, puedeEditarOtro }) {
   const original = inicial?.telefono || null;
   const [c, setC] = useState({
     ruta: rutaFija || inicial?.ruta || "J201", codigo_cliente: inicial?.codigo_cliente || "", nombre: inicial?.nombre || "",
@@ -174,6 +174,59 @@ function FormCliente({ inicial, rutaFija, esVendedor, uid, onGuardado, onCerrar 
   const [invitar, setInvitar] = useState(true); // al dar de alta, mandarle la invitación con el catálogo
   const quedan = original && esVendedor ? minutosParaCorregir(inicial, uid) : null;
   const set = (k, v) => setC((x) => ({ ...x, [k]: v }));
+  // Como en Facturación: con el CÓDIGO DE CLIENTE se busca en clientes_ruta y se llenan solos
+  // ruta, nombre y día de visita (solo hay que capturar código y teléfono).
+  const [encontrado, setEncontrado] = useState(null); // { nombre, ruta, dia } | false (no está) | null (sin buscar)
+  useEffect(() => {
+    const t0 = String(c.codigo_cliente || "").trim().toUpperCase().replace(/\s+/g, "");
+    if (t0.length < 4) { setEncontrado(null); return undefined; }
+    // Al abrir un cliente que ya existe no se le cambian sus datos (solo si le cambian el código)
+    if (original && t0 === String(inicial?.codigo_cliente || "").trim().toUpperCase().replace(/\s+/g, "")) return undefined;
+    let vivo = true;
+    const id = setTimeout(async () => {
+      const sinCeros = t0.replace(/^0+/, "");
+      const variantes = [...new Set([t0, sinCeros, sinCeros.padStart(10, "0")].filter(Boolean))];
+      const { data, error } = await supabase.from("clientes_ruta").select("codigo_cliente, nombre, ruta, dia").in("codigo_cliente", variantes).limit(5);
+      if (!vivo) return;
+      if (error || !data?.length) { setEncontrado(false); return; }
+      const m = (rutaFija && data.find((x) => normRuta(x.ruta) === normRuta(rutaFija))) || data[0];
+      const r = { nombre: m.nombre || "", ruta: normRuta(m.ruta), dia: m.dia ? normDia(m.dia) : "", codigo: m.codigo_cliente };
+      setEncontrado(r);
+      setC((x) => ({
+        ...x,
+        nombre: r.nombre || x.nombre,
+        ruta: rutaFija ? x.ruta : (RUTAS.includes(r.ruta) ? r.ruta : x.ruta),
+        dia_visita: DIAS.includes(r.dia) ? r.dia : x.dia_visita,
+      }));
+    }, 350);
+    return () => { vivo = false; clearTimeout(id); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.codigo_cliente]);
+  // ¿Ya está dado de alta? (mismo código de cliente o mismo teléfono) → aviso con opción de editarlo
+  const [yaExiste, setYaExiste] = useState(null);
+  useEffect(() => {
+    if (original) return undefined;
+    const cod = String(c.codigo_cliente || "").trim().toUpperCase().replace(/\s+/g, "");
+    const tel = normTel(c.telefono);
+    if (cod.length < 4 && tel.length !== 12) { setYaExiste(null); return undefined; }
+    let vivo = true;
+    const id = setTimeout(async () => {
+      const sinCeros = cod.replace(/^0+/, "");
+      const variantes = cod.length >= 4 ? [...new Set([cod, sinCeros, sinCeros.padStart(10, "0")].filter(Boolean))] : [];
+      let fila = null;
+      if (variantes.length) {
+        const { data } = await supabase.from("clientes_otc").select("*").in("codigo_cliente", variantes).limit(1);
+        fila = data?.[0] || null;
+      }
+      if (!fila && tel.length === 12) {
+        const { data } = await supabase.from("clientes_otc").select("*").eq("telefono", tel).limit(1);
+        fila = data?.[0] || null;
+      }
+      if (vivo) setYaExiste(fila);
+    }, 400);
+    return () => { vivo = false; clearTimeout(id); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.codigo_cliente, c.telefono]);
   const inp = { width: "100%", boxSizing: "border-box", padding: "9px 10px", fontSize: 14 };
   const lab = { display: "block", fontSize: 12, color: "#9AA7BD", margin: "10px 0 4px" };
 
@@ -181,6 +234,7 @@ function FormCliente({ inicial, rutaFija, esVendedor, uid, onGuardado, onCerrar 
     const telefono = normTel(c.telefono);
     if (telefono.length !== 12) return setEstado("⚠️ El teléfono debe ser de 10 dígitos.");
     if (!c.nombre.trim()) return setEstado("⚠️ Falta el nombre del cliente.");
+    if (!original && yaExiste) return setEstado("⚠️ Ese cliente ya está dado de alta: usa «Revisar / corregir ese cliente» de arriba.");
     if (original && esVendedor && !minutosParaCorregir(inicial, uid)) return setEstado("⚠️ Ya pasaron los 10 minutos para corregirlo. Pide a tu supervisor el cambio.");
     setOcupado(true); setEstado("Guardando…");
     try {
@@ -222,17 +276,42 @@ function FormCliente({ inicial, rutaFija, esVendedor, uid, onGuardado, onCerrar 
         <button onClick={onCerrar} style={{ background: "none", border: "none", color: "#9AA7BD", fontSize: 18, cursor: "pointer" }}>✕</button>
       </div>
       {quedan != null && <div style={{ fontSize: 12.5, color: "#f59e0b", marginTop: 6 }}>⏱️ Te quedan {quedan} min para corregirlo. Después ya no se puede editar.</div>}
+      {original && <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 6, textAlign: "left" }}>Confirma el nombre o cámbialo, y si cambió de número escribe el nuevo teléfono. Luego «Guardar cambios».</div>}
+      <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ flex: 1 }}><label style={lab}>Código de cliente</label><input style={inp} value={c.codigo_cliente} onChange={(e) => set("codigo_cliente", e.target.value)} placeholder="Ej. 0010164838" autoFocus={!original} /></div>
+        <div style={{ flex: 1 }}><label style={lab}>Teléfono WhatsApp (10 dígitos) *</label><input style={inp} inputMode="tel" value={c.telefono} onChange={(e) => set("telefono", e.target.value)} placeholder="3221234567" /></div>
+      </div>
+      {!original && yaExiste && (
+        <div style={{ marginTop: 10, padding: "10px 12px", borderRadius: 10, border: "1px solid #f59e0b88", background: "#f59e0b14", textAlign: "left" }}>
+          <div style={{ fontSize: 13, color: "#f59e0b", fontWeight: 700 }}>⚠️ Este cliente ya está dado de alta</div>
+          <div style={{ fontSize: 12.5, color: "#E8EDF5", marginTop: 4 }}>
+            {yaExiste.nombre || "Sin nombre"} · {yaExiste.ruta || "sin ruta"}{yaExiste.codigo_cliente ? ` · #${yaExiste.codigo_cliente}` : ""} · tel {String(yaExiste.telefono || "").slice(2)}
+            {yaExiste.dia_visita ? ` · ${String(yaExiste.dia_visita).toLowerCase()}` : ""}
+          </div>
+          {puedeEditarOtro?.(yaExiste) ? (
+            <button className="btn-ghost" style={{ fontSize: 12.5, marginTop: 8 }} onClick={() => onEditarExistente?.(yaExiste)}>
+              ✏️ Revisar / corregir ese cliente (confirmar nombre o cambiar teléfono)
+            </button>
+          ) : (
+            <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 6 }}>Si hay que cambiar su nombre o teléfono, pídeselo a tu supervisor.</div>
+          )}
+        </div>
+      )}
+      {encontrado ? (
+        <div style={{ fontSize: 12, color: "#3DDC97", marginTop: 6, textAlign: "left" }}>
+          ✓ Encontrado: {encontrado.nombre} · {encontrado.ruta}{encontrado.dia ? ` · ${encontrado.dia.toLowerCase()}` : ""} — ya se llenaron ruta, nombre y día.
+          {rutaFija && encontrado.ruta && encontrado.ruta !== normRuta(rutaFija) ? <span style={{ color: "#f59e0b" }}> Ojo: en la base es de la {encontrado.ruta}, no de tu ruta.</span> : null}
+        </div>
+      ) : encontrado === false ? (
+        <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 6, textAlign: "left" }}>No encontré ese código en la base de clientes: escribe el nombre y elige ruta y día a mano.</div>
+      ) : null}
       <div style={{ display: "flex", gap: 8 }}>
         <div style={{ flex: 1 }}><label style={lab}>Ruta</label>
           {rutaFija ? <input style={inp} value={normRuta(rutaFija)} disabled />
             : <select style={inp} value={normRuta(c.ruta)} onChange={(e) => set("ruta", e.target.value)}>{RUTAS.map((r) => <option key={r}>{r}</option>)}</select>}
         </div>
-        <div style={{ flex: 1 }}><label style={lab}>Código de cliente</label><input style={inp} value={c.codigo_cliente} onChange={(e) => set("codigo_cliente", e.target.value)} placeholder="123456" /></div>
-      </div>
-      <label style={lab}>Nombre del cliente / negocio *</label>
-      <input style={inp} value={c.nombre} onChange={(e) => set("nombre", e.target.value)} placeholder="Abarrotes Lupita" />
-      <div style={{ display: "flex", gap: 8 }}>
-        <div style={{ flex: 1.3 }}><label style={lab}>Teléfono WhatsApp (10 dígitos) *</label><input style={inp} inputMode="tel" value={c.telefono} onChange={(e) => set("telefono", e.target.value)} placeholder="3221234567" /></div>
+        <div style={{ flex: 2 }}><label style={lab}>Nombre del cliente / negocio *</label>
+          <input style={inp} value={c.nombre} onChange={(e) => set("nombre", e.target.value)} placeholder="Se llena solo con el código" /></div>
         <div style={{ flex: 1 }}><label style={lab}>Día de visita</label>
           <select style={inp} value={c.dia_visita} onChange={(e) => set("dia_visita", e.target.value)}>
             <option value="">—</option>{DIAS.map((d) => <option key={d}>{d}</option>)}
@@ -247,7 +326,7 @@ function FormCliente({ inicial, rutaFija, esVendedor, uid, onGuardado, onCerrar 
         </label>
       )}
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 14 }}>
-        <button onClick={guardar} disabled={ocupado} style={{ padding: "10px 22px", borderRadius: 12, border: "none", fontWeight: 800, background: "#22c55e", color: "#04130a", opacity: ocupado ? 0.5 : 1, cursor: "pointer" }}>Guardar</button>
+        <button onClick={guardar} disabled={ocupado || (!original && !!yaExiste)} style={{ padding: "10px 22px", borderRadius: 12, border: "none", fontWeight: 800, background: "#22c55e", color: "#04130a", opacity: ocupado || (!original && yaExiste) ? 0.5 : 1, cursor: "pointer" }}>{original ? "Guardar cambios" : "Guardar"}</button>
         {original && !esVendedor && <button className="btn-ghost" style={{ fontSize: 13, color: "#f87171" }} onClick={borrar}>Quitar cliente</button>}
         <span style={{ fontSize: 12.5, color: estado.startsWith("❌") || estado.startsWith("⚠️") ? "#f59e0b" : "#9AA7BD" }}>{estado}</span>
       </div>
@@ -360,7 +439,8 @@ function ClientesOtc({ rutaFija, puedeImportar }) {
         </div>
       </div>
 
-      {editando && <FormCliente key={editando.telefono || "nuevo"} inicial={editando.telefono ? editando : null} rutaFija={rutaFija} esVendedor={esVendedor} uid={uid} onGuardado={guardado} onCerrar={() => setEditando(null)} />}
+      {editando && <FormCliente key={editando.telefono || "nuevo"} inicial={editando.telefono ? editando : null} rutaFija={rutaFija} esVendedor={esVendedor} uid={uid} onGuardado={guardado} onCerrar={() => setEditando(null)}
+        onEditarExistente={(c) => { setEditando(c); window.scrollTo({ top: 0, behavior: "smooth" }); }} puedeEditarOtro={(c) => puedeEditar(c) && (!rutaFija || normRuta(c.ruta) === normRuta(rutaFija))} />}
 
       {!rutaFija && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
