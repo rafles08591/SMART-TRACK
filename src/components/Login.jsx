@@ -244,7 +244,7 @@ export default function Login({ onLogin }) {
   }, [goRoot]);
 
   useEffect(() => {
-    if (step !== "pin") return;
+    if (step !== "pin" || consultaOtc) return; // con la consulta OTC abierta, los números van a su casilla, no al PIN
     function onKeyDown(e) {
       if (loading || success) return;
       if (e.key === "Backspace" || e.key === "Delete" || e.key === "Escape" || /^[0-9]$/.test(e.key)) {
@@ -256,7 +256,7 @@ export default function Login({ onLogin }) {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [step, loading, success, pressDigit, pressDelete, backFromPin]);
+  }, [step, consultaOtc, loading, success, pressDigit, pressDelete, backFromPin]);
 
   const RUTAS = ["RUTA J201","RUTA J202","RUTA J203","RUTA J204","RUTA J205","RUTA J206","RUTA J207"];
   const RUTAS_BOTONES = RUTAS.map((full) => ({ full, corto: full.replace("RUTA ", "") }));
@@ -835,6 +835,20 @@ export default function Login({ onLogin }) {
                   ¿No eres tú? Cambiar usuario
                 </button>
               )}
+
+              <button
+                className="card-btn"
+                onClick={() => setConsultaOtc(true)}
+                style={{
+                  width: "100%", maxWidth: 320, margin: "18px auto 0", display: "flex",
+                  alignItems: "center", justifyContent: "center", gap: 8,
+                  borderRadius: 14, padding: "11px 0", background: "transparent",
+                  border: `1.5px solid ${COLOR.emerald}`, color: COLOR.emerald,
+                  fontWeight: 600, fontSize: 13.5, cursor: "pointer",
+                }}
+              >
+                🔎 ¿Cliente en programa OTC? · Consultar / dar de alta
+              </button>
 
               {!recordado && (
                 <button
