@@ -48,8 +48,9 @@ async function respuestaConTabla(req, r, mencionar = true) {
   // WhatsApp corta el pie de foto en ~1000 letras
   const caption = String(r.texto || r.tabla.titulo).slice(0, 950);
   // Para la conversación (por si luego preguntan "¿y la J206?") se guarda también la tabla en texto
-  const memoria = `${caption}\n[Tabla enviada] ${r.tabla.filas.map((f) => `${f.ruta} ${f.nombre}: ${f.valor}${f.detalle ? ` (${f.detalle})` : ''}`).join('; ')}`;
-  return { tipo: 'imagen', tarjeta_url: url, caption, mencionados: menc, memoria };
+  const detalle = String(r.detalle || '').trim().slice(0, 3500);
+  const memoria = `${caption}\n[Tabla enviada] ${r.tabla.filas.map((f) => `${f.ruta} ${f.nombre}: ${f.valor}${f.detalle ? ` (${f.detalle})` : ''}`).join('; ')}${detalle ? `\n${detalle}` : ''}`;
+  return { tipo: 'imagen', tarjeta_url: url, caption, mencionados: menc, memoria, ...(detalle ? { texto_extra: detalle } : {}) };
 }
 
 const plantilla = (cfg, tipo) => {
@@ -139,7 +140,7 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {})
       'DETALLE POR PRODUCTO: si "venta_por_producto" trae "tipo_consulta": "detalle general por producto", da lo más vendido del equipo y por ruta sus artículos principales (cantidad con su unidad y pesos). Sí tienes ese detalle: nunca digas que no lo tienes. Si es mucho, resume y ofrece el detalle de una ruta.',
       'PRODUCTOS: si preguntan por la venta de un producto o artículo en específico (ej. Switch, un sabor, una presentación), contesta SOLO con "venta_por_producto": es la venta real por artículo. Si "encontrado" es false o el producto no aparece ahí, di claramente que hoy no hay venta registrada de ese producto (y la fecha del detalle). NUNCA uses las marcas, metas o porcentajes de otros indicadores para responder sobre un producto, y nunca inventes ventas.',
       'MENCIONES: para nombrar a un vendedor escribe @ + su ruta y luego su nombre, ej. "@J203 Ana" (el sistema lo convierte en mención). Usa la ruta correcta de la lista "vendedores". NUNCA escribas números de teléfono.',
-      'TABLA: si tu respuesta enlista 3 o más rutas con sus números (rally, avance o venta por ruta, un producto por ruta, ranking, quién va arriba/abajo), el detalle va en una IMAGEN de tabla. Entonces: (1) escribe el mensaje corto: saludo, el total o conclusión del equipo en 1-2 líneas y, si vale la pena, SIEMPRE menciona (@ruta nombre) a TODAS las que van mal o en 0 (las que en la tabla llevan estado "mal"), en una línea que las empuje a vender; a las que van bien no las menciones. NO repitas la lista ruta por ruta. (2) Al final, en una línea aparte, escribe exactamente [[TABLA]] seguido de un JSON en UNA línea: {"titulo":"…","subtitulo":"qué es y de cuándo (ej. Hoy · sáb 28 nov)","pildora":"1-2 palabras (ej. RALLY, OTC, VUALA)","kpis":[{"etiqueta":"…","valor":"…","nota":"…","estado":"ok|mal|medio|neutro"}],"encabezado":"POR RUTA · …","columna":"…","filas":[{"ruta":"J203","nombre":"Ana","valor":"$1,044","detalle":"190% · cumplió","pct":190,"estado":"ok"}],"pie":"…"}. Máximo 2 kpis (ej. total del equipo y cuántas cumplieron). En "filas" van SIEMPRE TODAS las rutas de la lista "vendedores" (las 7), aunque no aparezcan en los datos: las que no tienen venta o avance van con su valor en 0 (ej. "0 pz", "$0"), detalle "sin venta hoy" y estado "mal". Orden: de mejor a peor, las de 0 al final. estado: ok = cumplió/va bien, medio = va a medias, mal = muy abajo o en 0, neutro = sin meta. pct = % de meta como número (o null si no hay meta). En el JSON nada de @, emojis ni teléfonos. Usa SOLO números del JSON de datos. Si son menos de 3 rutas, no hagas tabla.',
+      'TABLA: si tu respuesta enlista 3 o más rutas con sus números (rally, avance o venta por ruta, un producto por ruta, ranking, quién va arriba/abajo), el detalle va en una IMAGEN de tabla. Entonces: (1) escribe el mensaje corto: saludo, el total o conclusión del equipo en 1-2 líneas y, si vale la pena, SIEMPRE menciona (@ruta nombre) a TODAS las que van mal o en 0 (las que en la tabla llevan estado "mal"), en una línea que las empuje a vender; a las que van bien no las menciones. NO repitas la lista ruta por ruta. (2) Al final, en una línea aparte, escribe exactamente [[TABLA]] seguido de un JSON en UNA línea: {"titulo":"…","subtitulo":"qué es y de cuándo (ej. Hoy · sáb 28 nov)","pildora":"1-2 palabras (ej. RALLY, OTC, VUALA)","kpis":[{"etiqueta":"…","valor":"…","nota":"…","estado":"ok|mal|medio|neutro"}],"encabezado":"POR RUTA · …","columna":"…","filas":[{"ruta":"J203","nombre":"Ana","valor":"$1,044","detalle":"190% · cumplió","pct":190,"estado":"ok"}],"pie":"…"}. Máximo 2 kpis (ej. total del equipo y cuántas cumplieron). En "filas" van SIEMPRE TODAS las rutas de la lista "vendedores" (las 7), aunque no aparezcan en los datos: las que no tienen venta o avance van con su valor en 0 (ej. "0 pz", "$0"), detalle "sin venta hoy" y estado "mal". Orden: de mejor a peor, las de 0 al final. estado: ok = cumplió/va bien, medio = va a medias, mal = muy abajo o en 0, neutro = sin meta. pct = % de meta como número (o null si no hay meta). En el JSON nada de @, emojis ni teléfonos. Usa SOLO números del JSON de datos. Si son menos de 3 rutas, no hagas tabla. (3) DESPUÉS del JSON, en otra línea, escribe [[DETALLE]] y el desglose que NO cabe en la tabla (ej. artículos/productos vendidos por cada ruta con pz y $, clientes, desglose por marca), en formato WhatsApp por ruta (*J202 Christian* y abajo sus renglones con •), sin @. Si no hay nada más que la tabla ya diga (ej. un rally sin desglose), no pongas [[DETALLE]].',
       esJefe
         ? `Te habla tu ${titulo}: dale la información clara y directa, como un reporte para tu superior. Puedes señalar quién va abajo y quién va arriba con sus números.`
         : 'Siempre empújalo a vender y dile qué le falta para su meta cuando venga al caso.',
@@ -158,7 +159,7 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {})
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL_BOT || 'gpt-4.1-mini',
         temperature: 0.8,
-        max_tokens: porProducto?.tipo_consulta ? 1200 : 800,
+        max_tokens: porProducto?.tipo_consulta ? 1800 : 1200,
         messages: [{ role: 'system', content: sistema }, ...historial, { role: 'user', content: String(texto || '').slice(0, 800) }],
       }),
     });
@@ -167,9 +168,17 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {})
     let salida = (j.choices?.[0]?.message?.content || '').trim();
     // ¿Trae tabla? → el texto queda como pie de foto y la lista va en la imagen
     let tabla = null;
+    let detalle = '';
     const k = salida.indexOf('[[TABLA]]');
     if (k >= 0) {
-      const crudo = salida.slice(k + 9).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+      let cola = salida.slice(k + 9);
+      const kd = cola.indexOf('[[DETALLE]]');
+      if (kd >= 0) {
+        // el detalle va en un 2º mensaje: sin menciones (solo "J202"), para no volver a etiquetar a nadie
+        detalle = cola.slice(kd + 11).trim().replace(/@(J\d{3})/gi, '$1').replace(/@\+?\d{10,13}\s*/g, '');
+        cola = cola.slice(0, kd);
+      }
+      const crudo = cola.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
       try { tabla = normalizarTabla(JSON.parse(crudo.slice(crudo.indexOf('{'), crudo.lastIndexOf('}') + 1))); } catch { tabla = null; }
       salida = salida.slice(0, k).trim();
       if (!tabla) salida = salida || fallback.texto;
@@ -180,7 +189,8 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {})
         if (faltan.length) salida = `${salida}\n\n👉 ${faltan.map((f) => `@${f.ruta.toUpperCase()} ${f.nombre}`.trim()).join(', ')}: ¡a vender, que van abajo!`.trim();
       }
     }
-    return salida || tabla ? { ...aplicarMenciones(salida, todos), tabla } : fallback;
+    if (!tabla && detalle) salida = `${salida}\n\n${detalle}`.trim(); // sin tabla, el detalle va en el mismo texto
+    return salida || tabla ? { ...aplicarMenciones(salida, todos), tabla, detalle: tabla ? detalle : '' } : fallback;
   } catch {
     return fallback;
   }
@@ -339,7 +349,7 @@ async function otcRegistros(fecha = null) {
   }
 }
 
-async function textoOTCDesglose(fecha, todos, soloRuta = null) {
+async function textoOTCDesglose(fecha, todos, soloRuta = null, porNombre = false) {
   try {
     const RUTAS_LOCALES = new Set(['J201', 'J202', 'J203', 'J204', 'J205', 'J206', 'J207']);
     const otc = await otcRegistros(fecha);
@@ -382,13 +392,61 @@ async function textoOTCDesglose(fecha, todos, soloRuta = null) {
     if (!lineas.length) return '';
 
     const encabezado = soloRuta
-      ? `📦 *Tu OTC del día*\nTotal: $${Math.round(totalPesos).toLocaleString('es-MX')} · ${Math.round(totalPz)} pz`
+      ? `📦 *${porNombre ? `OTC del día · ${claveRuta(soloRuta)} ${nombres[claveRuta(soloRuta)] || ''}`.trim() : 'Tu OTC del día'}*\nTotal: $${Math.round(totalPesos).toLocaleString('es-MX')} · ${Math.round(totalPz)} pz`
       : `📦 *OTC del día · Equipo*\nTotal: $${Math.round(totalPesos).toLocaleString('es-MX')} · ${Math.round(totalPz)} pz`;
 
     return encabezado + '\n' + lineas.join('\n');
   } catch {
     return '';
   }
+}
+
+// OTC del equipo como TABLA (imagen): las 7 rutas, las de $0 en rojo y mencionadas.
+// mal = $0 o menos de 1/4 del promedio del equipo · medio = abajo del promedio · ok = promedio o más
+async function tablaOTC(fecha, todos) {
+  const RUTAS = ['J201', 'J202', 'J203', 'J204', 'J205', 'J206', 'J207'];
+  const otc = await otcRegistros(fecha);
+  const por = Object.fromEntries(RUTAS.map((r) => [r, { pz: 0, pesos: 0, arts: {} }]));
+  for (const x of otc) {
+    const r = claveRuta(x.vendedor);
+    if (!por[r] || (x.fecha && x.fecha !== fecha)) continue;
+    const pz = Number(x.unidadesVendidas) || 0;
+    por[r].pz += pz; por[r].pesos += Number(x.monto) || 0;
+    const a = x.articulo || 'Sin nombre';
+    por[r].arts[a] = (por[r].arts[a] || 0) + pz;
+  }
+  const nombres = {};
+  for (const c of todos) if (c.tipo === 'vendedor') nombres[claveRuta(c.ruta)] = primerNombre(c.nombre, c.ruta);
+  const totPesos = RUTAS.reduce((s, r) => s + por[r].pesos, 0);
+  const totPz = RUTAS.reduce((s, r) => s + por[r].pz, 0);
+  if (!totPesos && !totPz) return null;
+  const prom = totPesos / RUTAS.length;
+  const $ = (v) => `$${Math.round(v).toLocaleString('es-MX')}`;
+  const filas = RUTAS.map((r) => {
+    const v = por[r];
+    const top = Object.entries(v.arts).sort((a, b) => b[1] - a[1])[0];
+    const estado = v.pesos <= 0 || v.pesos < prom / 4 ? 'mal' : v.pesos < prom ? 'medio' : 'ok';
+    return { ruta: r, nombre: nombres[r] || r, valor: $(v.pesos), pesos: v.pesos,
+      detalle: v.pz ? `${Math.round(v.pz)} pz · ${top ? `${top[0].replace(/_\d+$/, '')} ${Math.round(top[1])}` : ''}` : 'sin venta hoy', pct: null, estado };
+  }).sort((a, b) => b.pesos - a.pesos || a.ruta.localeCompare(b.ruta));
+  const mejor = Math.max(1, ...filas.map((f) => f.pesos));
+  for (const f of filas) f.pct = Math.round((f.pesos / mejor) * 100); // barra contra la ruta que más lleva
+  const malas = filas.filter((f) => f.estado === 'mal');
+  const conVenta = filas.filter((f) => f.pesos > 0).length;
+  const tabla = {
+    titulo: 'OTC del día · Equipo', subtitulo: `${fechaCorta(fecha)} · venta OTC por ruta`, pildora: 'OTC',
+    kpis: [
+      { etiqueta: 'Total equipo', valor: $(totPesos), nota: `${Math.round(totPz)} piezas`, estado: 'neutro' },
+      { etiqueta: 'Rutas con venta', valor: `${conVenta} de ${RUTAS.length}`, nota: malas.length ? `${malas.length} van abajo o en 0` : 'todas van bien', estado: conVenta === RUTAS.length ? 'ok' : 'mal' },
+    ],
+    encabezado: 'POR RUTA · VENTA OTC', barra: 'vs. la mejor', columna: 'Venta', filas: filas.map(({ pesos: _p, ...f }) => f),
+    pie: 'Abajo va el detalle de productos por ruta',
+  };
+  const caption = [
+    `📦 *OTC del día · Equipo*: *${$(totPesos)}* · ${Math.round(totPz)} pz`,
+    malas.length ? `👉 ${malas.map((f) => `@${f.ruta} ${f.nombre}`).join(', ')}: van abajo o en 0, ¡a mover OTC!` : '✅ Todas las rutas llevan venta.',
+  ].join('\n');
+  return { tabla: normalizarTabla(tabla), ...aplicarMenciones(caption, todos) };
 }
 
 // ------------------------------------------------------------------ 🥤 VUALA
@@ -749,6 +807,22 @@ async function modoBot(req) {
       await recordar(numero, historial, body.texto, extra.memoria || extra.texto || extra.caption || '');
     }
     if (extra.memoria) { const { memoria: _x, ...sinMem } = extra; extra = sinMem; }
+    // Tabla + detalle: se mandan los 2 mensajes desde aquí (imagen y luego el texto) y a n8n se le dice "ninguno"
+    if (extra.texto_extra) {
+      const { texto_extra: detalleTxt, ...sinExtra } = extra;
+      extra = sinExtra;
+      const destino = grupo || numero;
+      const pre = grupo ? `@${tag} ` : '';
+      const mencs = grupo ? [...new Set([tag, ...(extra.mencionados || [])].filter(Boolean))] : [];
+      const limpiarM = (t) => (grupo ? t : String(t || '').replace(/@521\d{10}\s*/g, ''));
+      const img = await enviarWhatsApp({ ...extra, numero: destino, caption: pre + limpiarM(extra.caption), mencionados: mencs }).catch(() => ({ ok: false }));
+      if (img.ok) {
+        await enviarWhatsApp({ tipo: 'texto', numero: destino, texto: detalleTxt }).catch(() => {});
+        return json({ numero: destino, tipo: 'ninguno', enviado_directo: true });
+      }
+      // No se pudo mandar directo (Evolution) → todo en un texto para que lo mande n8n
+      extra = { tipo: 'texto', texto: `${extra.caption}\n\n${detalleTxt}`, mencionados: extra.mencionados };
+    }
     if (!grupo || extra.tipo === 'ninguno') {
       const { mencionados: _m, ...resto } = extra;
       const limpiar = (t) => (typeof t === 'string' ? t.replace(/@521\d{10}\s*/g, '') : t);
@@ -795,8 +869,15 @@ async function modoBot(req) {
     const fecha = await fechaUltimoCorte({ hasta: hoy });
     if (!fecha) return responder({ tipo: 'texto', texto: 'Todavía no hay datos de OTC cargados.' });
     const todos = await listaContactos(cfg);
-    const soloRuta = c.tipo === 'vendedor' ? c.ruta : null;
-    const textoOTC = await textoOTCDesglose(fecha, todos, soloRuta);
+    // El equipo puede pedir los artículos de una ruta: "otc J202"
+    const rutaPedida = (normalizar(textoOriginal).match(/\bj\s*-?\s*(20[1-7])\b/) || [])[1];
+    const soloRuta = c.tipo === 'vendedor' ? c.ruta : rutaPedida ? `J${rutaPedida}` : null;
+    if (!soloRuta) {
+      const [t, desglose] = await Promise.all([tablaOTC(fecha, todos).catch(() => null), textoOTCDesglose(fecha, todos)]);
+      // 1er mensaje: la tabla · 2º mensaje: los productos que vendió cada ruta
+      if (t?.tabla) return responder(await respuestaConTabla(req, { ...t, detalle: desglose.replace(/^📦 \*OTC del día · Equipo\*\n[^\n]*\n/, '📦 *Productos vendidos por ruta*\n') }, !!grupo));
+    }
+    const textoOTC = await textoOTCDesglose(fecha, todos, soloRuta, c.tipo !== 'vendedor');
     return responder({
       tipo: 'texto',
       texto: textoOTC || 'No hay OTC registrado hoy para las rutas locales.',
