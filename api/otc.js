@@ -18,6 +18,10 @@
 //   GET  /api/otc?accion=clientes_dia&dia=LUNES
 //   GET  /api/otc?accion=cliente&telefono=5232…   → incluye "link" al catálogo
 //   POST /api/otc  { accion:'pedido', telefono, nombre, origen, productos:[{codigo,producto,cantidad,precio}], texto, total }
+//   POST /api/otc  { accion:'respuesta_promo', telefono, texto, boton? }
+//        → "No me interesa" (botón de la plantilla) / BAJA / ALTA: le contesta al cliente por WhatsApp oficial
+//          (pregunta si se quiere dar de baja, con botones) y marca la baja en clientes_otc. Regresa
+//          { manejado: true } si era de esto (el flujo ya no debe contestar nada más) o { manejado: false }.
 //   GET  /api/otc?accion=pedidos_cliente&telefono=…   → sus pedidos (texto para Paulina): folio, fecha, productos, total, estado
 //   POST /api/otc  { accion:'cancelar', telefono, folio, motivo? }          → solo pedidos NUEVOS de ese mismo teléfono
 //   POST /api/otc  { accion:'modificar', telefono, folio, productos }       → reemplaza el pedido con la lista completa nueva
@@ -71,6 +75,73 @@ const normDia = (d) => String(d || '').trim().toUpperCase().normalize('NFD').rep
 const texto = (t) => new Response(t, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
 const redondea = (n) => Math.round(n * 100) / 100;
 const hoyMX = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+
+// ---------- "No me interesa" → ¿darse de baja? (WhatsApp oficial, Cloud API) ----------
+// El cliente toca "No me interesa" en la plantilla → se le pregunta con 2 botones si quiere darse de baja.
+//   "Sí, darme de baja" (o escribe BAJA) → activo=false + whatsapp_baja: ya no le llegan invitaciones.
+//   "No, seguir recibiendo" → se queda igual.  ALTA → vuelve a recibir.
+// Requiere en clientes_otc las columnas de otc_baja_whatsapp.sql.
+async function waEnviar(tel, mensaje) {
+  if (!WA_TOKEN) return { ok: false, error: 'falta WHATSAPP_TOKEN' };
+  const r = await fetch(`https://graph.facebook.com/v22.0/${WA_PHONE_ID}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: tel, ...mensaje }),
+  });
+  const j = await r.json().catch(() => ({}));
+  return { ok: r.ok, error: r.ok ? undefined : (j?.error?.error_data?.details || j?.error?.message || String(r.status)) };
+}
+const textoWA = (body) => ({ type: 'text', text: { body } });
+
+async function respuestaPromo(tel, textoIn, botonIn) {
+  if (tel.length !== 12) return { manejado: false, motivo: 'teléfono inválido' };
+  const t = String(textoIn || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const b = String(botonIn || '').toLowerCase();
+  const cli = (await rest(`clientes_otc?telefono=eq.${tel}&select=telefono,nombre,activo,whatsapp_baja,baja_pregunta_en`))[0] || null;
+  const nombre = String(cli?.nombre || '').split(/\s+/).slice(0, 2).join(' ');
+  const recienPregunte = cli?.baja_pregunta_en && Date.now() - Date.parse(cli.baja_pregunta_en) < 24 * 3600 * 1000;
+  const guardar = async (cambios) => {
+    if (!cli) return;
+    await rest(`clientes_otc?telefono=eq.${tel}`, { method: 'PATCH', body: JSON.stringify({ ...cambios, actualizado_en: new Date().toISOString() }) }).catch(() => {});
+  };
+
+  const quiereBaja = b === 'baja_si' || /^(baja|darme de baja|dar de baja|si darme de baja|stop|cancelar suscripcion|ya no me manden( mensajes)?)$/.test(t)
+    || (recienPregunte && /^(si|sii|si por favor|claro|ok|sale)$/.test(t));
+  const sigue = b === 'baja_no' || /^(no seguir recibiendo|seguir recibiendo)$/.test(t) || (recienPregunte && /^(no|no gracias)$/.test(t));
+  const alta = b === 'alta' || /^(alta|darme de alta|quiero recibir( promociones)?)$/.test(t);
+
+  if (b === 'no_interesa' || /^no me interesa$/.test(t)) {
+    await guardar({ no_interesa_en: new Date().toISOString(), baja_pregunta_en: new Date().toISOString() });
+    const env = await waEnviar(tel, {
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        body: { text: `Entendido${nombre ? `, ${nombre}` : ''} 👍 Gracias por avisarnos.\n\n¿Quieres que te demos de *baja* para que ya no te lleguen promociones por WhatsApp?\n\n(Tu vendedor te seguirá visitando como siempre.)` },
+        action: { buttons: [
+          { type: 'reply', reply: { id: 'baja_si', title: 'Sí, darme de baja' } },
+          { type: 'reply', reply: { id: 'baja_no', title: 'Seguir recibiendo' } },
+        ] },
+      },
+    });
+    return { manejado: true, accion: 'pregunta_baja', enviado: env.ok, error: env.error };
+  }
+  if (quiereBaja) {
+    await guardar({ activo: false, whatsapp_baja: new Date().toISOString(), baja_pregunta_en: null });
+    const env = await waEnviar(tel, textoWA('Listo ✅ Te dimos de baja: ya no te enviaremos promociones por WhatsApp.\n\nSi algún día quieres volver a recibirlas, escríbenos *ALTA*.'));
+    return { manejado: true, accion: 'baja', registrado: !!cli, enviado: env.ok, error: env.error };
+  }
+  if (sigue) {
+    await guardar({ baja_pregunta_en: null });
+    const env = await waEnviar(tel, textoWA('¡Perfecto! 🙌 Seguirás recibiendo nuestras promociones. Cuando quieras pedir, toca *VER PROMOCIONES* en el mensaje.'));
+    return { manejado: true, accion: 'sigue', enviado: env.ok, error: env.error };
+  }
+  if (alta) {
+    await guardar({ activo: true, whatsapp_baja: null, baja_pregunta_en: null });
+    const env = await waEnviar(tel, textoWA('¡Qué gusto! 🎉 Te volvimos a dar de alta: te llegarán nuestras promociones un día antes de tu visita.'));
+    return { manejado: true, accion: 'alta', registrado: !!cli, enviado: env.ok, error: env.error };
+  }
+  return { manejado: false };
+}
 
 // ---------- link personal del cliente: ?c=<telefono>.<firma>
 async function firma(tel) {
@@ -268,8 +339,9 @@ export default async function handler(req) {
       if (!autorizado(req) && !(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
       if (!WA_TOKEN) return json({ error: 'Falta la variable WHATSAPP_TOKEN en Vercel.' }, 500);
       const tel = normTel(body.telefono);
-      const cli = (await rest(`clientes_otc?telefono=eq.${tel}&select=telefono,nombre,invitado_en`))[0];
+      const cli = (await rest(`clientes_otc?telefono=eq.${tel}&select=telefono,nombre,invitado_en,whatsapp_baja`))[0];
       if (!cli) return json({ error: 'Ese cliente no está registrado.' }, 404);
+      if (cli.whatsapp_baja) return json({ error: `Este cliente pidió NO recibir promociones por WhatsApp (baja el ${String(cli.whatsapp_baja).slice(0, 10)}). Si te pide volver, que escriba ALTA.` }, 409);
       if (cli.invitado_en && Date.now() - new Date(cli.invitado_en).getTime() < 2 * 60 * 1000) {
         return json({ error: 'Ya se le mandó hace menos de 2 minutos. Espera un poco antes de reenviar.' }, 429);
       }
@@ -295,9 +367,13 @@ export default async function handler(req) {
     // ======================= BOT =======================
     if (!autorizado(req)) return json({ error: 'no autorizado' }, 401);
 
+    if (req.method === 'POST' && accion === 'respuesta_promo') {
+      return json(await respuestaPromo(normTel(body.telefono), body.texto, body.boton));
+    }
     if (req.method === 'GET' && accion === 'clientes_dia') {
       const dia = normDia(url.searchParams.get('dia'));
-      const todos = await rest('clientes_otc?activo=eq.true&select=*');
+      // Los que se dieron de baja ya no reciben nada (activo=false y whatsapp_baja)
+      const todos = (await rest('clientes_otc?activo=eq.true&select=*')).filter((c) => !c.whatsapp_baja);
       const clientes = await Promise.all(todos.filter((c) => normDia(c.dia_visita) === dia)
         .map(async (c) => ({ ...c, c: `${c.telefono}.${await firma(c.telefono)}`, link: await linkCliente(req, c.telefono) })));
       return json({ dia, clientes });
