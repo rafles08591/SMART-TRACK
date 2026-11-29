@@ -19,6 +19,7 @@ import {
   elegirReto, avanceReto, textoRetoAnuncio, textoRetoTabla, textoRetoVendedor,
   rankingPaquetes, detectarRebases, textoRebase, leerEstado, guardarEstado,
 } from './_wa-lib.js';
+import { normalizarTabla, aBase64Url } from './_tabla-lib.js';
 
 export const config = { runtime: 'edge' };
 
@@ -36,6 +37,19 @@ async function urlTarjeta(req, ruta, fecha, actualizadoEn, tipo = '') {
   const s = await firmar(tipo ? `${tipo.toUpperCase()}:${ruta}` : ruta, fecha);
   const v = actualizadoEn ? new Date(actualizadoEn).getTime() : Date.now();
   return `${baseUrl(req)}/api/tarjeta?ruta=${encodeURIComponent(ruta)}&f=${fecha}&s=${s}&v=${v}${tipo ? `&t=${tipo}` : ''}`;
+}
+
+// Respuesta de la IA → si trae tabla, se manda como IMAGEN (la tabla) con el texto de pie de foto
+async function respuestaConTabla(req, r, mencionar = true) {
+  const menc = mencionar ? r.mencionados : [];
+  if (!r.tabla) return { tipo: 'texto', texto: r.texto, mencionados: menc };
+  const d = aBase64Url(r.tabla);
+  const url = `${baseUrl(req)}/api/robotina-tabla?d=${d}&s=${await firmar('TABLA', d)}`;
+  // WhatsApp corta el pie de foto en ~1000 letras
+  const caption = String(r.texto || r.tabla.titulo).slice(0, 950);
+  // Para la conversación (por si luego preguntan "¿y la J206?") se guarda también la tabla en texto
+  const memoria = `${caption}\n[Tabla enviada] ${r.tabla.filas.map((f) => `${f.ruta} ${f.nombre}: ${f.valor}${f.detalle ? ` (${f.detalle})` : ''}`).join('; ')}`;
+  return { tipo: 'imagen', tarjeta_url: url, caption, mencionados: menc, memoria };
 }
 
 const plantilla = (cfg, tipo) => {
@@ -125,6 +139,7 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {})
       'DETALLE POR PRODUCTO: si "venta_por_producto" trae "tipo_consulta": "detalle general por producto", da lo más vendido del equipo y por ruta sus artículos principales (cantidad con su unidad y pesos). Sí tienes ese detalle: nunca digas que no lo tienes. Si es mucho, resume y ofrece el detalle de una ruta.',
       'PRODUCTOS: si preguntan por la venta de un producto o artículo en específico (ej. Switch, un sabor, una presentación), contesta SOLO con "venta_por_producto": es la venta real por artículo. Si "encontrado" es false o el producto no aparece ahí, di claramente que hoy no hay venta registrada de ese producto (y la fecha del detalle). NUNCA uses las marcas, metas o porcentajes de otros indicadores para responder sobre un producto, y nunca inventes ventas.',
       'MENCIONES: para nombrar a un vendedor escribe @ + su ruta y luego su nombre, ej. "@J203 Ana" (el sistema lo convierte en mención). Usa la ruta correcta de la lista "vendedores". NUNCA escribas números de teléfono.',
+      'TABLA: si tu respuesta enlista 3 o más rutas con sus números (rally, avance o venta por ruta, un producto por ruta, ranking, quién va arriba/abajo), el detalle va en una IMAGEN de tabla. Entonces: (1) escribe el mensaje corto: saludo, el total o conclusión del equipo en 1-2 líneas y, si vale la pena, SIEMPRE menciona (@ruta nombre) a TODAS las que van mal o en 0 (las que en la tabla llevan estado "mal"), en una línea que las empuje a vender; a las que van bien no las menciones. NO repitas la lista ruta por ruta. (2) Al final, en una línea aparte, escribe exactamente [[TABLA]] seguido de un JSON en UNA línea: {"titulo":"…","subtitulo":"qué es y de cuándo (ej. Hoy · sáb 28 nov)","pildora":"1-2 palabras (ej. RALLY, OTC, VUALA)","kpis":[{"etiqueta":"…","valor":"…","nota":"…","estado":"ok|mal|medio|neutro"}],"encabezado":"POR RUTA · …","columna":"…","filas":[{"ruta":"J203","nombre":"Ana","valor":"$1,044","detalle":"190% · cumplió","pct":190,"estado":"ok"}],"pie":"…"}. Máximo 2 kpis (ej. total del equipo y cuántas cumplieron). En "filas" van SIEMPRE TODAS las rutas de la lista "vendedores" (las 7), aunque no aparezcan en los datos: las que no tienen venta o avance van con su valor en 0 (ej. "0 pz", "$0"), detalle "sin venta hoy" y estado "mal". Orden: de mejor a peor, las de 0 al final. estado: ok = cumplió/va bien, medio = va a medias, mal = muy abajo o en 0, neutro = sin meta. pct = % de meta como número (o null si no hay meta). En el JSON nada de @, emojis ni teléfonos. Usa SOLO números del JSON de datos. Si son menos de 3 rutas, no hagas tabla.',
       esJefe
         ? `Te habla tu ${titulo}: dale la información clara y directa, como un reporte para tu superior. Puedes señalar quién va abajo y quién va arriba con sus números.`
         : 'Siempre empújalo a vender y dile qué le falta para su meta cuando venga al caso.',
@@ -143,14 +158,29 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {})
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL_BOT || 'gpt-4.1-mini',
         temperature: 0.8,
-        max_tokens: porProducto?.tipo_consulta ? 900 : 300,
+        max_tokens: porProducto?.tipo_consulta ? 1200 : 800,
         messages: [{ role: 'system', content: sistema }, ...historial, { role: 'user', content: String(texto || '').slice(0, 800) }],
       }),
     });
     if (!r.ok) return fallback;
     const j = await r.json();
-    const salida = (j.choices?.[0]?.message?.content || '').trim();
-    return salida ? aplicarMenciones(salida, todos) : fallback;
+    let salida = (j.choices?.[0]?.message?.content || '').trim();
+    // ¿Trae tabla? → el texto queda como pie de foto y la lista va en la imagen
+    let tabla = null;
+    const k = salida.indexOf('[[TABLA]]');
+    if (k >= 0) {
+      const crudo = salida.slice(k + 9).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+      try { tabla = normalizarTabla(JSON.parse(crudo.slice(crudo.indexOf('{'), crudo.lastIndexOf('}') + 1))); } catch { tabla = null; }
+      salida = salida.slice(0, k).trim();
+      if (!tabla) salida = salida || fallback.texto;
+      // Las que van mal o en 0 SIEMPRE se mencionan: si la IA olvidó alguna, se agrega al final
+      if (tabla) {
+        const faltan = tabla.filas.filter((f) => f.estado === 'mal' && /^J\d{3}$/i.test(f.ruta)
+          && !new RegExp(`@${f.ruta}\\b`, 'i').test(salida));
+        if (faltan.length) salida = `${salida}\n\n👉 ${faltan.map((f) => `@${f.ruta.toUpperCase()} ${f.nombre}`.trim()).join(', ')}: ¡a vender, que van abajo!`.trim();
+      }
+    }
+    return salida || tabla ? { ...aplicarMenciones(salida, todos), tabla } : fallback;
   } catch {
     return fallback;
   }
@@ -716,8 +746,9 @@ async function modoBot(req) {
       };
     }
     if (extra.tipo !== 'ninguno' && body.texto) {
-      await recordar(numero, historial, body.texto, extra.texto || extra.caption || '');
+      await recordar(numero, historial, body.texto, extra.memoria || extra.texto || extra.caption || '');
     }
+    if (extra.memoria) { const { memoria: _x, ...sinMem } = extra; extra = sinMem; }
     if (!grupo || extra.tipo === 'ninguno') {
       const { mencionados: _m, ...resto } = extra;
       const limpiar = (t) => (typeof t === 'string' ? t.replace(/@521\d{10}\s*/g, '') : t);
@@ -725,6 +756,7 @@ async function modoBot(req) {
         numero, 
         ...resto, 
         ...(resto.texto ? { texto: limpiar(resto.texto) } : {}),
+        ...(resto.caption ? { caption: limpiar(resto.caption) } : {}),
       });
     }
     const pre = `@${tag} `;
@@ -816,7 +848,7 @@ async function modoBot(req) {
   }
   if (cmd === 'nada') {
     const r = await respuestaIA(c, body.texto, cfg, { historial, grupo });
-    return responder({ tipo: 'texto', texto: r.texto, mencionados: r.mencionados });
+    return responder(await respuestaConTabla(req, r));
   }
   if (cmd === 'reto') {
     const hoy = fechaMX();
@@ -841,7 +873,7 @@ async function modoBot(req) {
   }
   if (cmd === 'riesgo') {
     const r = await respuestaIA(c, body.texto, cfg);
-    return responder({ tipo: 'texto', texto: r.texto, mencionados: r.mencionados });
+    return responder(await respuestaConTabla(req, r));
   }
   if (cmd === 'menu') return responder({ tipo: 'texto', texto: MENU_VENDEDOR });
 
