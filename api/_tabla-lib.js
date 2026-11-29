@@ -16,7 +16,7 @@ export function normalizarTabla(x) {
   if (filas.length < 2) return null;
   return {
     titulo: corta(x.titulo || 'Detalle por ruta', 40), subtitulo: corta(x.subtitulo, 70), pildora: corta(x.pildora, 16),
-    encabezado: corta(x.encabezado, 50), columna: corta(x.columna, 18), pie: corta(x.pie, 90),
+    encabezado: corta(x.encabezado, 50), barra: corta(x.barra, 18), columna: corta(x.columna, 18), pie: corta(x.pie, 90),
     kpis: (Array.isArray(x.kpis) ? x.kpis : []).slice(0, 2).map((k) => ({ etiqueta: corta(k?.etiqueta, 26), valor: corta(k?.valor, 14), nota: corta(k?.nota, 34), estado: est(k?.estado) })).filter((k) => k.valor),
     filas,
   };
