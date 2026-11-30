@@ -979,8 +979,68 @@ export function varsRiesgoTarde(rt) {
 // (lo que necesita por día de esa marca, o una meta fija). Así no hay que guardar nada.
 const normK = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
+// Reto PERSONALIZADO: si la gerencia prendió "Reto personalizado" y dejó un reto para esa fecha, ése manda.
+// cfg.retosProgramados = [{ fecha:'YYYY-MM-DD', tipo:'marca'|'producto'|'libre', marca, producto:{codigo,articulo},
+//                           titulo, texto, premio, meta, metasRuta:{J201:5,...} }]
+export function retoProgramado(cfg = {}, fecha = null) {
+  if (!cfg?.retoPersonalizado || !fecha) return null;
+  return (Array.isArray(cfg.retosProgramados) ? cfg.retosProgramados : []).find((r) => r?.fecha === fecha) || null;
+}
+
+function retoDesdeProgramado(p, filasBase, nombresDia, fecha) {
+  const rutas = [...new Set([...filasBase.map((f) => claveRuta(f.ruta)), ...Object.keys(p.metasRuta || {}).map(claveRuta)])];
+  const metaDe = (ruta) => {
+    const m = num(p.metasRuta?.[ruta]) || num(p.metaRuta?.[ruta]) || num(p.meta);
+    return m && m > 0 ? Math.round(m) : null;
+  };
+  const extra = { personalizado: true, texto: String(p.texto || '').trim(), premio: String(p.premio || '').trim(), motivo: '' };
+  if (p.tipo === 'libre') {
+    const metas = {};
+    for (const r of rutas) { const m = metaDe(r); if (m) metas[r] = m; }
+    return { fecha, tipo: 'libre', clave: 'libre', nombre: String(p.titulo || 'Reto especial').trim(), metas, unidad: String(p.unidad || '').trim(), ...extra };
+  }
+  if (p.tipo === 'producto') {
+    const art = String(p.producto?.articulo || '').trim();
+    const cod = String(p.producto?.codigo || '').trim();
+    if (!art && !cod) return null;
+    const metas = {};
+    for (const r of rutas) { const m = metaDe(r); if (m) metas[r] = m; }
+    if (!Object.keys(metas).length) return null;
+    return { fecha, tipo: 'producto', clave: cod || art, nombre: String(p.titulo || art.replace(/_\d+$/, '') || cod).trim(), producto: { codigo: cod, articulo: art }, metas, unidad: 'pz', ...extra };
+  }
+  // marca: la meta que pusiste por ruta; donde no pusiste, la automática de esa marca
+  const clave = p.marca;
+  if (!clave) return null;
+  const metas = {};
+  for (const f of filasBase) {
+    const r = claveRuta(f.ruta);
+    const m = metaDe(r) || metaAutoMarca(f, clave);
+    if (m) metas[r] = m;
+  }
+  if (!Object.keys(metas).length) return null;
+  return { fecha, tipo: 'marca', clave, nombre: String(p.titulo || nombresDia[clave] || clave).trim(), metas, unidad: 'paq', ...extra };
+}
+
+function metaAutoMarca(f, clave) {
+  const ex = f.extra || {};
+  const mk = (ex.marcas || []).find((x) => x.clave === clave);
+  const mkDia = (ex.marcas_dia || []).find((x) => x.clave === clave);
+  const cal = diasHabiles(f.fecha);
+  const rest = Math.max(1, num(ex.dias_restantes) ?? cal.restantes);
+  let meta = num(mk?.por_dia) ?? (mk ? Math.max(0, (num(mk.objetivo) || 0) - (num(mk.vendido) || 0)) / rest : null);
+  if (!meta || meta < 1) meta = num(mkDia?.objetivo) || null;
+  return meta ? Math.max(1, Math.ceil(meta)) : null;
+}
+
 export function elegirReto(filasBase, cfg = {}, fecha = null) {
   if (!filasBase?.length || cfg?.retoActivo === false) return null;
+  const prog = retoProgramado(cfg, fecha);
+  if (prog) {
+    const nd = {};
+    for (const f of filasBase) for (const mk of (f.extra?.marcas_dia || [])) nd[mk.clave] = mk.nombre || mk.clave;
+    const r = retoDesdeProgramado(prog, filasBase, nd, fecha);
+    if (r) return r; // si quedó incompleto, sigue el automático
+  }
   const nombresDia = {};
   for (const f of filasBase) for (const mk of (f.extra?.marcas_dia || [])) nombresDia[mk.clave] = mk.nombre || mk.clave;
   const claves = Object.keys(nombresDia);
@@ -1036,65 +1096,84 @@ export function avanceReto(reto, filasDelDia, contactosLista = []) {
   if (!reto) return null;
   const nombrePorRuta = {};
   for (const c of contactosLista) if (c.tipo === 'vendedor') nombrePorRuta[claveRuta(c.ruta)] = c.nombre;
-  const tabla = filasDelDia.map((f) => {
-    const ruta = claveRuta(f.ruta);
-    const meta = reto.metas[ruta];
-    if (!meta) return null;
-    const mk = (f.extra?.marcas_dia || []).find((x) => x.clave === reto.clave || normK(x.nombre) === normK(reto.nombre));
-    const v = num(mk?.vendido) || 0;
-    return { ruta, nombre: nombrePorRuta[ruta] || '', v, meta, cumple: v >= meta, pct: (v / meta) * 100 };
-  }).filter(Boolean).sort((a, b) => b.pct - a.pct || b.v - a.v);
+  // Reto libre: no se mide solo (lo califica la gerencia)
+  if (reto.tipo === 'libre') return { ...reto, libre: true, tabla: [], cumplieron: [], ganador: null, total: 0, metaTotal: 0 };
+  const fila = (ruta, v, meta) => ({ ruta, nombre: nombrePorRuta[ruta] || '', v, meta, cumple: v >= meta, pct: (v / meta) * 100 });
+  const tabla = (reto.tipo === 'producto'
+    // producto: piezas vendidas en OTC ese día (las pone retoDe en reto.vendidoPorRuta)
+    ? Object.entries(reto.metas).map(([ruta, meta]) => fila(ruta, num(reto.vendidoPorRuta?.[ruta]) || 0, meta))
+    : filasDelDia.map((f) => {
+      const ruta = claveRuta(f.ruta);
+      const meta = reto.metas[ruta];
+      if (!meta) return null;
+      const mk = (f.extra?.marcas_dia || []).find((x) => x.clave === reto.clave || normK(x.nombre) === normK(reto.nombre));
+      return fila(ruta, num(mk?.vendido) || 0, meta);
+    })).filter(Boolean).sort((a, b) => b.pct - a.pct || b.v - a.v);
   const cumplieron = tabla.filter((r) => r.cumple);
   const ganador = cumplieron.length ? [...cumplieron].sort((a, b) => b.v - a.v)[0] : null;
   return { ...reto, tabla, cumplieron, ganador, total: tabla.reduce((s, r) => s + r.v, 0), metaTotal: tabla.reduce((s, r) => s + r.meta, 0) };
 }
 
+const uni = (r) => (r?.unidad === undefined ? 'paq' : r.unidad);
+const conU = (n, r) => `${n}${uni(r) ? ` ${uni(r)}` : ''}`;
+
 export function textoRetoAnuncio(reto, ayer = null) {
   if (!reto) return '';
-  const metas = Object.entries(reto.metas).sort((a, b) => a[0].localeCompare(b[0])).map(([r, m]) => `${r} ${m}`).join(' · ');
+  const metas = Object.entries(reto.metas || {}).sort((a, b) => a[0].localeCompare(b[0])).map(([r, m]) => `${r} ${m}`).join(' · ');
   const lineas = [
     `🎯 *RETO DEL DÍA: ${reto.nombre}*`,
+    reto.texto ? reto.texto : null,
     reto.motivo ? `_Porque ${reto.motivo}._` : null,
-    `Meta por ruta (paq): ${metas}`,
-    'Gana quien la pase con más paquetes. Se actualiza con cada avance 🔥',
+    metas ? `Meta por ruta${uni(reto) ? ` (${uni(reto)})` : ''}: ${metas}` : null,
+    reto.premio ? `🎁 *Premio:* ${reto.premio}` : null,
+    reto.tipo === 'libre'
+      ? 'La gerencia califica al ganador. ¡A darle! 🔥'
+      : `Gana quien la pase con más ${uni(reto) === 'pz' ? 'piezas' : 'paquetes'}. Se actualiza con cada avance 🔥`,
   ];
   const g = textoGanadorAyer(ayer);
   return [g, g ? '' : null, ...lineas].filter((x) => x !== null).join('\n');
 }
 
 export function textoGanadorAyer(av) {
-  if (!av || !av.tabla.length) return '';
+  if (!av || av.libre || !av.tabla.length) return '';
   const nom = (r) => `${r.ruta}${r.nombre ? ` ${primerNombre(r.nombre, r.ruta)}` : ''}`;
   if (av.ganador) {
     const otros = av.cumplieron.filter((r) => r.ruta !== av.ganador.ruta).map((r) => r.ruta);
-    return `🏆 *Ganador del reto de ayer (${av.nombre}):* ${nom(av.ganador)} con ${miles(av.ganador.v)} paq (meta ${av.ganador.meta})` +
+    return `🏆 *Ganador del reto de ayer (${av.nombre}):* ${nom(av.ganador)} con ${conU(miles(av.ganador.v), av)} (meta ${av.ganador.meta})` +
+      (av.premio ? `\n🎁 Se lleva: ${av.premio}` : '') +
       (otros.length ? `\nTambién cumplieron: ${otros.join(', ')} 👏` : '');
   }
   const cerca = av.tabla[0];
-  return `😬 *Reto de ayer (${av.nombre}):* nadie llegó. El más cerca fue ${nom(cerca)} con ${miles(cerca.v)} de ${cerca.meta} paq.`;
+  return `😬 *Reto de ayer (${av.nombre}):* nadie llegó. El más cerca fue ${nom(cerca)} con ${miles(cerca.v)} de ${conU(cerca.meta, av)}.`;
 }
 
 export function textoRetoTabla(av) {
-  if (!av || !av.tabla.length) return '';
+  if (!av) return '';
+  if (av.libre) return textoRetoAnuncio(av);
+  if (!av.tabla.length) return '';
   const nom = (r) => `${r.ruta}${r.nombre ? ` ${primerNombre(r.nombre, r.ruta)}` : ''}`;
   return [
-    `🎯 *RETO ${av.nombre}* · equipo ${miles(av.total)} de ${miles(av.metaTotal)} paq`,
+    `🎯 *RETO ${av.nombre}* · equipo ${miles(av.total)} de ${conU(miles(av.metaTotal), av)}`,
     ...av.tabla.map((r, i) => `${medalla(i + 1) || `${i + 1}.`} ${nom(r)}: ${miles(r.v)}/${r.meta}${r.cumple ? ' ✅' : ''}`),
-  ].join('\n');
+    av.premio ? `🎁 Premio: ${av.premio}` : null,
+  ].filter(Boolean).join('\n');
 }
 
 export function textoRetoVendedor(av, ruta, modo = 'dia') {
   if (!av) return '';
   const k = claveRuta(ruta);
-  const meta = av.metas[k];
+  const meta = av.metas?.[k];
+  if (av.tipo === 'libre') {
+    return `🎯 *Reto de hoy: ${av.nombre}*${av.texto ? `\n${av.texto}` : ''}${meta ? `\nTu meta: ${conU(meta, av)}` : ''}${av.premio ? `\n🎁 Premio: ${av.premio}` : ''}`;
+  }
   if (!meta) return '';
-  if (modo === 'anuncio') return `🎯 *Reto de hoy: ${av.nombre}* · tu meta ${meta} paq. ¡A ganarlo!`;
+  if (modo === 'anuncio') return `🎯 *Reto de hoy: ${av.nombre}* · tu meta ${conU(meta, av)}${av.premio ? ` · 🎁 ${av.premio}` : ''}. ¡A ganarlo!`;
   const i = av.tabla.findIndex((r) => r.ruta === k);
   if (i < 0) return '';
   const r = av.tabla[i];
   return r.cumple
-    ? `🎯 Reto ${av.nombre}: ✅ ${miles(r.v)} de ${meta} paq · vas ${i + 1}° de ${av.tabla.length}${i === 0 ? ' 🏆' : ''}`
-    : `🎯 Reto ${av.nombre}: ${miles(r.v)} de ${meta} paq · te faltan ${miles(meta - r.v)} · vas ${i + 1}° de ${av.tabla.length}`;
+    ? `🎯 Reto ${av.nombre}: ✅ ${miles(r.v)} de ${conU(meta, av)} · vas ${i + 1}° de ${av.tabla.length}${i === 0 ? ' 🏆' : ''}`
+    : `🎯 Reto ${av.nombre}: ${miles(r.v)} de ${conU(meta, av)} · te faltan ${miles(meta - r.v)} · vas ${i + 1}° de ${av.tabla.length}`;
 }
 
 // ---------------------------------------------------------------- 🏁 TE REBASARON
