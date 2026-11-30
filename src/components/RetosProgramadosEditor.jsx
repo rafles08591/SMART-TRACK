@@ -215,7 +215,7 @@ export default function RetosProgramadosEditor({ valor = [], onChange, disabled,
             <button type="button" style={st.btn("#22c55e")} onClick={() => setEditando(null)}>Listo</button>
             <button type="button" style={st.btn("#3b1212", "#fecaca")} onClick={() => quitar(editando)}>Quitar este reto</button>
           </div>
-          <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 6 }}>No olvides darle <b>Guardar</b> abajo para que el bot lo use.</div>
+          <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 6 }}>Al terminar dale <b>Guardar</b> (arriba de la pantalla o en el aviso naranja) para que el bot lo use.</div>
         </div>
       )}
 
