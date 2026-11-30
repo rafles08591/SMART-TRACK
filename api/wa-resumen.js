@@ -39,6 +39,35 @@ async function urlTarjeta(req, ruta, fecha, actualizadoEn, tipo = '') {
   return `${baseUrl(req)}/api/tarjeta?ruta=${encodeURIComponent(ruta)}&f=${fecha}&s=${s}&v=${v}${tipo ? `&t=${tipo}` : ''}`;
 }
 
+// 🎯 Reto del día como TABLA (imagen, estilo Sin visita) → URL firmada de /api/robotina-tabla. null si no aplica (reto libre / sin datos)
+async function urlTablaReto(req, av, fecha) {
+  if (!av || av.libre || !av.tabla?.length) return null;
+  const u = av.unidad === undefined ? 'paq' : av.unidad;
+  const hora = new Date().toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: 'numeric', minute: '2-digit' });
+  const n = (v) => Math.round(v).toLocaleString('es-MX');
+  const tabla = normalizarTabla({
+    titulo: `Reto · ${av.nombre}`,
+    subtitulo: `${fechaCorta(fecha)} · corte ${hora}${av.personalizado ? ' · reto de la gerencia' : ''}`,
+    pildora: 'RETO',
+    kpis: [
+      { etiqueta: 'Equipo', valor: `${n(av.total)} de ${n(av.metaTotal)}`, nota: `${u || 'avance'} del reto`, estado: av.total >= av.metaTotal ? 'ok' : 'medio' },
+      { etiqueta: 'Cumplieron', valor: `${av.cumplieron.length} de ${av.tabla.length}`, nota: av.premio ? `Premio: ${av.premio}` : 'rutas que pasaron su meta', estado: av.cumplieron.length ? 'ok' : 'mal' },
+    ],
+    encabezado: 'POR RUTA · AVANCE DEL RETO',
+    columna: `Llevan${u ? ` (${u})` : ''}`,
+    filas: av.tabla.map((r) => ({
+      ruta: r.ruta, nombre: primerNombre(r.nombre, r.ruta), valor: `${n(r.v)} de ${n(r.meta)}`,
+      detalle: r.cumple ? (av.ganador?.ruta === r.ruta ? 'cumplió · va ganando' : 'cumplió') : `faltan ${n(r.meta - r.v)}`,
+      pct: Math.round(r.pct), estado: r.cumple ? 'ok' : r.pct >= 50 ? 'medio' : 'mal',
+    })),
+    pie: av.premio ? `Gana quien pase su meta con más ${u === 'pz' ? 'piezas' : 'paquetes'} · Premio: ${av.premio}` : `Gana quien pase su meta con más ${u === 'pz' ? 'piezas' : 'paquetes'}`,
+  });
+  if (!tabla) return null;
+  const d = aBase64Url(tabla);
+  return `${baseUrl(req)}/api/robotina-tabla?d=${d}&s=${await firmar('TABLA', d)}`;
+}
+const captionReto = (av) => `🎯 *Reto del día: ${av.nombre}*${av.ganador ? ` · va ganando ${av.ganador.ruta} ${primerNombre(av.ganador.nombre, av.ganador.ruta)}` : ''}${av.premio ? `\n🎁 Premio: ${av.premio}` : ''}`;
+
 // Respuesta de la IA → si trae tabla, se manda como IMAGEN (la tabla) con el texto de pie de foto
 async function respuestaConTabla(req, r, mencionar = true) {
   const menc = mencionar ? r.mencionados : [];
@@ -80,7 +109,21 @@ async function retoDe(fecha, cfg, cache) {
   if (!fecha || cfg?.retoActivo === false) return null;
   const base = await fechaUltimoCorte({ antesDe: fecha });
   if (!base) return null;
-  return elegirReto(await companerasDe(base, cache), cfg, fecha);
+  const reto = elegirReto(await companerasDe(base, cache), cfg, fecha);
+  // Reto de un PRODUCTO: se mide con las piezas vendidas en OTC ese día
+  if (reto?.tipo === 'producto') {
+    const cod = String(reto.producto?.codigo || '').trim();
+    const art = String(reto.producto?.articulo || '').trim().toUpperCase();
+    reto.vendidoPorRuta = {};
+    for (const x of await otcRegistros(fecha).catch(() => [])) {
+      if (x.fecha && x.fecha !== fecha) continue;
+      const es = (cod && String(x.codigoArticulo || '').trim() === cod) || (art && String(x.articulo || '').trim().toUpperCase() === art);
+      if (!es) continue;
+      const r = claveRuta(x.vendedor);
+      reto.vendidoPorRuta[r] = (reto.vendidoPorRuta[r] || 0) + (Number(x.unidadesVendidas) || 0);
+    }
+  }
+  return reto;
 }
 const junta = (...partes) => partes.filter((x) => x && String(x).trim()).join('\n\n');
 
@@ -512,7 +555,10 @@ async function modoDia(req) {
   const porRuta = Object.fromEntries(filas.map((f) => [claveRuta(f.ruta), f]));
   const mensajes = [];
   const av = avanceReto(await retoDe(fecha, cfg, { [fecha]: filas }), filas, todos);
-  const tablaReto = textoRetoTabla(av);
+  // El reto va como TABLA (imagen) aparte; si no se puede (reto libre), como texto dentro del avance
+  const imgReto = await urlTablaReto(req, av, fecha).catch(() => null);
+  const tablaReto = imgReto ? '' : textoRetoTabla(av);
+  const msjReto = (c, tipo) => (imgReto ? [{ ruta: 'RETO', tipo, numero: destino(c), caption: captionReto(av), tarjeta_url: imgReto }] : []);
   for (const c of lista) {
     if (c.tipo === 'grupo') {
       const g = calcularGrupoDia(filas, todos);
@@ -527,6 +573,7 @@ async function modoDia(req) {
         ),
         tarjeta_url: await urlTarjeta(req, 'GRUPO', fecha, g.actualizado, 'dia'),
       });
+      mensajes.push(...msjReto(c, 'grupo'));
       continue;
     }
     if (c.tipo === 'equipo') {
@@ -537,6 +584,7 @@ async function modoDia(req) {
         caption: junta(llenarPlantilla(plantilla(cfg, 'equipo_dia'), { ...varsEquipoDia(eq), nombre: primerNombre(c.nombre, '') }), tablaReto, textoVualaEquipo(vuala, todos)),
         tarjeta_url: await urlTarjeta(req, 'EQUIPO', fecha, eq.actualizado, 'dia'),
       });
+      mensajes.push(...msjReto(c, 'equipo'));
       continue;
     }
     const fila = porRuta[claveRuta(c.ruta)];
@@ -938,6 +986,10 @@ async function modoBot(req) {
     const reto = await retoDe(hoy, cfg, fecha ? { [fecha]: filas } : {});
     if (!reto) return responder({ tipo: 'texto', texto: 'Hoy no hay reto activo.' });
     const av = fecha === hoy ? avanceReto(reto, filas, await listaContactos(cfg)) : null;
+    if (c.tipo === 'equipo' && av) {
+      const url = await urlTablaReto(req, av, fecha).catch(() => null);
+      if (url) return responder({ tipo: 'imagen', tarjeta_url: url, caption: `A la orden, ${tratoDe(c)} 🫡\n${captionReto(av)}` });
+    }
     const texto = c.tipo === 'equipo'
       ? (av ? textoRetoTabla(av) : textoRetoAnuncio(reto))
       : (av ? textoRetoVendedor(av, c.ruta) : textoRetoVendedor(reto, c.ruta, 'anuncio')) || textoRetoAnuncio(reto);
