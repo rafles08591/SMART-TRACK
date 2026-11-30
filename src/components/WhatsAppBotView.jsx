@@ -657,6 +657,12 @@ export default function WhatsAppBotView({ data, persistFresco, puedeEditar = tru
                       marcas={MARCAS_DIA}
                       rutas={(() => { const rs = [...new Set(rutas.map(claveRuta))].filter((r) => /^J\d{3}$/.test(r)).sort(); return rs.length ? rs : ["J201", "J202", "J203", "J204", "J205", "J206", "J207"]; })()}
                     />
+                    {sucio && puedeEditar && (
+                      <div style={{ marginTop: 10, padding: "10px 12px", borderRadius: 10, background: "#f59e0b1a", border: "1px solid #f59e0b66", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                        <span style={{ color: "#fbbf24", fontSize: 13, fontWeight: 700 }}>⚠ El bot todavía NO usa este reto: falta guardar.</span>
+                        <button type="button" style={{ ...S.btnPrimario, padding: "7px 14px" }} onClick={guardar}>💾 Guardar ahora</button>
+                      </div>
+                    )}
                   </>
                 )}
               </div>
