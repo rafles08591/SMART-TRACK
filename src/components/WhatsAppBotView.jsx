@@ -10,6 +10,7 @@ import { NOMBRES, MARCAS_DIA } from "../constants";
 import { supabase } from "../supabaseClient";
 import IndicadoresRobotinaView from "./IndicadoresRobotinaView";
 import ApodosProductosView from "./ApodosProductosView";
+import RetosProgramadosEditor from "./RetosProgramadosEditor";
 
 // Deben coincidir con PLANTILLAS_DEFAULT de api/_wa-lib.js
 const PLANTILLAS_DEFAULT = {
@@ -285,6 +286,8 @@ export default function WhatsAppBotView({ data, persistFresco, puedeEditar = tru
   const [retoActivo, setRetoActivo] = useState(guardado.retoActivo !== false);
   const [retoMarca, setRetoMarca] = useState(guardado.retoMarca || "");
   const [retoMeta, setRetoMeta] = useState(guardado.retoMeta || 0);
+  const [retoPersonalizado, setRetoPersonalizado] = useState(!!guardado.retoPersonalizado);
+  const [retosProgramados, setRetosProgramados] = useState(Array.isArray(guardado.retosProgramados) ? guardado.retosProgramados : []);
   const [rebaseActivo, setRebaseActivo] = useState(guardado.rebaseActivo !== false);
   const [tipoPlantilla, setTipoPlantilla] = useState("matutino");
   const [estado, setEstado] = useState("");
@@ -322,6 +325,8 @@ export default function WhatsAppBotView({ data, persistFresco, puedeEditar = tru
     setRetoActivo(guardado.retoActivo !== false);
     setRetoMarca(guardado.retoMarca || "");
     setRetoMeta(guardado.retoMeta || 0);
+    setRetoPersonalizado(!!guardado.retoPersonalizado);
+    setRetosProgramados(Array.isArray(guardado.retosProgramados) ? guardado.retosProgramados : []);
     setRebaseActivo(guardado.rebaseActivo !== false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.whatsappBot]);
@@ -395,6 +400,11 @@ export default function WhatsAppBotView({ data, persistFresco, puedeEditar = tru
           retoActivo,
           retoMarca: retoMarca || "",
           retoMeta: Math.max(0, Math.round(Number(retoMeta) || 0)),
+          retoPersonalizado,
+          // se guardan los de los últimos 30 días en adelante (los viejos se limpian solos)
+          retosProgramados: retosProgramados
+            .filter((r) => r?.fecha && r.fecha >= new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10))
+            .map((r) => ({ ...r, meta: Number(r.meta) > 0 ? Math.round(Number(r.meta)) : null })),
           rebaseActivo,
           actualizado: new Date().toISOString(),
         },
@@ -633,6 +643,23 @@ export default function WhatsAppBotView({ data, persistFresco, puedeEditar = tru
                 </label>
               </div>
               <div style={S.nota}>Los vendedores ven su meta y su lugar en la tarjeta; el grupo y el supervisor ven la tabla completa. También pueden escribirle <i>reto</i> al bot.</div>
+              <div style={{ borderTop: "1px solid #f59e0b33", marginTop: 12, paddingTop: 12 }}>
+                <Toggle on={retoPersonalizado} disabled={deshabilitado || !retoActivo}
+                  label="✍️ Reto personalizado: usar los retos que yo programe (marca, producto o libre, con meta por ruta y premio). Apagado = automático como hasta ahora"
+                  onChange={marcar((v) => setRetoPersonalizado(v))} />
+                {retoPersonalizado && retoActivo && (
+                  <>
+                    <div style={S.nota}>El día que tenga reto programado manda ése; los días sin reto programado sigue el automático de arriba.</div>
+                    <RetosProgramadosEditor
+                      valor={retosProgramados}
+                      onChange={marcar((v) => setRetosProgramados(v))}
+                      disabled={deshabilitado}
+                      marcas={MARCAS_DIA}
+                      rutas={(() => { const rs = [...new Set(rutas.map(claveRuta))].filter((r) => /^J\d{3}$/.test(r)).sort(); return rs.length ? rs : ["J201", "J202", "J203", "J204", "J205", "J206", "J207"]; })()}
+                    />
+                  </>
+                )}
+              </div>
             </div>
             <Toggle on={rebaseActivo} disabled={deshabilitado}
               label="🏁 “Te rebasaron”: avisar por privado al vendedor que baja de lugar en el ranking del día (paquetes) cuando se carga un avance"
