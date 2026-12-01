@@ -345,6 +345,48 @@ async function consultaPublica(req, accion, d) {
   return [{ ok: true, otc: vistaOtc(fin), enviado: env.ok, error_envio: env.error }];
 }
 
+// ---------- 🎟️ RASCADITO: pantalla antes del catálogo. 1 vez por semana por cliente; el premio lo sortea el SERVIDOR
+// (el celular solo lo destapa) y se aplica solo en su siguiente pedido de esa semana.
+// otc_rasca_config (id=1): { activo, premios:[{ tipo:'descuento'|'regalo'|'nada', valor, texto, peso, minimo }] }
+// otc_rascas: (telefono, semana) → premio, usado_en, pedido_id
+const semanaMX = (hoy) => { const d = new Date(`${hoy}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+async function rascaConfig() {
+  try { const [c] = await rest('otc_rasca_config?id=eq.1&select=*'); return c || null; } catch { return null; }
+}
+function premiosValidos(cfg) {
+  if (!cfg?.activo) return [];
+  return (Array.isArray(cfg.premios) ? cfg.premios : []).filter((p) => Number(p?.peso) > 0 && (
+    p.tipo === 'nada' || (p.tipo === 'descuento' && Number(p.valor) > 0 && Number(p.valor) <= 50) || (p.tipo === 'regalo' && String(p.texto || '').trim())));
+}
+function sortear(lista) {
+  const total = lista.reduce((s, p) => s + Number(p.peso), 0);
+  const r = (crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32) * total;
+  let acc = 0;
+  for (const p of lista) { acc += Number(p.peso); if (r < acc) return p; }
+  return lista[lista.length - 1];
+}
+function vistaPremio(p) {
+  if (!p) return null;
+  const minimo = Number(p.minimo) > 0 ? Number(p.minimo) : 0;
+  const cond = minimo ? ` (compra mínima $${minimo})` : '';
+  if (p.tipo === 'descuento') return { tipo: 'descuento', valor: Number(p.valor), minimo, titulo: `${Number(p.valor)}% de descuento`, detalle: `En tu pedido de esta semana${cond}` };
+  if (p.tipo === 'regalo') return { tipo: 'regalo', minimo, titulo: String(p.texto).trim(), detalle: `Te lo entrega tu vendedor con tu pedido de esta semana${cond}` };
+  return { tipo: 'nada', titulo: 'Sigue participando', detalle: 'La próxima semana tienes otra oportunidad' };
+}
+async function rascaDe(tel, hoy) {
+  const [row] = await rest(`otc_rascas?telefono=eq.${tel}&semana=eq.${semanaMX(hoy)}&select=*`);
+  return row || null;
+}
+async function estadoRasca(tel, hoy) {
+  try {
+    if (!tel) return null;
+    const cfg = await rascaConfig();
+    const row = await rascaDe(tel, hoy);
+    if (row) return { disponible: false, premio: vistaPremio(row.premio), usado: !!row.usado_en };
+    return premiosValidos(cfg).length ? { disponible: true, premio: null, usado: false } : null;
+  } catch { return null; } // si las tablas aún no existen, el catálogo sigue normal
+}
+
 export default async function handler(req) {
   const url = new URL(req.url);
   if (req.method === 'OPTIONS') return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'GET,POST' } });
@@ -365,7 +407,29 @@ export default async function handler(req) {
         productos: prods.map((p) => paraCliente(p, hoy)),
         cliente: cli[0] ? { nombre: cli[0].nombre, ruta: normRuta(cli[0].ruta), dia_visita: cli[0].dia_visita } : null,
         identificado: !!tel,
+        rasca: await estadoRasca(tel, hoy),
       }, 200, 'no-store');
+    }
+
+    if (req.method === 'POST' && accion === 'rasca') {
+      const hoy = hoyMX();
+      const tel = await telDeLink(body.c);
+      if (!tel) return json({ error: 'Abre el catálogo desde el botón CATÁLOGO del WhatsApp que te enviamos.' }, 401);
+      const ya = await rascaDe(tel, hoy);
+      if (ya) return json({ premio: vistaPremio(ya.premio), usado: !!ya.usado_en, repetido: true });
+      const lista = premiosValidos(await rascaConfig());
+      if (!lista.length) return json({ error: 'El rascadito no está activo.' }, 404);
+      const g = sortear(lista);
+      const premio = { tipo: g.tipo, valor: Number(g.valor) || null, texto: String(g.texto || '').trim() || null, minimo: Number(g.minimo) || null };
+      try {
+        await rest('otc_rascas', { method: 'POST', body: JSON.stringify({ telefono: tel, semana: semanaMX(hoy), premio }) });
+      } catch (e) {
+        // dos toques al mismo tiempo: se queda el primero que se guardó
+        const otro = await rascaDe(tel, hoy);
+        if (otro) return json({ premio: vistaPremio(otro.premio), usado: !!otro.usado_en, repetido: true });
+        throw e;
+      }
+      return json({ premio: vistaPremio(premio) });
     }
 
     if (req.method === 'GET' && accion === 'pendientes') {
@@ -416,13 +480,28 @@ export default async function handler(req) {
           precio: pr.precio, precio_normal: pr.normal, promo: pr.promo, regalo: pr.regalo || 0, importe: redondea(pr.precio * i.cantidad) });
       }
       if (!productos.length) return json({ error: 'Los productos de tu carrito ya no están disponibles. Recarga la página.' }, 409);
-      const total = redondea(productos.reduce((s, x) => s + x.importe, 0));
-      const ahorro = redondea(productos.reduce((s, x) => s + (x.precio_normal - x.precio) * x.cantidad + (x.regalo || 0) * x.precio_normal, 0));
+      const totalBruto = redondea(productos.reduce((s, x) => s + x.importe, 0));
+      const ahorroBruto = redondea(productos.reduce((s, x) => s + (x.precio_normal - x.precio) * x.cantidad + (x.regalo || 0) * x.precio_normal, 0));
       const regalos = productos.reduce((s, x) => s + (x.regalo || 0), 0);
 
       const cli = (await rest(`clientes_otc?telefono=eq.${tel}&select=*`))[0] || {};
       if (!cli.telefono && nombreEscrito.length < 2) return json({ error: 'Escribe el nombre de tu negocio.' }, 400);
       const nota = String(body.nota || '').trim().slice(0, 300);
+
+      // 🎟️ premio del rascadito de esta semana (si tiene uno sin usar)
+      let total = totalBruto, ahorro = ahorroBruto, premioAplicado = null, premioAviso = null, rasca = null, lineaPremio = '';
+      try { rasca = await rascaDe(tel, hoy); } catch { rasca = null; }
+      if (rasca && !rasca.usado_en && rasca.premio?.tipo && rasca.premio.tipo !== 'nada') {
+        const vp = vistaPremio(rasca.premio);
+        if (vp.minimo && totalBruto < vp.minimo) {
+          premioAviso = `Tu premio del rascadito (${vp.titulo}) aplica con compra mínima de $${vp.minimo}. Te lo guardamos para otro pedido de esta semana.`;
+        } else {
+          const desc = vp.tipo === 'descuento' ? redondea(totalBruto * vp.valor / 100) : 0;
+          total = redondea(totalBruto - desc); ahorro = redondea(ahorroBruto + desc);
+          premioAplicado = { ...vp, descuento: desc };
+          lineaPremio = `\n🎟️ Premio rascadito: ${vp.titulo}${desc ? ` (−$${desc})` : ' — entregar con el pedido'}`;
+        }
+      }
       const pedido = await guardarPedido({
         telefono: tel,
         codigo_cliente: cli.codigo_cliente || null,
@@ -431,13 +510,17 @@ export default async function handler(req) {
         dia_visita: cli.dia_visita || null,
         origen: 'web',
         productos,
-        texto: productos.map((p) => `${p.cantidad} x ${p.producto} · $${p.importe}${p.regalo ? ` + ${p.regalo} de regalo 🎁` : p.promo ? ' (promo)' : ''}`).join('\n'),
+        texto: productos.map((p) => `${p.cantidad} x ${p.producto} · $${p.importe}${p.regalo ? ` + ${p.regalo} de regalo 🎁` : p.promo ? ' (promo)' : ''}`).join('\n') + lineaPremio,
         total,
-        nota: [nota, !cli.telefono ? 'Cliente NO registrado en la base de la cuponera' : ''].filter(Boolean).join(' · ') || null,
+        nota: [premioAplicado ? `🎟️ PREMIO RASCADITO: ${premioAplicado.titulo}${premioAplicado.descuento ? ` (ya descontado −$${premioAplicado.descuento})` : ' — ENTREGAR'}` : '',
+          nota, !cli.telefono ? 'Cliente NO registrado en la base de la cuponera' : ''].filter(Boolean).join(' · ') || null,
       });
+      if (premioAplicado) {
+        await rest(`otc_rascas?telefono=eq.${tel}&semana=eq.${rasca.semana}`, { method: 'PATCH', body: JSON.stringify({ usado_en: new Date().toISOString(), pedido_id: pedido.id }) }).catch(() => {});
+      }
       await avisar(pedido);
       return json({ ok: true, folio: pedido.id, total, ahorro, regalos, dia_visita: pedido.dia_visita, registrado: !!cli.telefono,
-        nombre: pedido.nombre, c: cli.telefono ? `${tel}.${await firma(tel)}` : null });
+        nombre: pedido.nombre, c: cli.telefono ? `${tel}.${await firma(tel)}` : null, premio: premioAplicado, premio_aviso: premioAviso });
     }
 
     // ======================= SESIÓN o BOT =======================
