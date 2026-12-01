@@ -4,6 +4,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { supabase } from "../supabaseClient";
+import RascaditoAdmin from "./RascaditoAdmin";
 
 const CATEGORIAS_BASE = ["Cigarros", "Encendedores", "Vualá y dulces", "Bebidas", "Otros"];
 const BUCKET = "catalogo_otc";
@@ -309,6 +310,8 @@ export default function CatalogoOtcAdmin() {
         </div>
         {estado && <div style={{ fontSize: 12.5, marginTop: 8, color: estado.startsWith("❌") ? "#f87171" : "#9AA7BD" }}>{estado}</div>}
       </div>
+
+      <RascaditoAdmin />
 
       {editando && <Editor key={editando.id || "nuevo"} inicial={editando} categorias={categorias} onGuardado={guardado} onCerrar={() => setEditando(null)} />}
       {error && <div className="card" style={{ padding: 12, marginBottom: 12, color: "#f87171", fontSize: 13 }}>⚠️ {error}</div>}
