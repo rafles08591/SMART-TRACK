@@ -109,6 +109,29 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:14p
 .cargando{padding:60px 0;text-align:center;color:var(--muted)}
 .nota-entrega{background:var(--card);border-radius:14px;padding:12px 14px;margin-top:14px;font-size:13.5px;color:var(--muted);box-shadow:var(--shadow)}
 .nota-entrega b{color:var(--ink)}
+
+/* ===== 🎟️ RASCADITO ===== */
+.rasca{position:fixed;inset:0;z-index:60;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px 18px calc(24px + env(safe-area-inset-bottom));
+  background:radial-gradient(120% 80% at 50% 0%,#ef4444 0%,#b91c1c 45%,#7f1d1d 100%);color:#fff;text-align:center;overflow:hidden}
+.rasca.on{display:flex}
+.rasca h2{font:900 34px/1.05 Archivo,system-ui,sans-serif;margin:0;letter-spacing:.5px;text-transform:uppercase;text-shadow:0 3px 0 rgba(0,0,0,.18)}
+.rasca .rsub{font:600 15px/1.35 Inter,system-ui,sans-serif;opacity:.92;max-width:320px;margin:0}
+.rasca .boleto{position:relative;width:min(88vw,340px);aspect-ratio:17/11;border-radius:20px;background:#fff;color:#1c1917;box-shadow:0 18px 40px rgba(0,0,0,.35);overflow:hidden;
+  border:4px dashed #fcd34d}
+.rasca .premio{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:6px}
+.rasca .premio .ico{font-size:44px;line-height:1}
+.rasca .premio .pt{font:900 26px/1.1 Archivo,system-ui,sans-serif;color:#b91c1c}
+.rasca .premio.nada .pt{color:#57534e}
+.rasca .premio .pd{font:500 13px/1.3 Inter,system-ui,sans-serif;color:#78716c}
+.rasca canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;transition:opacity .6s}
+.rasca .rayuda{font:600 13px Inter,system-ui,sans-serif;opacity:.85}
+.rasca .rir{display:none;background:#fff;color:#b91c1c;border:none;border-radius:999px;padding:14px 28px;font:800 16px Archivo,system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.25)}
+.rasca .rir.on{display:inline-block;animation:rpop .35s ease-out}
+.rasca .rluego{background:none;border:none;color:#fff;opacity:.75;font:600 13px Inter,system-ui,sans-serif;text-decoration:underline;cursor:pointer}
+.rasca .conf{position:absolute;top:-30px;font-size:22px;animation:rcae linear forwards;pointer-events:none}
+@keyframes rcae{to{transform:translateY(110vh) rotate(540deg)}}
+@keyframes rpop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+.premio-banda{width:100%;margin-top:8px;padding:10px 12px;border-radius:12px;background:var(--tag);color:var(--tag-ink);font:700 13px/1.3 Inter,system-ui,sans-serif}
 </style>
 </head>
 <body>
@@ -127,6 +150,14 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:14p
 </div>
 
 <div class="barra" id="barra"><button id="verCarrito"><span><span class="bn" id="barraN">🛒 Tu pedido</span><span class="bs" id="barraS"></span></span><span class="bt"><small>Subtotal</small><span id="barraT">$0</span></span></button></div>
+<div class="rasca" id="rasca" role="dialog" aria-label="Rasca y gana">
+  <h2>¡Rasca y gana!</h2>
+  <p class="rsub">Rasca y obtén un premio para tu pedido de esta semana 🎁</p>
+  <div class="boleto"><div class="premio" id="rPremio"><div class="ico">🎁</div><div class="pt">…</div></div><canvas id="rCanvas"></canvas></div>
+  <div class="rayuda" id="rAyuda">👆 Pasa tu dedo sobre la tarjeta</div>
+  <button class="rir" id="rIr">Ir al catálogo →</button>
+  <button class="rluego" id="rLuego">Ahora no, ver el catálogo</button>
+</div>
 <div class="velo" id="velo"></div>
 <div class="hoja" id="hoja"></div>
 
@@ -182,18 +213,92 @@ function precioDe(p, cant) {
 const esRegalo = (pr) => pr?.tipo === 'regalo';
 const textoRegalo = (pr) => `Por cada ${pr.paga} te regalamos ${pr.lleva - pr.paga}`;
 
+
+// ===================== 🎟️ RASCADITO =====================
+// El premio lo decide el servidor al primer toque (1 vez por semana); aquí solo se destapa.
+let rasca = null;
+function pintarPremio(pr) {
+  const el = $('#rPremio');
+  if (!pr) { el.innerHTML = '<div class="ico">😕</div><div class="pt" style="font-size:18px">No se pudo cargar</div><div class="pd">Intenta más tarde</div>'; return; }
+  el.className = 'premio' + (pr.tipo === 'nada' ? ' nada' : '');
+  el.innerHTML = `<div class="ico">${pr.tipo === 'descuento' ? '🏷️' : pr.tipo === 'regalo' ? '🎁' : '🍀'}</div>
+    <div class="pt">${pr.tipo === 'nada' ? 'Sigue participando' : '¡Ganaste! ' + esc(pr.titulo)}</div><div class="pd">${esc(pr.detalle || '')}</div>`;
+}
+function confeti() {
+  const r = $('#rasca'), em = ['🎉', '✨', '🎊', '⭐', '🎁'];
+  for (let i = 0; i < 36; i++) {
+    const d = document.createElement('div'); d.className = 'conf'; d.textContent = em[i % em.length];
+    d.style.left = Math.random() * 100 + 'vw'; d.style.animationDuration = 1.8 + Math.random() * 1.6 + 's'; d.style.animationDelay = Math.random() * .5 + 's';
+    r.appendChild(d); setTimeout(() => d.remove(), 4200);
+  }
+}
+function cerrarRasca() { $('#rasca').classList.remove('on'); document.body.style.overflow = ''; encabezado(); }
+function abrirRasca() {
+  const cont = $('#rasca'); cont.classList.add('on'); document.body.style.overflow = 'hidden';
+  const cv = $('#rCanvas'), box = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = box.width * dpr; cv.height = box.height * dpr;
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.scale(dpr, dpr);
+  const W = box.width, H = box.height;
+  // capa plateada
+  const gr = g.createLinearGradient(0, 0, W, H);
+  gr.addColorStop(0, '#d6d3d1'); gr.addColorStop(.45, '#f5f5f4'); gr.addColorStop(.55, '#e7e5e4'); gr.addColorStop(1, '#a8a29e');
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  g.save(); g.globalAlpha = .18; g.fillStyle = '#57534e'; g.font = '800 12px Archivo, sans-serif'; g.rotate(-.35);
+  for (let y = -H; y < H * 2; y += 26) for (let x = -W; x < W * 2; x += 70) g.fillText('RASCA', x, y);
+  g.restore();
+  g.fillStyle = '#7f1d1d'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '900 30px Archivo, sans-serif'; g.fillText('RASCA AQUÍ', W / 2, H / 2 - 8);
+  g.font = '700 14px Inter, sans-serif'; g.fillStyle = '#57534e'; g.fillText('🪙 descubre tu premio', W / 2, H / 2 + 24);
+  g.globalCompositeOperation = 'destination-out'; g.lineWidth = 38; g.lineCap = 'round'; g.lineJoin = 'round';
+
+  let pidiendo = null, rascando = false, ult = null, n = 0, listo = false;
+  const pedir = () => pidiendo || (pidiendo = fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'rasca', c: C }) })
+    .then((r) => r.json().then((j) => { if (!r.ok) throw new Error(j.error); return j; }))
+    .then((j) => { rasca = { disponible: false, premio: j.premio, usado: !!j.usado }; pintarPremio(j.premio); })
+    .catch(() => pintarPremio(null)));
+  const pos = (e) => { const b = cv.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+  const limpio = () => {
+    const d = g.getImageData(0, 0, cv.width, cv.height).data; let t = 0, v = 0;
+    for (let i = 3; i < d.length; i += 4 * 24) { t++; if (d[i] === 0) v++; }
+    return v / t;
+  };
+  const destapar = () => {
+    if (listo) return; listo = true;
+    pedir().then(() => {
+      cv.style.opacity = '0'; setTimeout(() => (cv.style.display = 'none'), 600);
+      $('#rAyuda').style.display = 'none'; $('#rLuego').style.display = 'none'; $('#rIr').classList.add('on');
+      if (rasca?.premio && rasca.premio.tipo !== 'nada') confeti();
+    });
+  };
+  cv.onpointerdown = (e) => { pedir(); rascando = true; ult = pos(e); cv.setPointerCapture(e.pointerId); g.beginPath(); g.arc(ult.x, ult.y, 19, 0, 7); g.fill(); };
+  cv.onpointermove = (e) => {
+    if (!rascando || listo) return;
+    const p = pos(e); g.beginPath(); g.moveTo(ult.x, ult.y); g.lineTo(p.x, p.y); g.stroke(); ult = p;
+    if (++n % 10 === 0 && limpio() > 0.5) destapar();
+  };
+  cv.onpointerup = cv.onpointercancel = () => { rascando = false; if (!listo && limpio() > 0.5) destapar(); };
+  $('#rIr').onclick = cerrarRasca;
+  $('#rLuego').onclick = cerrarRasca; // sin tocar no se gasta: la próxima vez que entre le vuelve a salir
+}
+function bandaPremio() {
+  const pr = rasca?.premio;
+  if (!pr || pr.tipo === 'nada' || rasca.usado) return '';
+  return `<div class="premio-banda">🎟️ Tu premio del rascadito: <b>${esc(pr.titulo)}</b>${pr.tipo === 'descuento' ? ' · se descuenta al enviar tu pedido' : ' · te lo entrega tu vendedor con tu pedido'}${pr.minimo ? ` (compra mínima ${money(pr.minimo)})` : ''}</div>`;
+}
+
 async function cargar() {
   try {
     const r = await fetch(`${API}?accion=catalogo${C ? '&c=' + encodeURIComponent(C) : ''}`);
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'No se pudo cargar');
-    productos = j.productos || []; cliente = j.cliente; identificado = j.identificado;
+    productos = j.productos || []; cliente = j.cliente; identificado = j.identificado; rasca = j.rasca || null;
     const ids = new Set(productos.map((p) => String(p.id)));
     for (const k of Object.keys(carrito)) if (!ids.has(k)) delete carrito[k];
     registrado = !!cliente;
     if (C && !identificado) olvidarCliente();
     encabezado();
     pintarChips(); pintar(); barra();
+    if (identificado && rasca?.disponible) abrirRasca();
   } catch (e) {
     $('#lista').innerHTML = `<div class="vacio">No pudimos cargar el catálogo.<br>${esc(e.message)}<br><br><button class="chip" onclick="location.reload()">Reintentar</button></div>`;
   }
@@ -204,7 +309,7 @@ function encabezado() {
     $('#saludo').textContent = 'Hola, ' + cliente.nombre.split(' ').slice(0, 3).join(' ');
     $('#subt').textContent = cliente.dia_visita ? `Tu pedido se entrega el ${cliente.dia_visita.toLowerCase()} con tu vendedor.` : 'Te lo entrega tu vendedor en tu día de visita.';
   }
-  $('#quien').innerHTML = identificado ? '' : `<div class="yo" style="width:100%">${veníaEnLiga ? '⚠️ No pudimos reconocer tu liga.' : ''} Para enviar tu pedido entra desde el botón <b>CATÁLOGO</b> del WhatsApp que te enviamos. Después ya te reconocemos siempre.</div>
+  $('#quien').innerHTML = identificado ? bandaPremio() : `<div class="yo" style="width:100%">${veníaEnLiga ? '⚠️ No pudimos reconocer tu liga.' : ''} Para enviar tu pedido entra desde el botón <b>CATÁLOGO</b> del WhatsApp que te enviamos. Después ya te reconocemos siempre.</div>
     ${veníaEnLiga ? `<div style="width:100%;font-size:10px;opacity:.55;word-break:break-all;margin-top:4px">ref: ${esc(LIGA_CRUDA.slice(0, 120))}</div>` : ''}`;
 }
 
@@ -323,14 +428,18 @@ function verCarrito(error = '') {
     <div class="tot">
       <div><span>${r.piezas} pieza${r.piezas === 1 ? '' : 's'}${r.regalos ? ` + ${r.regalos} de regalo 🎁` : ''}</span><span></span></div>
       ${r.ahorro > 0.009 ? `<div class="ahorro"><span>Te ahorras</span><span>${money(r.ahorro)}</span></div>` : ''}
-      <div class="g"><span>Total</span><span>${money(r.total)}</span></div>
+      ${(() => { const pr = rasca?.premio; if (!pr || pr.tipo === 'nada' || rasca.usado) return '';
+        if (pr.minimo && r.total < pr.minimo) return `<div class="pres" style="margin-top:6px">🎟️ Tu premio (${esc(pr.titulo)}) aplica desde ${money(pr.minimo)} de compra</div>`;
+        if (pr.tipo === 'descuento') { const d = Math.round(r.total * pr.valor) / 100; return `<div class="ahorro"><span>🎟️ Premio rascadito ${pr.valor}%</span><span>−${money(d)}</span></div><div class="g"><span>Total con premio</span><span>${money(r.total - d)}</span></div>`; }
+        return `<div class="ahorro"><span>🎟️ Premio: ${esc(pr.titulo)}</span><span>🎁</span></div>`; })()}
+      ${(() => { const pr = rasca?.premio; return pr && pr.tipo === 'descuento' && !rasca.usado && !(pr.minimo && r.total < pr.minimo) ? '' : `<div class="g"><span>Total</span><span>${money(r.total)}</span></div>`; })()}
     </div>
     ${registrado ? `<div class="pres" style="margin-top:14px">Pedido para <b>${esc(cliente?.nombre || '')}</b></div>`
       : identificado ? `<label for="fNom">¿Cómo se llama tu negocio?</label><input class="campo" id="fNom" autocomplete="organization" value="${v('fNom')}">`
       : `<div class="err" style="color:var(--muted)">Para enviar tu pedido abre el catálogo desde el botón <b>CATÁLOGO</b> del mensaje de WhatsApp que te enviamos. Tu carrito se queda guardado.</div>`}
     <label for="fNota">¿Algún comentario? (opcional)</label><input class="campo" id="fNota" maxlength="300" placeholder="Ej. dejarlo con mi hijo, en la tarde…" value="${v('fNota')}">
     ${error ? `<div class="err">${esc(error)}</div>` : ''}
-    <button class="enviar" id="enviar" ${identificado ? '' : 'disabled'}>Enviar pedido · ${money(r.total)}</button>`, 'carrito');
+    <button class="enviar" id="enviar" ${identificado ? '' : 'disabled'}>Enviar pedido · ${money((() => { const pr = rasca?.premio; return pr?.tipo === 'descuento' && !rasca.usado && !(pr.minimo && r.total < pr.minimo) ? r.total - Math.round(r.total * pr.valor) / 100 : r.total; })())}</button>`, 'carrito');
 }
 
 async function enviar() {
@@ -343,6 +452,7 @@ async function enviar() {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'No se pudo enviar');
     carrito = {}; guardar(); pintar(); barra();
+    if (j.premio && rasca) { rasca.usado = true; encabezado(); }
     if (j.c && !identificado) { // ya sabemos quién es: la próxima vez entra directo
       C = j.c; identificado = true; registrado = true; cliente = { nombre: j.nombre, dia_visita: j.dia_visita };
       guardarCliente(C);
@@ -352,6 +462,8 @@ async function enviar() {
       <h3>¡Pedido recibido!</h3>
       <p>Folio <b>#${esc(j.folio)}</b> · Total <b>${money(j.total)}</b>${j.ahorro > 0.009 ? ` · ahorraste ${money(j.ahorro)}` : ''}${j.regalos ? ` · 🎁 ${j.regalos} de regalo` : ''}</p>
       <p>${j.dia_visita ? `Se entrega el <b>${esc(j.dia_visita.toLowerCase())}</b> con tu vendedor.` : 'Tu vendedor te lo entrega en tu día de visita.'}</p>
+      ${j.premio ? `<p>🎟️ Premio del rascadito: <b>${esc(j.premio.titulo)}</b>${j.premio.descuento ? ` (ya descontado −${money(j.premio.descuento)})` : ' — te lo entrega tu vendedor'}</p>` : ''}
+      ${j.premio_aviso ? `<p>${esc(j.premio_aviso)}</p>` : ''}
       ${j.registrado ? '' : '<p>Un supervisor te contactará para confirmar tu día de entrega.</p>'}
       <button class="enviar" data-cerrar>Seguir viendo el catálogo</button></div>`, 'ok');
   } catch (e) { verCarrito(e.message); }
