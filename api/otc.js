@@ -555,7 +555,17 @@ export default async function handler(req) {
     if (!autorizado(req)) return json({ error: 'no autorizado' }, 401);
 
     if (req.method === 'POST' && accion === 'respuesta_promo') {
-      return json(await respuestaPromo(normTel(body.telefono), body.texto, body.boton));
+      // n8n manda aquí CADA mensaje que escribe un cliente → se contesta lo de baja y se guarda en otc_mensajes
+      const tel = normTel(body.telefono);
+      const res = await respuestaPromo(tel, body.texto, body.boton);
+      if (tel.length === 12) {
+        const fila = { telefono: tel, texto: String(body.texto || '').slice(0, 1000) || null, boton: String(body.boton || '') || null,
+          tipo: String(body.tipo || '') || null, nombre_whatsapp: String(body.nombre_whatsapp || '').slice(0, 80) || null,
+          message_id: String(body.message_id || '') || null, accion: res.manejado ? res.accion : null };
+        await rest('otc_mensajes', { method: 'POST', headers: { Prefer: 'return=minimal,resolution=ignore-duplicates' }, body: JSON.stringify(fila) })
+          .catch(() => {}); // si la tabla aún no existe, el bot sigue igual
+      }
+      return json(res);
     }
     if (req.method === 'GET' && accion === 'clientes_dia') {
       const dia = normDia(url.searchParams.get('dia'));
