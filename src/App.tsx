@@ -35,6 +35,7 @@ import { parseVisitasNurRaw, RUTA_POR_NUR } from "./visitasNurParser";
 const NUR_MEDIO_MAYOREO = "802878M050";
 const VENDEDOR_MEDIO_MAYOREO = "MEDIO MAYOREO";
 
+import { cacheLeer, cacheGuardar } from "./cacheLocal";
 import { supabase } from "./supabaseClient";
 import { paquetesACajetillas, infoProducto } from "./productosFacturables";
 import Login from "./components/Login";
@@ -526,6 +527,40 @@ function useChequeoDeVersion() {
   }, []);
 }
 
+
+// ---- Caché del documento grande (ventas_app_state) ----
+// Solo se usa si en Supabase existe app_state_version() (lo crea app_state_cache.sql junto con el trigger
+// que actualiza updated_at en CADA cambio, venga de la app, del robot o de los bots). Sin eso, todo sigue como antes.
+const CACHE_DOC_KEY = "smarttrack_doc_cache_v1";
+function normVersion(ts) {
+  // Postgres y el tiempo real escriben la hora con formatos distintos; se reduce a "milisegundos.microsegundos"
+  if (!ts) return null;
+  const t = String(ts).trim().replace(" ", "T");
+  const micro = (t.match(/\.(\d+)/)?.[1] || "").padEnd(6, "0");
+  let base = t.replace(/\.\d+/, "");
+  const zona = base.match(/([zZ]|[+-]\d\d(:?\d\d)?)$/)?.[0];
+  if (!zona) base += "Z";
+  else if (/^[+-]\d\d$/.test(zona)) base += ":00";
+  else if (/^[+-]\d{4}$/.test(zona)) base = base.slice(0, -2) + ":" + base.slice(-2);
+  const ms = Date.parse(base.replace(/([zZ]|[+-]\d\d:\d\d)$/, `.${micro.slice(0, 3)}$1`));
+  if (Number.isNaN(ms)) return null;
+  return `${ms}.${micro.slice(3, 6)}`;
+}
+let versionDisponible = null; // null = no se ha probado · false = falta el SQL
+async function versionEnServidor(id) {
+  if (versionDisponible === false) return null;
+  const { data, error } = await supabase.rpc("app_state_version", { p_id: id });
+  if (error) { if (error.code === "PGRST202" || error.code === "42883" || /app_state_version/i.test(error.message || "")) versionDisponible = false; return null; }
+  versionDisponible = true;
+  return normVersion(data);
+}
+function leerCacheDoc() {
+  try { const c = JSON.parse(localStorage.getItem(CACHE_DOC_KEY) || "null"); return c && c.v && c.data ? c : null; } catch { return null; }
+}
+function guardarCacheDoc(v, data) {
+  try { if (v && data) localStorage.setItem(CACHE_DOC_KEY, JSON.stringify({ v, data })); } catch { /* sin espacio: se ignora */ }
+}
+
 export default function App() {
   useChequeoDeVersion();
   const [dataBase, setData] = useState(null);
@@ -607,6 +642,10 @@ export default function App() {
   const colaPersistenciaFrescaRef = useRef(Promise.resolve());
   // Última versión conocida del documento en Supabase (para mandar solo lo que cambió)
   const ultimoServidorRef = useRef(null);
+  // Versión (updated_at) del documento que tenemos en ultimoServidorRef. Si el servidor sigue en esa misma
+  // versión, NO se vuelve a descargar el documento completo (~1 MB): ahorra casi todo el egress de Supabase.
+  // null = no sabemos qué versión es → se descarga para estar seguros.
+  const versionServidorRef = useRef(null);
   // null = no se sabe, false = la función fusionar_app_state no existe todavía (se usa el guardado completo)
   const fusionDisponibleRef = useRef(null);
   // Estado visible del guardado en curso: null | "guardando" | "reintentando"
@@ -858,9 +897,19 @@ export default function App() {
 
   async function loadData() {
     try {
+      // ¿El documento sigue igual que el que guardamos en este celular? → se usa la copia, sin descargarlo
+      const vServ = await versionEnServidor(STATE_ID);
+      const cache = vServ ? leerCacheDoc() : null;
+      if (vServ && cache && cache.v === vServ) {
+        const loaded = { ...defaultData(), ...cache.data, mesaControl: cache.data.mesaControl || [] };
+        ultimoServidorRef.current = loaded;
+        versionServidorRef.current = vServ;
+        setData(loaded);
+        return;
+      }
       const { data: row, error } = await supabase
         .from("ventas_app_state")
-        .select("data")
+        .select("data,updated_at")
         .eq("id", STATE_ID)
         .single();
 
@@ -874,6 +923,8 @@ export default function App() {
       if (row && row.data && Object.keys(row.data).length > 0) {
         const loaded = { ...defaultData(), ...row.data, mesaControl: row.data.mesaControl || [] };
         ultimoServidorRef.current = loaded;
+        versionServidorRef.current = normVersion(row.updated_at);
+        guardarCacheDoc(versionServidorRef.current, row.data);
         setData(loaded);
       } else {
         const initial = defaultData();
@@ -917,7 +968,12 @@ export default function App() {
           if (nuevo && typeof nuevo === "object") {
             const loaded = { ...defaultData(), ...nuevo, mesaControl: nuevo.mesaControl || [] };
             ultimoServidorRef.current = loaded;
+            // el tiempo real trae el documento y su versión juntos → queda al día sin descargarlo
+            versionServidorRef.current = normVersion(payload.new?.updated_at);
+            guardarCacheDoc(versionServidorRef.current, nuevo);
             setData(loaded);
+          } else {
+            versionServidorRef.current = null; // llegó el aviso sin el documento: la próxima vez se descarga
           }
         }
       )
@@ -976,6 +1032,7 @@ export default function App() {
         return { ok: false, error };
       }
       ultimoServidorRef.current = next;
+      versionServidorRef.current = null; // nuestra escritura cambió la versión; el tiempo real trae la nueva
       setStatus("");
       return { ok: true };
     } catch (err) {
@@ -996,8 +1053,17 @@ export default function App() {
   // guardaría una versión desactualizada encima de la buena.
   async function obtenerDataFresca() {
     if (primeraLecturaRef.current) await primeraLecturaRef.current;
+    // Si lo que tenemos es exactamente la versión que hay en el servidor, no se descarga otra vez (~1 MB)
+    if (ultimoServidorRef.current && versionServidorRef.current) {
+      const vServ = await versionEnServidor(STATE_ID).catch(() => null);
+      if (vServ && vServ === versionServidorRef.current) {
+        const copia = { ...ultimoServidorRef.current };
+        if (visitasRef.current) copia.visitasSemana = visitasRef.current;
+        return copia;
+      }
+    }
     const { data: row, error } = await conTiempo(
-      supabase.from("ventas_app_state").select("data").eq("id", STATE_ID).single(),
+      supabase.from("ventas_app_state").select("data,updated_at").eq("id", STATE_ID).single(),
       45000
     );
     if (error) throw Object.assign(new Error(error.message || "No se pudo leer el estado más reciente."), { code: error.code });
@@ -1006,6 +1072,8 @@ export default function App() {
     // Las visitas ya no están en el documento: se usa la copia al día de su tabla (tiempo real)
     if (visitasRef.current) fresca.visitasSemana = visitasRef.current;
     ultimoServidorRef.current = fresca;
+    versionServidorRef.current = normVersion(row.updated_at);
+    guardarCacheDoc(versionServidorRef.current, row.data);
     return fresca;
   }
 
@@ -1217,30 +1285,58 @@ export default function App() {
     const miSecuencia = ++secuenciaVentasPeriodoRef.current;
     try {
       const TAMANO_PAGINA = 1000;
-      let todasLasFilas = [];
-      let desde = 0;
-      while (true) {
-        const { data: filas, error } = await supabase
-          .from("ventas_periodo")
-          .select("id, vendedor, fecha, marca, paquetes, monto, cliente")
-          .gte("fecha", periodoActual.inicio)
-          .lte("fecha", periodoActual.fin)
-          .order("id", { ascending: true })
-          .range(desde, desde + TAMANO_PAGINA - 1);
-
-        if (error) {
-          console.error("Error cargando ventas_periodo:", error);
-          break;
+      // Trae renglones del periodo (todos, o solo los que tienen id mayor a "despuesDe")
+      const traer = async (despuesDe = null) => {
+        let acumuladas = [];
+        let desde = 0;
+        while (true) {
+          let q = supabase
+            .from("ventas_periodo")
+            .select("id, vendedor, fecha, marca, paquetes, monto, cliente")
+            .gte("fecha", periodoActual.inicio)
+            .lte("fecha", periodoActual.fin);
+          if (despuesDe !== null) q = q.gt("id", despuesDe);
+          const { data: filas, error } = await q.order("id", { ascending: true }).range(desde, desde + TAMANO_PAGINA - 1);
+          if (error) throw error;
+          if (!filas || filas.length === 0) break;
+          acumuladas = acumuladas.concat(filas);
+          // Avanza exactamente lo que llegó (no asume que el servidor siempre regresa la página completa)
+          desde += filas.length;
         }
+        return acumuladas;
+      };
+      const aArreglo = (r) => [r.id, r.vendedor, r.fecha, r.marca || "", Number(r.paquetes) || 0, Number(r.monto) || 0, r.cliente || ""];
 
-        if (!filas || filas.length === 0) break;
-        todasLasFilas = todasLasFilas.concat(filas);
-        // Avanza exactamente lo que llegó (no asume que el servidor siempre
-        // regresa el tamaño de página completo), y se detiene solo cuando
-        // una página llega vacía — así funciona sin importar si Supabase
-        // tiene configurado un límite de filas distinto al que pedimos.
-        desde += filas.length;
+      // CACHÉ: las ventas del mes se guardan en este dispositivo; de Supabase solo se bajan los renglones NUEVOS
+      // (antes se bajaba el mes completo en cada apertura y en cada carga de archivo → la mayor parte del consumo).
+      // Al subir un archivo se insertan renglones nuevos y se borran los viejos de esas mismas fechas: aquí se hace
+      // lo mismo con la copia local, y al final se compara el total con el servidor; si no cuadra, se baja todo.
+      const clave = `ventas_${periodoActual.inicio}_${periodoActual.fin}`;
+      let todasLasFilas = null;
+      const cache = await cacheLeer(clave);
+      if (cache?.filas && Number.isFinite(cache.maxId)) {
+        try {
+          const nuevas = await traer(cache.maxId);
+          let base = cache.filas;
+          if (nuevas.length) {
+            const fechasNuevas = new Set(nuevas.map((r) => r.fecha));
+            const primerNuevo = nuevas[0].id;
+            base = base.filter((r) => !(fechasNuevas.has(r[2]) && r[0] < primerNuevo));
+          }
+          const candidato = base.concat(nuevas.map(aArreglo));
+          const { count, error } = await supabase
+            .from("ventas_periodo")
+            .select("id", { count: "exact", head: true })
+            .gte("fecha", periodoActual.inicio)
+            .lte("fecha", periodoActual.fin);
+          if (!error && count === candidato.length) todasLasFilas = candidato;
+        } catch (e) {
+          console.warn("Caché de ventas no usable, se descarga completo:", e);
+        }
       }
+      if (!todasLasFilas) todasLasFilas = (await traer()).map(aArreglo);
+      const maxId = todasLasFilas.reduce((m, r) => (r[0] > m ? r[0] : m), 0);
+      cacheGuardar(clave, { filas: todasLasFilas, maxId });
 
       // Si mientras se cargaba esto se disparó una carga MÁS nueva (otro
       // evento de tiempo real u otra llamada), esta respuesta ya quedó
@@ -1249,14 +1345,14 @@ export default function App() {
 
       setVentasPeriodoState(
         todasLasFilas.map((r) => ({
-          fecha: r.fecha,
-          vendedor: r.vendedor,
-          marca: r.marca || "",
+          fecha: r[2],
+          vendedor: r[1],
+          marca: r[3],
           estrategica: false,
-          monto: Number(r.monto) || 0,
-          paquetes: Number(r.paquetes) || 0,
+          monto: r[5],
+          paquetes: r[4],
           visitaEfectiva: false,
-          cliente: r.cliente || "",
+          cliente: r[6],
         }))
       );
     } catch (err) {
