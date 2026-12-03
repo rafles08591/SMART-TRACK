@@ -5,6 +5,7 @@ import { supabase } from "../supabaseClient";
 import { normalizarCodigo } from "../utils";
 import { RUTAS, NOMBRES } from "../constants";
 import RelojChecadorView from "./RelojChecadorView";
+import FacturaKioskoView from "./FacturaKioskoView";
 
 function hoyISO() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
@@ -810,7 +811,7 @@ function MensajesPanel({ mensajes, cargando, nuevosIds, onMarcarVistos }) {
 }
 
 export default function FacturasAdminView({ onLogout, asignarFoliosTickets, ocultarSalir }) {
-  const [vistaPrincipal, setVistaPrincipal] = useState("facturacion"); // "facturacion" | "checador"
+  const [vistaPrincipal, setVistaPrincipal] = useState("facturacion"); // "facturacion" | "checador" | "kiosko"
   const [vista, setVista] = useState("clientes"); // "clientes" | "mensajes" | "catalogo" (dentro de FACTURACIÓN)
   const [tab, setTab] = useState("prioritario");
   const [filtroEstado, setFiltroEstado] = useState("PENDIENTE"); // "PENDIENTE" (ESPERA+OBSERVACION) | "FACTURADO"
@@ -1319,7 +1320,7 @@ export default function FacturasAdminView({ onLogout, asignarFoliosTickets, ocul
   const hayNuevasNormal = nuevosNormalClaves.size > 0;
 
   return (
-    <div style={{ maxWidth: 920, width: "100%", boxSizing: "border-box", margin: "0 auto", padding: "24px 16px 60px", overflowX: "hidden" }}>
+    <div className="contenedor-app" style={{ maxWidth: 920, width: "100%", boxSizing: "border-box", margin: "0 auto", padding: "24px 16px 60px", overflowX: "hidden" }}>
       <style>{`
         @keyframes parpadeoTabPrioritario {
           0%, 100% { box-shadow: 0 0 0 0 rgba(255,215,0,0.85); background-color: rgba(255,215,0,0.15); }
@@ -1385,7 +1386,17 @@ export default function FacturasAdminView({ onLogout, asignarFoliosTickets, ocul
           RELOJ CHECADOR
           {vistaPrincipal === "checador" && <span className="tab-indicador-seleccionada" />}
         </button>
+        <button
+          className={vistaPrincipal === "kiosko" ? "btn" : "btn-ghost"}
+          style={{ flex: 1, position: "relative" }}
+          onClick={() => setVistaPrincipal("kiosko")}
+        >
+          🧾 FACTURAR TICKET
+          {vistaPrincipal === "kiosko" && <span className="tab-indicador-seleccionada" />}
+        </button>
       </div>
+
+      {vistaPrincipal === "kiosko" && <FacturaKioskoView />}
 
       {vistaPrincipal === "checador" && (
         <RelojChecadorView puedeSubir={true} rutaPropia={null} puedeVerBono={true} />
