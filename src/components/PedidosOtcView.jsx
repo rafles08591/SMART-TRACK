@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { supabase } from "../supabaseClient";
 import CatalogoOtcAdmin from "./CatalogoOtcAdmin";
+import MensajesOtc from "./MensajesOtc";
 
 const RUTAS = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
 const DIAS = ["LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO"];
@@ -586,10 +587,11 @@ export default function PedidosOtcView({ rol = "vendedor", rutaPropia, identidad
           <Pill activo={vista === "pedidos"} onClick={() => setVista("pedidos")}>Pedidos</Pill>
           {esStaff && <Pill activo={vista === "catalogo"} onClick={() => setVista("catalogo")} color="#22c55e">Catálogo</Pill>}
           <Pill activo={vista === "clientes"} onClick={() => setVista("clientes")} color="#a78bfa">Clientes</Pill>
+          <Pill activo={vista === "mensajes"} onClick={() => setVista("mensajes")} color="#f59e0b">💬 Mensajes y bajas</Pill>
         </div>
       )}
 
-      {vista === "catalogo" && esStaff ? <CatalogoOtcAdmin /> : vista === "clientes" ? <ClientesOtc rutaFija={esStaff ? null : miRuta} puedeImportar={esStaff} /> : (
+      {vista === "catalogo" && esStaff ? <CatalogoOtcAdmin /> : vista === "mensajes" ? <MensajesOtc rutaFija={esStaff ? null : miRuta} /> : vista === "clientes" ? <ClientesOtc rutaFija={esStaff ? null : miRuta} puedeImportar={esStaff} /> : (
         <>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
             {PERIODOS.map((p) => <Pill key={p.key} activo={periodo === p.key} onClick={() => setPeriodo(p.key)} color="#f59e0b">{p.label}</Pill>)}
