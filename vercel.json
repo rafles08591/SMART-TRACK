@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/api/factura-kiosko?accion=automatica", "schedule": "0 21 * * *" }
+  ]
+}
