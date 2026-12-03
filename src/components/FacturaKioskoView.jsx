@@ -336,6 +336,15 @@ function Automatica({ onHecho }) {
       onHecho?.(); revisar();
     } catch (e) { setMsg({ tipo: "error", t: e.message }); } finally { setCorriendo(false); }
   };
+  const [moviendo, setMoviendo] = useState("");
+  const mover = async (t, accion) => {
+    setMoviendo(`${t.cliente}-${t.ticket}`); setMsg(null);
+    try {
+      await api({ accion, cliente: t.cliente, ticket: t.ticket, fecha: t.fecha, importe: t.importe, motivo: "Facturado por otro medio" }, true);
+      setMsg({ tipo: "ok", t: accion === "excluir" ? `Ticket ${t.ticket} quitado: ya no se facturará automáticamente.` : `Ticket ${t.ticket} regresó a la lista.` });
+      await revisar();
+    } catch (e) { setMsg({ tipo: "error", t: e.message }); } finally { setMoviendo(""); }
+  };
   const pend = prev?.pendientes || [];
   return (
     <div className="card" style={card}>
@@ -353,14 +362,24 @@ function Automatica({ onHecho }) {
         <div style={{ marginTop: 12, fontSize: 13 }}>
           <div style={{ color: "#9AA7BD" }}>{prev.clientes} cliente{prev.clientes === 1 ? "" : "s"} en automático · <b style={{ color: "#E8EDF5" }}>{pend.length} por facturar</b> · {prev.saltados?.length || 0} ya hechos o en espera</div>
           {prev.clientes === 0 && <div style={{ color: "#f59e0b", marginTop: 6 }}>Ningún cliente tiene marcada la casilla "Facturar sus tickets automáticamente".</div>}
-          {pend.map((t) => (
-            <div key={`${t.cliente}-${t.ticket}`} style={{ padding: "6px 0", borderTop: "1px solid #1E2A42" }}>
-              <b>{t.nombre}</b> #{t.cliente} · ticket <b>{t.ticket}</b> · {t.fecha}{t.importe != null ? ` · ${$(t.importe)}` : ""} <span style={{ color: "#64748b", fontSize: 11.5 }}>({t.documento})</span>
-            </div>
-          ))}
+          {pend.length > 0 && <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 6 }}>Quita la palomita de los que <b>ya se facturaron por otro medio</b>; esos ya no se facturan solos.</div>}
+          {pend.map((t) => {
+            const k = `${t.cliente}-${t.ticket}`;
+            return (
+              <label key={k} style={{ display: "flex", gap: 10, alignItems: "center", padding: "6px 0", borderTop: "1px solid #1E2A42", cursor: "pointer", opacity: moviendo === k ? 0.5 : 1 }}>
+                <input type="checkbox" checked disabled={!!moviendo || corriendo} onChange={() => mover(t, "excluir")} title="Quitar: ya se facturó por otro medio" />
+                <span><b>{t.nombre}</b> #{t.cliente} · ticket <b>{t.ticket}</b> · {t.fecha}{t.importe != null ? ` · ${$(t.importe)}` : ""} <span style={{ color: "#64748b", fontSize: 11.5 }}>({t.documento})</span></span>
+              </label>
+            );
+          })}
           {(prev.saltados || []).length > 0 && (
             <details style={{ marginTop: 6 }}><summary style={{ color: "#9AA7BD", cursor: "pointer" }}>Ya hechos / en espera</summary>
-              {prev.saltados.map((t) => <div key={`${t.cliente}-${t.ticket}`} style={{ fontSize: 12, color: "#9AA7BD" }}>#{t.cliente} · ticket {t.ticket} · {t.motivo}</div>)}
+              {prev.saltados.map((t) => (
+                <div key={`${t.cliente}-${t.ticket}`} style={{ fontSize: 12, color: "#9AA7BD", display: "flex", gap: 8, alignItems: "center", padding: "3px 0" }}>
+                  <span>#{t.cliente} · ticket {t.ticket} · {t.motivo}</span>
+                  {t.excluido && <button className="btn-ghost" style={{ fontSize: 11.5, padding: "2px 8px" }} disabled={!!moviendo} onClick={() => mover(t, "incluir")}>↩ Volver a incluir</button>}
+                </div>
+              ))}
             </details>
           )}
         </div>
@@ -453,14 +472,14 @@ export default function FacturaKioskoView() {
         <div>
           {historial.length === 0 && <div style={{ color: "#9AA7BD", fontSize: 13 }}>Aún no se ha facturado nada desde SMART-TRACK.</div>}
           {historial.map((h) => (
-            <div key={h.id} className="card" style={{ padding: 10, marginBottom: 8, borderLeft: `3px solid ${h.estado === "creada" ? "#22c55e" : "#f87171"}` }}>
+            <div key={h.id} className="card" style={{ padding: 10, marginBottom: 8, borderLeft: `3px solid ${h.estado === "creada" ? "#22c55e" : h.estado === "excluida" ? "#64748b" : "#f87171"}` }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 700 }}>{porCodigo[h.codigo_cliente]?.legal_name || h.codigo_cliente} · ticket {h.ticket}</div>
                   <div style={{ fontSize: 12, color: "#9AA7BD" }}>{new Date(h.creado_en).toLocaleString("es-MX", { timeZone: "America/Mexico_City", dateStyle: "short", timeStyle: "short" })} · {$(h.total)} · {h.creado_por || ""}</div>
-                  {h.error && <div style={{ fontSize: 12, color: "#f87171" }}>{h.error}</div>}
+                  {h.error && <div style={{ fontSize: 12, color: h.estado === "excluida" ? "#9AA7BD" : "#f87171" }}>{h.error}</div>}
                 </div>
-                <div style={{ color: h.estado === "creada" ? "#22c55e" : "#f87171", fontWeight: 700, fontSize: 12.5 }}>{h.estado === "creada" ? "✓ Facturada" : "✗ Error"}</div>
+                <div style={{ color: h.estado === "creada" ? "#22c55e" : h.estado === "excluida" ? "#9AA7BD" : "#f87171", fontWeight: 700, fontSize: 12.5 }}>{h.estado === "creada" ? "✓ Facturada" : h.estado === "excluida" ? "⊘ Quitada (otro medio)" : "✗ Error"}</div>
               </div>
               {h.factura_id && <Acciones facturaId={h.factura_id} cliente={h.codigo_cliente} fiscal={porCodigo[h.codigo_cliente]} onMsg={setMsg} />}
             </div>
