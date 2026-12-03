@@ -353,9 +353,11 @@ const semanaMX = (hoy) => { const d = new Date(`${hoy}T12:00:00Z`); d.setUTCDate
 async function rascaConfig() {
   try { const [c] = await rest('otc_rasca_config?id=eq.1&select=*'); return c || null; } catch { return null; }
 }
-function premiosValidos(cfg) {
-  if (!cfg?.activo) return [];
-  return (Array.isArray(cfg.premios) ? cfg.premios : []).filter((p) => Number(p?.peso) > 0 && (
+function premiosValidos(cfg, cual = 'rasca') {
+  const activo = cual === 'ruleta' ? cfg?.activo && cfg?.ruleta_activa : cfg?.activo;
+  if (!activo) return [];
+  const lista = cual === 'ruleta' ? cfg.ruleta_premios : cfg.premios;
+  return (Array.isArray(lista) ? lista : []).filter((p) => Number(p?.peso) > 0 && (
     p.tipo === 'nada' || (p.tipo === 'descuento' && Number(p.valor) > 0 && Number(p.valor) <= 50) || (p.tipo === 'regalo' && String(p.texto || '').trim())));
 }
 function sortear(lista) {
@@ -377,13 +379,26 @@ async function rascaDe(tel, hoy) {
   const [row] = await rest(`otc_rascas?telefono=eq.${tel}&semana=eq.${semanaMX(hoy)}&select=*`);
   return row || null;
 }
+// 🎡 RULETA: si en el rascadito le salió "Sigue participando", al hacer un pedido esa semana gana un giro (1 por semana).
+// El premio de la ruleta se aplica al pedido que hizo (se actualiza en SMART-TRACK).
+async function pedidoParaRuleta(tel, row) {
+  const [p] = await rest(`pedidos_otc?telefono=eq.${tel}&creado_en=gte.${encodeURIComponent(row.creado_en)}&estado=neq.cancelado&select=*&order=creado_en.desc&limit=1`);
+  return p || null;
+}
+async function estadoRuleta(tel, row, cfg) {
+  const lista = premiosValidos(cfg, 'ruleta');
+  if (!lista.length || !row || row.premio?.tipo !== 'nada') return null;
+  const gajos = lista.map((p) => vistaPremio(p).titulo);
+  if (row.ruleta_en) return { estado: 'girada', premio: vistaPremio(row.ruleta_premio), gajos };
+  return { estado: (await pedidoParaRuleta(tel, row)) ? 'disponible' : 'falta_pedido', gajos };
+}
 async function estadoRasca(tel, hoy) {
   try {
     if (!tel) return null;
     const cfg = await rascaConfig();
     const row = await rascaDe(tel, hoy);
-    if (row) return { disponible: false, premio: vistaPremio(row.premio), usado: !!row.usado_en };
-    return premiosValidos(cfg).length ? { disponible: true, premio: null, usado: false } : null;
+    if (row) return { disponible: false, premio: vistaPremio(row.premio), usado: !!row.usado_en, ruleta: await estadoRuleta(tel, row, cfg).catch(() => null) };
+    return premiosValidos(cfg).length ? { disponible: true, premio: null, usado: false, ruleta: premiosValidos(cfg, 'ruleta').length ? { estado: 'nada_aun' } : null } : null;
   } catch { return null; } // si las tablas aún no existen, el catálogo sigue normal
 }
 
@@ -411,13 +426,50 @@ export default async function handler(req) {
       }, 200, 'no-store');
     }
 
+    if (req.method === 'POST' && accion === 'ruleta') {
+      const hoy = hoyMX();
+      const tel = await telDeLink(body.c);
+      if (!tel) return json({ error: 'Abre el catálogo desde el botón CATÁLOGO del WhatsApp que te enviamos.' }, 401);
+      const cfg = await rascaConfig();
+      const row = await rascaDe(tel, hoy);
+      const lista = premiosValidos(cfg, 'ruleta');
+      if (!row || row.premio?.tipo !== 'nada' || !lista.length) return json({ error: 'No tienes giro de ruleta esta semana.' }, 403);
+      const gajos = lista.map((p) => vistaPremio(p).titulo);
+      if (row.ruleta_en) { const vp = vistaPremio(row.ruleta_premio); return json({ premio: vp, gajos, indice: Math.max(0, gajos.indexOf(vp.titulo)), repetido: true }); }
+      const pedido = await pedidoParaRuleta(tel, row);
+      if (!pedido) return json({ error: 'Haz un pedido para ganar tu giro de la ruleta.' }, 403);
+      const g = sortear(lista);
+      const premio = { tipo: g.tipo, valor: Number(g.valor) || null, texto: String(g.texto || '').trim() || null, minimo: Number(g.minimo) || null };
+      // se guarda primero (solo si nadie giró antes, por si toca dos veces)
+      const marcados = await rest(`otc_rascas?telefono=eq.${tel}&semana=eq.${row.semana}&ruleta_en=is.null`, { method: 'PATCH', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ ruleta_premio: premio, ruleta_en: new Date().toISOString(), ruleta_pedido_id: pedido.id }) });
+      if (!marcados?.length) { const r2 = await rascaDe(tel, hoy); const vp = vistaPremio(r2?.ruleta_premio); return json({ premio: vp, gajos, indice: Math.max(0, gajos.indexOf(vp?.titulo)), repetido: true }); }
+      const vp = vistaPremio(premio);
+      let aplicado = null, aviso = null;
+      if (vp.tipo !== 'nada') {
+        if (vp.minimo && Number(pedido.total) < vp.minimo) aviso = `Este premio aplica con compra mínima de $${vp.minimo}; tu pedido fue de $${pedido.total}.`;
+        else {
+          const desc = vp.tipo === 'descuento' ? redondea(Number(pedido.total) * vp.valor / 100) : 0;
+          aplicado = { ...vp, descuento: desc };
+          await rest(`pedidos_otc?id=eq.${pedido.id}`, { method: 'PATCH', body: JSON.stringify({
+            total: redondea(Number(pedido.total) - desc),
+            texto: `${pedido.texto || ''}\n🎡 Premio ruleta: ${vp.titulo}${desc ? ` (−$${desc})` : ' — entregar con el pedido'}`,
+            nota: [`🎡 PREMIO RULETA: ${vp.titulo}${desc ? ` (ya descontado −$${desc})` : ' — ENTREGAR'}`, pedido.nota].filter(Boolean).join(' · '),
+          }) });
+        }
+      }
+      return json({ premio: vp, gajos, indice: Math.max(0, gajos.indexOf(vp.titulo)), aplicado, aviso, pedido: pedido.id,
+        total: aplicado ? redondea(Number(pedido.total) - aplicado.descuento) : Number(pedido.total) });
+    }
+
     if (req.method === 'POST' && accion === 'rasca') {
       const hoy = hoyMX();
       const tel = await telDeLink(body.c);
       if (!tel) return json({ error: 'Abre el catálogo desde el botón CATÁLOGO del WhatsApp que te enviamos.' }, 401);
       const ya = await rascaDe(tel, hoy);
-      if (ya) return json({ premio: vistaPremio(ya.premio), usado: !!ya.usado_en, repetido: true });
-      const lista = premiosValidos(await rascaConfig());
+      const cfgR = await rascaConfig();
+      if (ya) return json({ premio: vistaPremio(ya.premio), usado: !!ya.usado_en, repetido: true, ruleta: await estadoRuleta(tel, ya, cfgR).catch(() => null) });
+      const lista = premiosValidos(cfgR);
       if (!lista.length) return json({ error: 'El rascadito no está activo.' }, 404);
       const g = sortear(lista);
       const premio = { tipo: g.tipo, valor: Number(g.valor) || null, texto: String(g.texto || '').trim() || null, minimo: Number(g.minimo) || null };
@@ -426,10 +478,10 @@ export default async function handler(req) {
       } catch (e) {
         // dos toques al mismo tiempo: se queda el primero que se guardó
         const otro = await rascaDe(tel, hoy);
-        if (otro) return json({ premio: vistaPremio(otro.premio), usado: !!otro.usado_en, repetido: true });
+        if (otro) return json({ premio: vistaPremio(otro.premio), usado: !!otro.usado_en, repetido: true, ruleta: await estadoRuleta(tel, otro, cfgR).catch(() => null) });
         throw e;
       }
-      return json({ premio: vistaPremio(premio) });
+      return json({ premio: vistaPremio(premio), ruleta: await estadoRuleta(tel, { premio, creado_en: new Date(Date.now() - 1000).toISOString() }, cfgR).catch(() => null) });
     }
 
     if (req.method === 'GET' && accion === 'pendientes') {
@@ -520,7 +572,8 @@ export default async function handler(req) {
       }
       await avisar(pedido);
       return json({ ok: true, folio: pedido.id, total, ahorro, regalos, dia_visita: pedido.dia_visita, registrado: !!cli.telefono,
-        nombre: pedido.nombre, c: cli.telefono ? `${tel}.${await firma(tel)}` : null, premio: premioAplicado, premio_aviso: premioAviso });
+        nombre: pedido.nombre, c: cli.telefono ? `${tel}.${await firma(tel)}` : null, premio: premioAplicado, premio_aviso: premioAviso,
+        ruleta: rasca?.premio?.tipo === 'nada' && !rasca.ruleta_en ? !!premiosValidos(await rascaConfig(), 'ruleta').length : false });
     }
 
     // ======================= SESIÓN o BOT =======================
