@@ -215,7 +215,8 @@ async function ticketsPendientes() {
   const pendientes = [], saltados = [];
   for (const t of lista) {
     const h = hechos.filter((x) => normCod(x.codigo_cliente) === normCod(t.cliente) && String(x.ticket) === t.ticket);
-    if (h.some((x) => x.estado === 'creada')) saltados.push({ ...t, motivo: 'ya facturado' });
+    if (h.some((x) => x.estado === 'excluida')) saltados.push({ ...t, motivo: 'quitado a mano (facturado por otro medio)', excluido: true });
+    else if (h.some((x) => x.estado === 'creada')) saltados.push({ ...t, motivo: 'ya facturado' });
     else if (h.some((x) => x.estado === 'error' && new Date(x.creado_en).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === hoy)) saltados.push({ ...t, motivo: 'falló hoy; se reintenta mañana' });
     else pendientes.push(t);
   }
@@ -286,6 +287,21 @@ export default async function handler(req) {
     }
 
     if (accion === 'automatica') return await automatica(req, q.get('prueba') === '1', u.email || 'automático');
+
+    // Quitar / regresar un ticket de la facturación automática (p. ej. porque ya se facturó por otro medio)
+    if ((accion === 'excluir' || accion === 'incluir') && req.method === 'POST') {
+      const ticket = limpiarTicket(body.ticket);
+      const cliente = limpiarCliente(body.cliente);
+      if (!ticket || !cliente) return json({ error: 'Falta cliente o ticket.' }, 400);
+      if (accion === 'excluir') {
+        await sb('facturas_kiosko', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({
+          codigo_cliente: cliente, ticket, fecha_ticket: body.fecha || null, total: body.importe ?? null, estado: 'excluida',
+          error: String(body.motivo || 'Facturado por otro medio').slice(0, 300), creado_por: u.email || u.id }) });
+      } else {
+        await sb(`facturas_kiosko?codigo_cliente=eq.${encodeURIComponent(cliente)}&ticket=eq.${ticket}&estado=eq.excluida`, { method: 'DELETE' });
+      }
+      return json({ ok: true });
+    }
 
     if (accion === 'enviar_email' && req.method === 'POST') {
       const correos = (Array.isArray(body.emails) ? body.emails : String(body.emails || '').split(/[,;\s]+/)).filter((x) => /@/.test(x)).slice(0, 10);
