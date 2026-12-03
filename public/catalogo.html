@@ -132,6 +132,23 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:14p
 @keyframes rcae{to{transform:translateY(110vh) rotate(540deg)}}
 @keyframes rpop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
 .premio-banda{width:100%;margin-top:8px;padding:10px 12px;border-radius:12px;background:var(--tag);color:var(--tag-ink);font:700 13px/1.3 Inter,system-ui,sans-serif}
+
+/* ===== 🎡 RULETA ===== */
+.ruleta{position:fixed;inset:0;z-index:61;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:22px 16px calc(22px + env(safe-area-inset-bottom));
+  background:radial-gradient(120% 80% at 50% 0%,#f59e0b 0%,#b91c1c 55%,#7f1d1d 100%);color:#fff;text-align:center;overflow:hidden}
+.ruleta.on{display:flex}
+.ruleta h2{font:900 30px/1.05 Archivo,system-ui,sans-serif;margin:0;text-transform:uppercase;text-shadow:0 3px 0 rgba(0,0,0,.18)}
+.ruleta .rsub{font:600 14px/1.35 Inter,system-ui,sans-serif;opacity:.92;max-width:320px;margin:0}
+.rueda-box{position:relative;width:min(84vw,330px);aspect-ratio:1}
+.rueda-box svg{width:100%;height:100%;transition:transform 5s cubic-bezier(.12,.7,.1,1);filter:drop-shadow(0 14px 28px rgba(0,0,0,.35))}
+.rueda-box .aguja{position:absolute;left:50%;top:-10px;transform:translateX(-50%);width:0;height:0;border-left:16px solid transparent;border-right:16px solid transparent;border-top:30px solid #fff;filter:drop-shadow(0 3px 3px rgba(0,0,0,.35));z-index:2}
+.rueda-box .centro{position:absolute;inset:41%;border-radius:50%;background:#fff;color:#b91c1c;display:flex;align-items:center;justify-content:center;font:900 13px Archivo,system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+.ruleta .girar{background:#fff;color:#b91c1c;border:none;border-radius:999px;padding:14px 34px;font:900 18px Archivo,system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.25)}
+.ruleta .girar:disabled{opacity:.6}
+.ruleta .res{display:none;background:#fff;color:#1c1917;border-radius:16px;padding:14px 18px;max-width:330px;font:600 14px/1.4 Inter,system-ui,sans-serif;animation:rpop .35s ease-out}
+.ruleta .res b{color:#b91c1c;font:900 20px/1.2 Archivo,system-ui,sans-serif;display:block;margin-bottom:4px}
+.ruleta .res.on{display:block}
+.banda-btn{margin-left:6px;background:#b91c1c;color:#fff;border:none;border-radius:999px;padding:5px 12px;font:800 12.5px Inter,system-ui,sans-serif;cursor:pointer}
 </style>
 </head>
 <body>
@@ -157,6 +174,14 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:14p
   <div class="rayuda" id="rAyuda">👆 Pasa tu dedo sobre la tarjeta</div>
   <button class="rir" id="rIr">Ir al catálogo →</button>
   <button class="rluego" id="rLuego">Ahora no, ver el catálogo</button>
+</div>
+<div class="ruleta" id="ruleta" role="dialog" aria-label="Ruleta de premios">
+  <h2>🎡 ¡Gira y gana!</h2>
+  <p class="rsub">Por hacer tu pedido tienes otra oportunidad de ganar</p>
+  <div class="rueda-box"><div class="aguja"></div><svg id="rueda" viewBox="-100 -100 200 200"></svg><div class="centro">JMD</div></div>
+  <button class="girar" id="gGirar">¡GIRAR!</button>
+  <div class="res" id="gRes"></div>
+  <button class="rluego" id="gCerrar" style="background:none;border:none;color:#fff;opacity:.8;font:600 13px Inter,sans-serif;text-decoration:underline;cursor:pointer">Cerrar</button>
 </div>
 <div class="velo" id="velo"></div>
 <div class="hoja" id="hoja"></div>
@@ -222,7 +247,8 @@ function pintarPremio(pr) {
   if (!pr) { el.innerHTML = '<div class="ico">😕</div><div class="pt" style="font-size:18px">No se pudo cargar</div><div class="pd">Intenta más tarde</div>'; return; }
   el.className = 'premio' + (pr.tipo === 'nada' ? ' nada' : '');
   el.innerHTML = `<div class="ico">${pr.tipo === 'descuento' ? '🏷️' : pr.tipo === 'regalo' ? '🎁' : '🍀'}</div>
-    <div class="pt">${pr.tipo === 'nada' ? 'Sigue participando' : '¡Ganaste! ' + esc(pr.titulo)}</div><div class="pd">${esc(pr.detalle || '')}</div>`;
+    <div class="pt">${pr.tipo === 'nada' ? (rasca?.ruleta ? 'Suerte para la próxima' : 'Sigue participando') : '¡Ganaste! ' + esc(pr.titulo)}</div>
+    <div class="pd">${pr.tipo === 'nada' && rasca?.ruleta ? '¡Haz tu pedido y obtén otra oportunidad de ganar en la 🎡 Ruleta de premios!' : esc(pr.detalle || '')}</div>`;
 }
 function confeti() {
   const r = $('#rasca'), em = ['🎉', '✨', '🎊', '⭐', '🎁'];
@@ -254,7 +280,7 @@ function abrirRasca() {
   let pidiendo = null, rascando = false, ult = null, n = 0, listo = false;
   const pedir = () => pidiendo || (pidiendo = fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'rasca', c: C }) })
     .then((r) => r.json().then((j) => { if (!r.ok) throw new Error(j.error); return j; }))
-    .then((j) => { rasca = { disponible: false, premio: j.premio, usado: !!j.usado }; pintarPremio(j.premio); })
+    .then((j) => { rasca = { disponible: false, premio: j.premio, usado: !!j.usado, ruleta: j.ruleta || null }; pintarPremio(j.premio); })
     .catch(() => pintarPremio(null)));
   const pos = (e) => { const b = cv.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
   const limpio = () => {
@@ -281,9 +307,67 @@ function abrirRasca() {
   $('#rLuego').onclick = cerrarRasca; // sin tocar no se gasta: la próxima vez que entre le vuelve a salir
 }
 function bandaPremio() {
-  const pr = rasca?.premio;
+  const pr = rasca?.premio, ru = rasca?.ruleta;
+  if (pr?.tipo === 'nada' && ru) {
+    if (ru.estado === 'falta_pedido') return `<div class="premio-banda">🍀 Esta vez no ganaste en el rascadito… <b>¡Haz tu pedido y gira la 🎡 Ruleta de premios!</b></div>`;
+    if (ru.estado === 'disponible') return `<div class="premio-banda">🎡 <b>¡Tienes un giro en la Ruleta de premios!</b><button class="banda-btn" id="abrirRuleta" style="background:#b91c1c;color:#fff;margin:6px 0 0;padding:7px 16px">🎡 Girar ahora</button></div>`;
+    if (ru.estado === 'girada' && ru.premio && ru.premio.tipo !== 'nada') return `<div class="premio-banda">🎡 Premio de la ruleta: <b>${esc(ru.premio.titulo)}</b> · aplicado a tu pedido</div>`;
+    return '';
+  }
   if (!pr || pr.tipo === 'nada' || rasca.usado) return '';
   return `<div class="premio-banda">🎟️ Tu premio del rascadito: <b>${esc(pr.titulo)}</b>${pr.tipo === 'descuento' ? ' · se descuenta al enviar tu pedido' : ' · te lo entrega tu vendedor con tu pedido'}${pr.minimo ? ` (compra mínima ${money(pr.minimo)})` : ''}</div>`;
+}
+
+// ===================== 🎡 RULETA (para los que no ganaron en el rascadito y ya hicieron pedido) =====================
+const COLORES = ['#b91c1c', '#fbbf24', '#ffffff', '#f97316', '#dc2626', '#fde68a'];
+function dibujarRueda(gajos) {
+  const n = Math.max(2, gajos.length), a = 360 / n, rad = (g) => (g - 90) * Math.PI / 180;
+  let svg = '';
+  gajos.forEach((t, i) => {
+    const a0 = i * a, a1 = a0 + a, x0 = 98 * Math.cos(rad(a0)), y0 = 98 * Math.sin(rad(a0)), x1 = 98 * Math.cos(rad(a1)), y1 = 98 * Math.sin(rad(a1));
+    const fondo = COLORES[i % COLORES.length], tinta = ['#ffffff', '#fbbf24', '#fde68a'].includes(fondo) ? '#7f1d1d' : '#fff';
+    const txt = t.length > 18 ? t.slice(0, 17) + '…' : t;
+    svg += `<path d="M0 0 L${x0} ${y0} A98 98 0 ${a > 180 ? 1 : 0} 1 ${x1} ${y1} Z" fill="${fondo}" stroke="#7f1d1d" stroke-width="1"/>`;
+    svg += `<text transform="rotate(${a0 + a / 2}) translate(0 -56) rotate(90)" fill="${tinta}" font-family="Archivo,sans-serif" font-weight="800" font-size="${Math.min(n > 6 ? 8.5 : 10, 132 / Math.max(6, txt.length))}" text-anchor="middle" dominant-baseline="middle">${esc(txt)}</text>`;
+  });
+  $('#rueda').innerHTML = svg + '<circle r="98" fill="none" stroke="#fff" stroke-width="3"/>';
+}
+function abrirRuleta() {
+  const ru = rasca?.ruleta; if (!ru) return;
+  const cont = $('#ruleta'); cont.classList.add('on'); document.body.style.overflow = 'hidden';
+  dibujarRueda(ru.gajos || ['Premio', 'Suerte']);
+  const svg = $('#rueda'); svg.style.transition = 'none'; svg.style.transform = 'rotate(0deg)';
+  $('#gRes').classList.remove('on'); $('#gGirar').style.display = ''; $('#gGirar').disabled = false;
+  $('#gCerrar').onclick = () => { cont.classList.remove('on'); document.body.style.overflow = ''; encabezado(); };
+  $('#gGirar').onclick = async () => {
+    $('#gGirar').disabled = true;
+    // empieza a girar de una vez mientras el servidor sortea
+    svg.style.transition = 'transform 1.2s linear'; svg.style.transform = 'rotate(720deg)';
+    let j;
+    try {
+      const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'ruleta', c: C }) });
+      j = await r.json(); if (!r.ok) throw new Error(j.error);
+    } catch (e) {
+      svg.style.transition = 'none'; svg.style.transform = 'rotate(0deg)';
+      $('#gRes').innerHTML = `<b>Ups</b>${esc(e.message || 'No se pudo girar, intenta de nuevo.')}`; $('#gRes').classList.add('on'); $('#gGirar').disabled = false; return;
+    }
+    if (j.gajos?.length) dibujarRueda(j.gajos);
+    const n = Math.max(2, (j.gajos || ru.gajos).length), a = 360 / n;
+    const destino = 360 * 7 - (j.indice * a + a / 2) + (Math.random() - 0.5) * a * 0.6;
+    svg.style.transition = 'none'; svg.style.transform = 'rotate(0deg)'; svg.getBoundingClientRect();
+    svg.style.transition = ''; svg.style.transform = `rotate(${destino}deg)`;
+    setTimeout(() => {
+      const pr = j.premio;
+      rasca.ruleta = { ...ru, estado: 'girada', premio: pr };
+      $('#gGirar').style.display = 'none';
+      $('#gRes').innerHTML = pr.tipo === 'nada'
+        ? `<b>¡Uy, casi!</b>Esta vez no tocó premio. La próxima semana tienes otra oportunidad en el rascadito 🍀`
+        : `<b>¡Ganaste ${esc(pr.titulo)}! 🎉</b>${j.aplicado ? (j.aplicado.descuento ? `Ya se descontó de tu pedido #${esc(j.pedido)}: ahora es de ${money(j.total)}.` : `Te lo entrega tu vendedor con tu pedido #${esc(j.pedido)}.`) : esc(j.aviso || '')}`;
+      $('#gRes').classList.add('on');
+      if (pr.tipo !== 'nada') { const r0 = $('#rasca'); const host = $('#ruleta'); for (let i = 0; i < 30; i++) { const d = document.createElement('div'); d.className = 'conf'; d.textContent = ['🎉', '✨', '🎊', '⭐', '🎁'][i % 5];
+        d.style.cssText = `position:absolute;top:-30px;font-size:22px;left:${Math.random() * 100}vw;animation:rcae ${1.8 + Math.random() * 1.6}s linear ${Math.random() * .5}s forwards;pointer-events:none`; host.appendChild(d); setTimeout(() => d.remove(), 4200); } }
+    }, 5100);
+  };
 }
 
 async function cargar() {
@@ -453,6 +537,7 @@ async function enviar() {
     if (!r.ok) throw new Error(j.error || 'No se pudo enviar');
     carrito = {}; guardar(); pintar(); barra();
     if (j.premio && rasca) { rasca.usado = true; encabezado(); }
+    if (j.ruleta && rasca?.ruleta) { rasca.ruleta.estado = 'disponible'; encabezado(); }
     if (j.c && !identificado) { // ya sabemos quién es: la próxima vez entra directo
       C = j.c; identificado = true; registrado = true; cliente = { nombre: j.nombre, dia_visita: j.dia_visita };
       guardarCliente(C);
@@ -465,6 +550,7 @@ async function enviar() {
       ${j.premio ? `<p>🎟️ Premio del rascadito: <b>${esc(j.premio.titulo)}</b>${j.premio.descuento ? ` (ya descontado −${money(j.premio.descuento)})` : ' — te lo entrega tu vendedor'}</p>` : ''}
       ${j.premio_aviso ? `<p>${esc(j.premio_aviso)}</p>` : ''}
       ${j.registrado ? '' : '<p>Un supervisor te contactará para confirmar tu día de entrega.</p>'}
+      ${j.ruleta && rasca?.ruleta ? '<p><b>🎡 ¡Ganaste otra oportunidad!</b> Por tu pedido puedes girar la Ruleta de premios.</p><button class="enviar" id="abrirRuleta" style="background:#f59e0b;margin-bottom:8px">🎡 Girar la ruleta</button>' : ''}
       <button class="enviar" data-cerrar>Seguir viendo el catálogo</button></div>`, 'ok');
   } catch (e) { verCarrito(e.message); }
 }
@@ -477,6 +563,7 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.ver) verDetalle(t.dataset.ver);
   else if (t.id === 'verCarrito') verCarrito();
   else if (t.id === 'enviar') enviar();
+  else if (t.id === 'abrirRuleta') { cerrar(); abrirRuleta(); }
   else if ('cerrar' in t.dataset) cerrar();
 });
 // se difiere un instante: si el cambio llega al salir del cuadro (blur), no se repinta mientras el navegador lo quita
