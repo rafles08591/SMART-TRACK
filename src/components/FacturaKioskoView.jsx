@@ -256,7 +256,7 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
           <select style={inp} value={c.state} onChange={set("state")}>{ESTADOS.map((e) => <option key={e}>{e}</option>)}</select></label>
       </div>
       <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12, fontSize: 13 }}>
-        <input type="checkbox" checked={!!c.automatica} onChange={set("automatica")} /> Facturar sus tickets automáticamente (próximamente)
+        <input type="checkbox" checked={!!c.automatica} onChange={set("automatica")} /> Facturar sus tickets a crédito automáticamente (diario, 3 pm)
       </label>
       <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
         <button className="btn" disabled={guardando} onClick={guardar}>{guardando ? "Guardando…" : "Guardar cliente"}</button>
@@ -306,6 +306,75 @@ function CopiarCliente({ origen, existentes, onListo, onCancelar }) {
   );
 }
 
+// ---------------------------------------------------------------- 🤖 AUTOMÁTICA
+function Automatica({ onHecho }) {
+  const [prev, setPrev] = useState(null);
+  const [cargando, setCargando] = useState(false);
+  const [corriendo, setCorriendo] = useState(false);
+  const [log, setLog] = useState([]);
+  const [msg, setMsg] = useState(null);
+  const revisar = async () => {
+    setCargando(true); setMsg(null);
+    try { setPrev(await api({ accion: "automatica", prueba: "1" })); } catch (e) { setMsg({ tipo: "error", t: e.message }); } finally { setCargando(false); }
+  };
+  useEffect(() => { revisar(); }, []);
+  const correr = async () => {
+    setCorriendo(true); setLog([]); setMsg(null);
+    try {
+      const { data: ses } = await supabase.auth.getSession();
+      const r = await fetch("/api/factura-kiosko?accion=automatica", { headers: { Authorization: `Bearer ${ses?.session?.access_token || ""}` } });
+      if (!r.ok || !r.body) throw new Error(`Error ${r.status}`);
+      const lector = r.body.getReader(); const dec = new TextDecoder(); let resto = "";
+      for (;;) {
+        const { value, done } = await lector.read();
+        if (done) break;
+        resto += dec.decode(value, { stream: true });
+        const partes = resto.split("\n"); resto = partes.pop();
+        for (const p of partes) { if (!p.trim()) continue; const j = JSON.parse(p); if (j.ticket) setLog((l) => [...l, j]); }
+      }
+      setMsg({ tipo: "ok", t: "Listo. Revisa el resultado de cada ticket abajo y en el Historial." });
+      onHecho?.(); revisar();
+    } catch (e) { setMsg({ tipo: "error", t: e.message }); } finally { setCorriendo(false); }
+  };
+  const pend = prev?.pendientes || [];
+  return (
+    <div className="card" style={card}>
+      <div style={{ fontWeight: 800, marginBottom: 6 }}>🤖 Facturación automática</div>
+      <div style={{ fontSize: 12.5, color: "#9AA7BD", marginBottom: 10 }}>
+        Todos los días a las <b>3:00 pm</b> se facturan solos los tickets <b>a crédito</b> de este mes (del día anterior para atrás) de los clientes marcados como
+        "automática". Los tickets salen de la cartera que baja el robot de PowerStreet. Cada factura se manda a sus correos y por WhatsApp.
+        Los tickets de <b>contado</b> no vienen en la cartera: esos se facturan a mano en "Facturar ticket".
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button className="btn-ghost" disabled={cargando || corriendo} onClick={revisar}>{cargando ? "Revisando…" : "↻ Revisar qué se facturaría"}</button>
+        {pend.length > 0 && <button className="btn" disabled={corriendo} onClick={correr}>{corriendo ? `Facturando… ${log.length}/${pend.length}` : `Facturar ahora ${pend.length} ticket${pend.length === 1 ? "" : "s"}`}</button>}
+      </div>
+      {prev && (
+        <div style={{ marginTop: 12, fontSize: 13 }}>
+          <div style={{ color: "#9AA7BD" }}>{prev.clientes} cliente{prev.clientes === 1 ? "" : "s"} en automático · <b style={{ color: "#E8EDF5" }}>{pend.length} por facturar</b> · {prev.saltados?.length || 0} ya hechos o en espera</div>
+          {prev.clientes === 0 && <div style={{ color: "#f59e0b", marginTop: 6 }}>Ningún cliente tiene marcada la casilla "Facturar sus tickets automáticamente".</div>}
+          {pend.map((t) => (
+            <div key={`${t.cliente}-${t.ticket}`} style={{ padding: "6px 0", borderTop: "1px solid #1E2A42" }}>
+              <b>{t.nombre}</b> #{t.cliente} · ticket <b>{t.ticket}</b> · {t.fecha}{t.importe != null ? ` · ${$(t.importe)}` : ""} <span style={{ color: "#64748b", fontSize: 11.5 }}>({t.documento})</span>
+            </div>
+          ))}
+          {(prev.saltados || []).length > 0 && (
+            <details style={{ marginTop: 6 }}><summary style={{ color: "#9AA7BD", cursor: "pointer" }}>Ya hechos / en espera</summary>
+              {prev.saltados.map((t) => <div key={`${t.cliente}-${t.ticket}`} style={{ fontSize: 12, color: "#9AA7BD" }}>#{t.cliente} · ticket {t.ticket} · {t.motivo}</div>)}
+            </details>
+          )}
+        </div>
+      )}
+      {log.length > 0 && (
+        <div style={{ marginTop: 10, fontSize: 12.5 }}>
+          {log.map((l, i) => <div key={i} style={{ color: l.error ? "#f87171" : "#22c55e" }}>{l.error ? "✗" : l.ya_estaba ? "↩" : "✓"} #{l.cliente} · ticket {l.ticket}{l.error ? ` · ${l.error}` : l.ya_estaba ? " · ya estaba facturado" : " · facturado"}</div>)}
+        </div>
+      )}
+      <Mensaje m={msg} />
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- VISTA
 export default function FacturaKioskoView() {
   const [sub, setSub] = useState("facturar");
@@ -335,8 +404,8 @@ export default function FacturaKioskoView() {
   return (
     <div>
       <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-        {[["facturar", "🧾 Facturar ticket"], ["clientes", `👥 Clientes con factura (${clientes.length})`], ["historial", "🕘 Historial"]].map(([k, t]) => (
-          <button key={k} className={sub === k ? "btn" : "btn-ghost"} style={{ flex: "1 1 30%" }} onClick={() => { setSub(k); setEditando(null); }}>{t}</button>
+        {[["facturar", "🧾 Facturar ticket"], ["auto", "🤖 Automática"], ["clientes", `👥 Clientes (${clientes.length})`], ["historial", "🕘 Historial"]].map(([k, t]) => (
+          <button key={k} className={sub === k ? "btn" : "btn-ghost"} style={{ flex: "1 1 22%" }} onClick={() => { setSub(k); setEditando(null); }}>{t}</button>
         ))}
       </div>
       {error && <div style={{ color: "#f59e0b", fontSize: 13, marginBottom: 10 }}>⚠️ {error}</div>}
@@ -377,6 +446,8 @@ export default function FacturaKioskoView() {
           ))}
         </div>
       )}
+
+      {sub === "auto" && !editando && <Automatica onHecho={cargar} />}
 
       {sub === "historial" && !editando && (
         <div>
