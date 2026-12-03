@@ -172,6 +172,7 @@ export default async function handler(req) {
       const res = resumenOrden(o);
       if (res.ya_facturada) return json({ ok: true, ya_estaba: true, factura_id: res.factura_id, orden: res });
       if (res.fuera_de_mes) return json({ error: 'El kiosko no deja facturar compras de otro mes.', orden: res }, 400);
+      if (res.metodo_pago === 'PUE' && String(f.payment_form || '') === '99') return json({ error: 'Este ticket es de contado y el cliente tiene forma de pago 99 (Por definir); el SAT la rechaza. Cámbiala en "Clientes con factura" (ej. 03 Transferencia).' }, 400);
 
       let creada = null;
       try {
