@@ -41,6 +41,8 @@ async function usuario(token) {
 // El kiosko quita los ceros al inicio del número de cliente ("no es necesario incluirlos")
 const limpiarCliente = (c) => String(c || '').trim().toUpperCase().replace(/\s+/g, '');
 const variantesCliente = (c) => { const t = limpiarCliente(c); const s = t.replace(/^0+/, ''); return [...new Set([t, s, s.padStart(10, '0')].filter(Boolean))]; };
+// Saca solo los correos válidos (acepta "Nombre <correo@x.com>", comas, punto y coma, espacios)
+const correosDe = (txt) => [...new Set((String(txt || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((x) => x.toLowerCase()))].slice(0, 10);
 const limpiarTicket = (t) => String(t || '').trim().replace(/\D/g, '');
 
 async function kiosko(path, opts = {}) {
@@ -49,7 +51,9 @@ async function kiosko(path, opts = {}) {
   let j = null;
   try { j = t ? JSON.parse(t) : null; } catch { j = { texto: t.slice(0, 300) }; }
   if (!r.ok) {
-    const msg = j?.mensaje || j?.message || j?.error || j?.texto || `El kiosko respondió ${r.status}`;
+    const extra = j?.errors || j?.detalle || j?.details || j?.error?.message || j?.data?.message || null;
+    let msg = j?.mensaje || j?.message || (typeof j?.error === 'string' ? j.error : null) || j?.texto || `El kiosko respondió ${r.status}`;
+    if (extra) msg += ` — ${typeof extra === 'string' ? extra : JSON.stringify(extra).slice(0, 400)}`;
     const e = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg).slice(0, 300));
     e.status = r.status; e.datos = j;
     throw e;
@@ -93,7 +97,7 @@ function armarFactura(f, o) {
   const metodo = metodoPago(o);
   return {
     customer: {
-      legal_name: f.legal_name, email: f.email, tax_id: f.tax_id, tax_system: String(f.tax_system), phone: f.phone || '',
+      legal_name: f.legal_name, email: correosDe(f.email)[0] || '', tax_id: f.tax_id, tax_system: String(f.tax_system), phone: f.phone || '',
       address: {
         street: f.street || '', exterior: f.exterior || '', interior: f.interior || '', neighborhood: f.neighborhood || '',
         zip: String(f.zip || ''), city: f.city || '', municipality: f.municipality || '', state: f.state || '', country: 'MEX',
@@ -121,7 +125,7 @@ async function datosFiscales(cliente) {
   const [f] = await sb(`clientes_factura?codigo_cliente=in.(${v.map((x) => `"${x}"`).join(',')})&select=*&limit=1`);
   return f || null;
 }
-const faltantes = (f) => ['legal_name', 'tax_id', 'tax_system', 'zip', 'email'].filter((k) => !String(f?.[k] || '').trim());
+const faltantes = (f) => [...['legal_name', 'tax_id', 'tax_system', 'zip'].filter((k) => !String(f?.[k] || '').trim()), ...(correosDe(f?.email).length ? [] : ['email'])];
 
 async function registrar(fila) {
   try { await sb('facturas_kiosko', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(fila) }); } catch { /* el registro es informativo */ }
@@ -172,7 +176,7 @@ async function facturarTicket(cliente, ticket, quien, opciones = {}) {
 
   let email = null;
   if (opciones.email !== false && facturaId && f.email) {
-    const correos = String(f.email).split(/[,;\s]+/).filter((x) => /@/.test(x)).slice(0, 10);
+    const correos = correosDe(f.email);
     try { await kiosko('api/invoices/send/email', { method: 'POST', body: JSON.stringify({ customer: o.cliente, invoice_id: facturaId, emails: correos }) }); email = correos; } catch (e) { email = { error: e.message }; }
   }
   let whatsapp = null;
@@ -304,7 +308,7 @@ export default async function handler(req) {
     }
 
     if (accion === 'enviar_email' && req.method === 'POST') {
-      const correos = (Array.isArray(body.emails) ? body.emails : String(body.emails || '').split(/[,;\s]+/)).filter((x) => /@/.test(x)).slice(0, 10);
+      const correos = correosDe(Array.isArray(body.emails) ? body.emails.join(',') : body.emails);
       if (!body.factura_id || !correos.length) return json({ error: 'Falta la factura o el correo.' }, 400);
       await kiosko('api/invoices/send/email', { method: 'POST', body: JSON.stringify({ customer: limpiarCliente(body.cliente).replace(/^0+/, ''), invoice_id: body.factura_id, emails: correos }) });
       return json({ ok: true, emails: correos });
