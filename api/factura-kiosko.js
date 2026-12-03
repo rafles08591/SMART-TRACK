@@ -146,13 +146,130 @@ async function enviarPdfWhatsApp(facturaId, telefono, nombre) {
   if (!e.ok) throw new Error(`WhatsApp (Evolution) respondió ${e.status}`);
 }
 
+// Factura UN ticket (lo usan el botón de SMART-TRACK y la facturación automática)
+async function facturarTicket(cliente, ticket, quien, opciones = {}) {
+  const f = await datosFiscales(cliente);
+  if (!f) return { error: 'Ese cliente no tiene datos fiscales guardados. Agrégalo primero en "Clientes con factura".', status: 400 };
+  const falta = faltantes(f);
+  if (falta.length) return { error: `Faltan datos fiscales del cliente: ${falta.join(', ')}.`, status: 400 };
+  const o = await traerOrden(cliente, ticket);
+  const res = resumenOrden(o);
+  if (res.ya_facturada) return { ok: true, ya_estaba: true, factura_id: res.factura_id, orden: res };
+  if (res.fuera_de_mes) return { error: 'El kiosko no deja facturar compras de otro mes.', orden: res, status: 400 };
+  if (res.metodo_pago === 'PUE' && String(f.payment_form || '') === '99') return { error: 'Este ticket es de contado y el cliente tiene forma de pago 99 (Por definir); el SAT la rechaza. Cámbiala en "Clientes con factura" (ej. 03 Transferencia).', status: 400 };
+
+  let creada = null;
+  try {
+    creada = await kiosko('api/invoice_not_registered/create', { method: 'POST', body: JSON.stringify(armarFactura(f, o)) });
+  } catch (e) {
+    await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_con_iva, estado: 'error', error: String(e.message).slice(0, 500), creado_por: quien });
+    return { error: `El kiosko no generó la factura: ${e.message}`, detalle: e.datos || null, status: 502 };
+  }
+  // El id viene en la respuesta; si no, se vuelve a leer el ticket (ya trae factura_id)
+  let facturaId = creada?.id || creada?.data?.id || creada?.factura_id || creada?.data?.factura_id || null;
+  if (!facturaId) { try { facturaId = (await traerOrden(cliente, ticket)).factura_id || null; } catch { /* */ } }
+  await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_con_iva, factura_id: facturaId, estado: 'creada', creado_por: quien });
+
+  let email = null;
+  if (opciones.email !== false && facturaId && f.email) {
+    const correos = String(f.email).split(/[,;\s]+/).filter((x) => /@/.test(x)).slice(0, 10);
+    try { await kiosko('api/invoices/send/email', { method: 'POST', body: JSON.stringify({ customer: o.cliente, invoice_id: facturaId, emails: correos }) }); email = correos; } catch (e) { email = { error: e.message }; }
+  }
+  let whatsapp = null;
+  if (opciones.whatsapp && facturaId && f.whatsapp) {
+    try { await enviarPdfWhatsApp(facturaId, f.whatsapp, f.legal_name); whatsapp = true; } catch (e) { whatsapp = { error: e.message }; }
+  }
+  return { ok: true, factura_id: facturaId, orden: res, email, whatsapp, respuesta: facturaId ? undefined : creada };
+}
+
+// ---------------- 🤖 FACTURACIÓN AUTOMÁTICA
+// Toma los tickets a CRÉDITO de la cartera que baja el robot (data.carteraVencida) de los clientes marcados como
+// "automática", de este mes y de días anteriores (el kiosko pide que el vendedor ya haya liquidado), y los factura.
+// Se salta los que ya se facturaron y los que fallaron hoy (para no insistir); los de contado no vienen en la cartera.
+// La corre Vercel todos los días (vercel.json → crons) y también se puede correr / revisar desde SMART-TRACK.
+const hoyMX = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+const normCod = (c) => String(c || '').trim().toUpperCase().replace(/^0+/, '');
+const numeroTicket = (doc) => (String(doc || '').match(/(\d{3,})(?!.*\d)/) || [])[1] || '';
+
+async function ticketsPendientes() {
+  const clientes = await sb('clientes_factura?automatica=eq.true&select=codigo_cliente,legal_name');
+  if (!clientes.length) return { clientes: [], pendientes: [], saltados: [] };
+  const [fila] = await sb('ventas_app_state?id=eq.main&select=cv:data->carteraVencida');
+  const registros = Array.isArray(fila?.cv?.registros) ? fila.cv.registros : [];
+  const porCod = new Map(clientes.map((c) => [normCod(c.codigo_cliente), c]));
+  const hoy = hoyMX();
+  const mes = hoy.slice(0, 7);
+  const candidatos = new Map();
+  for (const r of registros) {
+    const c = porCod.get(normCod(r.clienteCodigo));
+    if (!c || r.tipoDocumento === 'Factura') continue;
+    const fecha = String(r.fecha || '').slice(0, 10);
+    if (!fecha.startsWith(mes) || fecha >= hoy) continue; // de este mes y ya liquidado (día anterior o antes)
+    const ticket = numeroTicket(r.documento);
+    if (!ticket) continue;
+    candidatos.set(`${c.codigo_cliente}|${ticket}`, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket, fecha, documento: r.documento, importe: r.importe ?? null });
+  }
+  const lista = [...candidatos.values()];
+  if (!lista.length) return { clientes, pendientes: [], saltados: [] };
+  const hechos = await sb(`facturas_kiosko?ticket=in.(${[...new Set(lista.map((x) => `"${x.ticket}"`))].join(',')})&select=codigo_cliente,ticket,estado,creado_en`);
+  const pendientes = [], saltados = [];
+  for (const t of lista) {
+    const h = hechos.filter((x) => normCod(x.codigo_cliente) === normCod(t.cliente) && String(x.ticket) === t.ticket);
+    if (h.some((x) => x.estado === 'creada')) saltados.push({ ...t, motivo: 'ya facturado' });
+    else if (h.some((x) => x.estado === 'error' && new Date(x.creado_en).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === hoy)) saltados.push({ ...t, motivo: 'falló hoy; se reintenta mañana' });
+    else pendientes.push(t);
+  }
+  return { clientes, pendientes, saltados };
+}
+
+async function avisarResumen(lineas) {
+  const tel = process.env.FACTURA_AVISO_TEL;
+  const base = (process.env.EVOLUTION_URL || '').replace(/\/+$/, '');
+  const key = process.env.EVOLUTION_APIKEY || '';
+  if (!tel || !base || !key || !lineas.length) return;
+  const n = String(tel).replace(/\D/g, '');
+  await fetch(`${base}/message/sendText/${encodeURIComponent(process.env.EVOLUTION_INSTANCE || 'open')}`, {
+    method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ number: n.length === 10 ? `52${n}` : n, text: `🧾 *Facturación automática · ${hoyMX()}*\n${lineas.join('\n')}`.slice(0, 3500) }),
+  }).catch(() => {});
+}
+
+async function automatica(req, prueba, quien) {
+  const { clientes, pendientes, saltados } = await ticketsPendientes();
+  if (prueba) return json({ prueba: true, clientes: clientes.length, pendientes, saltados });
+  // Se contesta "en vivo" (streaming) para que Vercel no corte la función mientras se facturan varios tickets
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(ctl) {
+      const linea = (o) => ctl.enqueue(enc.encode(JSON.stringify(o) + '\n'));
+      linea({ inicio: true, clientes: clientes.length, pendientes: pendientes.length, saltados: saltados.length });
+      const resumen = [];
+      for (const t of pendientes.slice(0, 40)) {
+        try {
+          const r = await facturarTicket(t.cliente, t.ticket, quien, { email: true, whatsapp: true });
+          linea({ ticket: t.ticket, cliente: t.cliente, ...(r.error ? { error: r.error } : { ok: true, ya_estaba: !!r.ya_estaba, factura_id: r.factura_id }) });
+          resumen.push(`${r.error ? '❌' : r.ya_estaba ? '↩️' : '✅'} ${t.nombre} #${t.cliente} · ticket ${t.ticket}${r.error ? ` · ${r.error}` : r.ya_estaba ? ' · ya estaba facturado' : ''}`);
+        } catch (e) {
+          linea({ ticket: t.ticket, cliente: t.cliente, error: e.message });
+          resumen.push(`❌ ${t.nombre} #${t.cliente} · ticket ${t.ticket} · ${e.message}`);
+        }
+      }
+      await avisarResumen(resumen);
+      linea({ fin: true });
+      ctl.close();
+    },
+  });
+  return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' } });
+}
+
 export default async function handler(req) {
   const url = new URL(req.url);
   const q = url.searchParams;
   const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
   const accion = body.accion || q.get('accion') || '';
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '') || q.get('t') || '';
-  const u = await usuario(token);
+  const esCron = !!process.env.CRON_SECRET && token === process.env.CRON_SECRET && accion === 'automatica';
+  const u = esCron ? { email: 'automático (diario)' } : await usuario(token);
   if (!u) return json({ error: 'Inicia sesión en SMART-TRACK.' }, 401);
   if (!SUPABASE_URL || !SERVICE_KEY) return json({ error: 'Faltan variables de Supabase en Vercel.' }, 500);
 
@@ -164,39 +281,11 @@ export default async function handler(req) {
     }
 
     if (accion === 'facturar' && req.method === 'POST') {
-      const f = await datosFiscales(body.cliente);
-      if (!f) return json({ error: 'Ese cliente no tiene datos fiscales guardados. Agrégalo primero en "Clientes con factura".' }, 400);
-      const falta = faltantes(f);
-      if (falta.length) return json({ error: `Faltan datos fiscales del cliente: ${falta.join(', ')}.` }, 400);
-      const o = await traerOrden(body.cliente, body.ticket);
-      const res = resumenOrden(o);
-      if (res.ya_facturada) return json({ ok: true, ya_estaba: true, factura_id: res.factura_id, orden: res });
-      if (res.fuera_de_mes) return json({ error: 'El kiosko no deja facturar compras de otro mes.', orden: res }, 400);
-      if (res.metodo_pago === 'PUE' && String(f.payment_form || '') === '99') return json({ error: 'Este ticket es de contado y el cliente tiene forma de pago 99 (Por definir); el SAT la rechaza. Cámbiala en "Clientes con factura" (ej. 03 Transferencia).' }, 400);
-
-      let creada = null;
-      try {
-        creada = await kiosko('api/invoice_not_registered/create', { method: 'POST', body: JSON.stringify(armarFactura(f, o)) });
-      } catch (e) {
-        await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_con_iva, estado: 'error', error: String(e.message).slice(0, 500), creado_por: u.email || u.id });
-        return json({ error: `El kiosko no generó la factura: ${e.message}`, detalle: e.datos || null }, 502);
-      }
-      // El id viene en la respuesta; si no, se vuelve a leer el ticket (ya trae factura_id)
-      let facturaId = creada?.id || creada?.data?.id || creada?.factura_id || creada?.data?.factura_id || null;
-      if (!facturaId) { try { facturaId = (await traerOrden(body.cliente, body.ticket)).factura_id || null; } catch { /* */ } }
-      await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_con_iva, factura_id: facturaId, estado: 'creada', creado_por: u.email || u.id });
-
-      let email = null;
-      if (body.enviar_email !== false && facturaId && f.email) {
-        const correos = String(f.email).split(/[,;\s]+/).filter((x) => /@/.test(x)).slice(0, 10);
-        try { await kiosko('api/invoices/send/email', { method: 'POST', body: JSON.stringify({ customer: o.cliente, invoice_id: facturaId, emails: correos }) }); email = correos; } catch (e) { email = { error: e.message }; }
-      }
-      let whatsapp = null;
-      if (body.enviar_whatsapp && facturaId && f.whatsapp) {
-        try { await enviarPdfWhatsApp(facturaId, f.whatsapp, f.legal_name); whatsapp = true; } catch (e) { whatsapp = { error: e.message }; }
-      }
-      return json({ ok: true, factura_id: facturaId, orden: res, email, whatsapp, respuesta: facturaId ? undefined : creada });
+      const r = await facturarTicket(body.cliente, body.ticket, u.email || u.id, { email: body.enviar_email !== false, whatsapp: !!body.enviar_whatsapp });
+      return json(r.error ? { error: r.error, orden: r.orden, detalle: r.detalle } : r, r.error ? (r.status || 400) : 200);
     }
+
+    if (accion === 'automatica') return await automatica(req, q.get('prueba') === '1', u.email || 'automático');
 
     if (accion === 'enviar_email' && req.method === 'POST') {
       const correos = (Array.isArray(body.emails) ? body.emails : String(body.emails || '').split(/[,;\s]+/)).filter((x) => /@/.test(x)).slice(0, 10);
