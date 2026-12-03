@@ -201,6 +201,7 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
     if (falta.length) { setMsg({ tipo: "error", t: `Falta: ${falta.join(", ")}.` }); return; }
     if (!rfcOk) { setMsg({ tipo: "error", t: "El RFC no tiene el formato correcto (12 caracteres persona moral, 13 persona física)." }); return; }
     if (!/^\d{5}$/.test(fila.zip)) { setMsg({ tipo: "error", t: "El código postal debe tener 5 dígitos." }); return; }
+    if (fila.payment_form === "99") { setMsg({ tipo: "error", t: "En contado el SAT no acepta forma de pago 99 (Por definir). Elige cómo paga normalmente: 03 Transferencia, 01 Efectivo, etc. Los tickets a crédito ya salen solos con 99." }); return; }
     setGuardando(true);
     const { error } = await supabase.from("clientes_factura").upsert(fila);
     setGuardando(false);
@@ -232,7 +233,7 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
         <label style={{ flex: "1 1 200px" }}><span style={lbl}>Uso del CFDI</span>
           <select style={inp} value={c.use_cfdi} onChange={set("use_cfdi")}>{USOS.map(([k, n]) => <option key={k} value={k}>{k} · {n}</option>)}</select></label>
         <label style={{ flex: "1 1 200px" }}><span style={lbl}>Forma de pago (contado)</span>
-          <select style={inp} value={c.payment_form} onChange={set("payment_form")}>{FORMAS.map(([k, n]) => <option key={k} value={k}>{k} · {n}</option>)}</select></label>
+          <select style={inp} value={c.payment_form} onChange={set("payment_form")}>{FORMAS.filter(([k]) => k !== "99").map(([k, n]) => <option key={k} value={k}>{k} · {n}</option>)}</select></label>
       </div>
       <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>Los tickets a crédito se facturan solos como PPD / forma de pago 99, igual que en el kiosko.</div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 10 }}>
@@ -266,12 +267,52 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
   );
 }
 
+// ---------------------------------------------------------------- COPIAR A OTROS CÓDIGOS (cadenas con muchas sucursales)
+function CopiarCliente({ origen, existentes, onListo, onCancelar }) {
+  const [texto, setTexto] = useState("");
+  const [msg, setMsg] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  const codigos = [...new Set(texto.toUpperCase().split(/[\s,;]+/).map((x) => x.trim()).filter((x) => x.length >= 4 && x !== origen.codigo_cliente))];
+  const yaHay = codigos.filter((c) => existentes.some((x) => x.codigo_cliente === c));
+  const copiar = async () => {
+    if (!codigos.length) { setMsg({ tipo: "error", t: "Pega al menos un número de cliente." }); return; }
+    setGuardando(true);
+    const { codigo_cliente: _c, ...datos } = origen;
+    const filas = codigos.map((codigo) => ({ ...datos, codigo_cliente: codigo, actualizado_en: new Date().toISOString() }));
+    const { error } = await supabase.from("clientes_factura").upsert(filas);
+    setGuardando(false);
+    if (error) { setMsg({ tipo: "error", t: error.message }); return; }
+    onListo(codigos.length);
+  };
+  return (
+    <div className="card" style={{ ...card, border: "1px solid #a78bfa66" }}>
+      <div style={{ fontWeight: 800, marginBottom: 6 }}>📋 Copiar los datos de {origen.legal_name} a otros clientes</div>
+      <div style={{ fontSize: 12.5, color: "#9AA7BD", marginBottom: 10 }}>
+        Se copia todo (razón social, RFC, régimen, uso, forma de pago, correos, WhatsApp y dirección) y solo cambia el número de cliente.
+        Pega los números uno por renglón o separados por coma; puedes copiarlos directo de una columna de Excel.
+      </div>
+      <textarea rows={6} style={{ width: "100%", boxSizing: "border-box", fontFamily: "monospace" }} value={texto} onChange={(e) => setTexto(e.target.value)}
+        placeholder={"536H000375\n536H000376\n536H000377"} />
+      <div style={{ fontSize: 12.5, marginTop: 6, color: "#E8EDF5" }}>
+        {codigos.length} cliente{codigos.length === 1 ? "" : "s"} para copiar
+        {yaHay.length > 0 && <span style={{ color: "#f59e0b" }}> · {yaHay.length} ya estaba{yaHay.length === 1 ? "" : "n"} guardado{yaHay.length === 1 ? "" : "s"} y se van a reemplazar ({yaHay.slice(0, 5).join(", ")}{yaHay.length > 5 ? "…" : ""})</span>}
+      </div>
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <button className="btn" disabled={guardando || !codigos.length} onClick={copiar}>{guardando ? "Copiando…" : `Copiar a ${codigos.length} cliente${codigos.length === 1 ? "" : "s"}`}</button>
+        <button className="btn-ghost" onClick={onCancelar}>Cancelar</button>
+      </div>
+      <Mensaje m={msg} />
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- VISTA
 export default function FacturaKioskoView() {
   const [sub, setSub] = useState("facturar");
   const [clientes, setClientes] = useState([]);
   const [historial, setHistorial] = useState([]);
   const [editando, setEditando] = useState(null);
+  const [copiando, setCopiando] = useState(null);
   const [busca, setBusca] = useState("");
   const [error, setError] = useState("");
   const [msg, setMsg] = useState(null);
@@ -310,7 +351,12 @@ export default function FacturaKioskoView() {
         <Facturar clientes={clientes} onHecho={cargar} onNuevoCliente={(cod) => setEditando({ ...vacio(), codigo_cliente: String(cod || "").toUpperCase() })} />
       )}
 
-      {sub === "clientes" && !editando && (
+      {copiando && (
+        <CopiarCliente origen={copiando} existentes={clientes} onCancelar={() => setCopiando(null)}
+          onListo={(n) => { setCopiando(null); cargar(); setMsg({ tipo: "ok", t: `Listo: se copiaron los datos a ${n} cliente${n === 1 ? "" : "s"}.` }); }} />
+      )}
+
+      {sub === "clientes" && !editando && !copiando && (
         <div>
           <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
             <input style={{ flex: 1 }} value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar por número, razón social o RFC" />
@@ -321,9 +367,12 @@ export default function FacturaKioskoView() {
             <div key={c.codigo_cliente} className="card" style={{ padding: 10, marginBottom: 8, display: "flex", gap: 10, justifyContent: "space-between", alignItems: "center" }}>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 700 }}>{c.legal_name}</div>
-                <div style={{ fontSize: 12, color: "#9AA7BD" }}>#{c.codigo_cliente} · {c.tax_id} · régimen {c.tax_system} · {c.use_cfdi}{c.email ? ` · ${c.email}` : ""}</div>
+                <div style={{ fontSize: 12, color: "#9AA7BD" }}>#{c.codigo_cliente} · {c.tax_id} · régimen {c.tax_system} · {c.use_cfdi} · pago {c.payment_form}{c.payment_form === "99" ? " ⚠ cámbiala" : ""}</div>
               </div>
-              <button className="btn-ghost" onClick={() => setEditando({ ...vacio(), ...c })}>✏️</button>
+              <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                <button className="btn-ghost" title="Copiar estos datos a otros números de cliente" onClick={() => setCopiando(c)}>📋 Copiar a otros</button>
+                <button className="btn-ghost" onClick={() => setEditando({ ...vacio(), ...c })}>✏️</button>
+              </div>
             </div>
           ))}
         </div>
