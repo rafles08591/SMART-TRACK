@@ -24,6 +24,7 @@ import DiaKpis from "./DiaKpis";
 import TablaPorRutaHoy from "./TablaPorRutaHoy";
 import RepartidorAhogadoView from "./RepartidorAhogadoView";
 import MesaControlView from "./MesaControlView";
+import MesaControlErp from "./MesaControlErp";
 import CuponeraView from "./CuponeraView";
 import TiemposView from "./TiemposView";
 import UnidadesView, { unidadYaRegistradaHoy, CLO_PVR, CLO_TEPIC } from "./UnidadesView";
@@ -638,6 +639,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
             </div>
           ) : objTab === "mesa" ? (
             <>
+              <MesaControlErp />
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 16 }}>
                 <select value={rutaMesaSeleccionada} onChange={(e) => setRutaMesaSeleccionada(e.target.value)} style={{ flex: 1, minWidth: 200 }}>
                   {data.vendedores.map((v) => (
