@@ -108,6 +108,76 @@ function pedidosPorRuta(celdas) {
   return por;
 }
 
+// ───────────────────────────────────────────── Pestaña "Mesa de control" de siempre (data.mesaControl del blob)
+// Lo que baja el robot se refleja ahí igual que si se subiera el archivo a mano: por ruta se reemplaza su día
+// anterior (el blob solo guarda el último día de cada ruta) y se suma a visitasSemana (el "sin visita" semanal).
+const sumarDiasISO = (iso, dias) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + dias); return d.toISOString().slice(0, 10); };
+const lunesDeSemana = (iso) => { const d = new Date(`${iso}T00:00:00Z`); const dia = d.getUTCDay(); return sumarDiasISO(iso, (dia === 0 ? -6 : 1) - dia); };
+const normalizarCodigoApp = (x) => { const t = String(x || '').trim().toUpperCase(); return /^\d+$/.test(t) ? (t.replace(/^0+/, '') || '0') : t; };
+
+function registrosApp(ruta, celdas, fechaDef) {
+  const filas = Array.isArray(celdas) ? celdas : [];
+  const h = filas.findIndex((f) => Array.isArray(f) && f.includes('vendedor') && f.includes('codigo'));
+  if (h < 0) return [];
+  const H = filas[h].map((x) => String(x).trim().toLowerCase());
+  const col = (f, k) => String(f[H.indexOf(k)] ?? '').trim();
+  return filas.slice(h + 1).filter((f) => Array.isArray(f) && f.length >= H.length - 2).map((f) => {
+    const [dd, mm, yyyy] = col(f, 'fecha').split(' ')[0].split('/');
+    return {
+      vendedor: `RUTA ${ruta}`, fecha: dd && mm && yyyy ? `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}` : fechaDef,
+      cliente: col(f, 'cliente'), clienteCodigo: col(f, 'codigo'), inicio: col(f, 'inicio'), final: col(f, 'final'),
+      tiempoEstancia: Number(col(f, 'tiempo_estancia')) || 0, tipoInicio: col(f, 'tipoinicio').toUpperCase(), tipoFin: col(f, 'tipofin').toUpperCase(),
+      volumen: Number(col(f, 'volumen')) || 0, descuento: Number(col(f, 'descuento')) || 0,
+    };
+  }).filter((r) => r.clienteCodigo || r.cliente);
+}
+
+function fusionarSemana(actual, regs) {
+  const res = { ...(actual || {}) };
+  for (const r of regs) {
+    const semanaInicio = lunesDeSemana(r.fecha);
+    const clave = `${r.vendedor}|${semanaInicio}`;
+    const e = res[clave] || { ruta: r.vendedor, semanaInicio, clientes: {}, fechasMesaControl: [] };
+    const fechasMesaControl = (e.fechasMesaControl || []).includes(r.fecha) ? e.fechasMesaControl : [...(e.fechasMesaControl || []), r.fecha];
+    const nombre = String(r.cliente || '').trim();
+    const cod = normalizarCodigoApp(r.clienteCodigo);
+    const k = cod || nombre;
+    let clientes = e.clientes;
+    if (k) {
+      const c = e.clientes[k] || { codigo: cod || null, nombre, visitado: false, ultimaFecha: r.fecha, fechasVistas: [], fechasVisitado: [] };
+      const vis = !!(String(r.inicio || '').trim() && String(r.final || '').trim());
+      clientes = {
+        ...e.clientes,
+        [k]: {
+          codigo: cod || c.codigo || null, nombre: nombre || c.nombre || '', visitado: c.visitado || vis,
+          ultimaFecha: r.fecha > (c.ultimaFecha || '') ? r.fecha : c.ultimaFecha,
+          fechasVistas: (c.fechasVistas || []).includes(r.fecha) ? (c.fechasVistas || []) : [...(c.fechasVistas || []), r.fecha],
+          fechasVisitado: vis && !(c.fechasVisitado || []).includes(r.fecha) ? [...(c.fechasVisitado || []), r.fecha] : (c.fechasVisitado || []),
+        },
+      };
+    }
+    res[clave] = { ...e, fechasMesaControl, clientes };
+  }
+  // Igual que la app: solo las últimas 4 semanas
+  const limite = sumarDiasISO(lunesDeSemana(hoyMX()), -28);
+  return Object.fromEntries(Object.entries(res).filter(([, v]) => v.semanaInicio >= limite));
+}
+
+async function reflejarEnPestana(fecha, visitas) {
+  const nuevos = [];
+  for (const ruta of RUTAS) nuevos.push(...registrosApp(ruta, visitas?.[ruta], fecha));
+  if (!nuevos.length) return { rutas: 0, visitas: 0 };
+  const rutasNuevas = new Set(nuevos.map((r) => r.vendedor));
+  const [fila] = await sb('ventas_app_state?id=eq.main&select=mc:data->mesaControl,vs:data->visitasSemana');
+  const mesaControl = (Array.isArray(fila?.mc) ? fila.mc : []).filter((r) => !rutasNuevas.has(r.vendedor)).concat(nuevos);
+  const visitasSemana = fusionarSemana(fila?.vs || {}, nuevos);
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/fusionar_app_state`, {
+    method: 'POST', headers: hdr(), body: JSON.stringify({ p_id: 'main', p_set: { mesaControl, visitasSemana }, p_quitar: [] }),
+  });
+  if (!r.ok) throw new Error(`no se pudo actualizar la pestaña Mesa de control (${r.status})`);
+  return { rutas: rutasNuevas.size, visitas: nuevos.length };
+}
+
 // ───────────────────────────────────────────── Datos de SMART-TRACK para calificar
 async function objetivoVisitas(fecha) {
   try {
@@ -489,8 +559,14 @@ export default async function handler(req) {
         filas.push({ fecha, ruta, visitas: vis, pedidos: body.pedidos ? (ped[ruta] || []) : null, actualizado_en: new Date().toISOString() });
       }
       if (filas.length) await upsert('mesa_control_datos', filas, 'fecha,ruta');
+      // Solo se guardan los reportes crudos de los últimos 4 días
+      await sb(`mesa_control_datos?fecha=lt.${sumarDiasISO(hoyMX(), -3)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
+      await sb(`mesa_control?fecha=lt.${sumarDiasISO(hoyMX(), -35)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
+      // La pestaña "Mesa de control" de siempre queda con lo del día (las 7 rutas)
+      let pestana = null;
+      try { pestana = await reflejarEnPestana(fecha, body.visitas); } catch (e) { pestana = { error: e.message }; }
       const cfg = await leerConfig();
-      if (cfg.activo === false) return { ok: true, guardadas: filas.length, evaluadas: [], nota: 'mesa de control automática apagada en SMART-TRACK' };
+      if (cfg.activo === false) return { ok: true, guardadas: filas.length, pestana, evaluadas: [], nota: 'mesa de control automática apagada en SMART-TRACK' };
       const conDatos = filas.filter((f) => f.visitas.length).map((f) => f.ruta);
       const rutas = await elegirRutas(fecha, conDatos, cfg);
       const cfgBot = await configBot();
@@ -504,7 +580,7 @@ export default async function handler(req) {
             guardarErp: cfg.guardar_erp !== false && !!ctx.token, enviar: cfg.enviar_whatsapp !== false && !yaMandada }));
         } catch (e) { evaluadas.push({ ruta: r.ruta, cumplidos: 0, total: 11, erp: `error: ${e.message.slice(0, 80)}` }); }
       }
-      return { ok: true, guardadas: filas.length, evaluadas, erp: ctx.errorErp ? `no pude entrar al ERP: ${ctx.errorErp}` : 'ok' };
+      return { ok: true, guardadas: filas.length, pestana, evaluadas, erp: ctx.errorErp ? `no pude entrar al ERP: ${ctx.errorErp}` : 'ok' };
     });
 
     // ── SMART-TRACK (sesión)
