@@ -25,6 +25,12 @@ async function api(params, post) {
 
 function Resultado({ f }) {
   const [abierto, setAbierto] = useState(false);
+  const [erp, setErp] = useState(null);
+  const verErp = async () => {
+    setErp({ cargando: true });
+    try { setErp(await api({ accion: "ver_erp", fecha: String(f.fecha).slice(0, 10), ruta: f.ruta })); }
+    catch (e) { setErp({ error: e.message }); }
+  };
   const color = f.cumplidos >= 9 ? "#3DDC97" : f.cumplidos >= 7 ? "#FBBF24" : "#FF6B6B";
   const wa = Array.isArray(f.whatsapp) ? f.whatsapp : [];
   return (
@@ -48,6 +54,25 @@ function Resultado({ f }) {
             <div style={{ marginTop: 8 }}><b>📌 Hallazgos</b>{f.hallazgos.map((h, i) => <div key={i} style={{ color: "#CBD5E1" }}>• {h}</div>)}</div>
           )}
           {f.erp_error && <div style={{ color: "#FF6B6B", marginTop: 6 }}>ERP: {f.erp_error}</div>}
+          {f.erp_session && (
+            <div style={{ marginTop: 8 }}>
+              <button className="btn-ghost" onClick={verErp}>🔎 Ver lo que quedó en el ERP</button>
+              <span style={{ fontSize: 11.5, color: "#9AA7BD", marginLeft: 8 }}>Guardado ERP #{f.erp_session}</span>
+              {erp?.cargando && <div style={{ color: "#9AA7BD" }}>Consultando el ERP…</div>}
+              {erp?.error && <div style={{ color: "#FF6B6B" }}>⚠️ {erp.error}</div>}
+              {erp?.respuestas && (
+                <div className="card" style={{ padding: 8, marginTop: 6, fontSize: 12.5 }}>
+                  {!erp.respuestas.length && <div style={{ color: "#FBBF24" }}>El ERP no regresó respuestas para este guardado.</div>}
+                  {erp.respuestas.map((r) => (
+                    <div key={r.id} style={{ padding: "2px 0" }}>
+                      <b>{r.pregunta}:</b>{" "}
+                      {Array.isArray(r.valor) ? r.valor.map((x, i) => <div key={i} style={{ marginLeft: 12 }}>✓ {String(x).trim()}</div>) : <span style={{ color: "#CBD5E1" }}>{String(r.valor)}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {wa.length > 0 && <div style={{ color: "#9AA7BD", marginTop: 6 }}>WhatsApp: {wa.map((w) => `${w.ok ? "✓" : "✗"} ${w.a}${w.error ? ` (${w.error})` : ""}`).join(" · ")}</div>}
         </div>
       )}
