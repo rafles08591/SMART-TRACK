@@ -1,5 +1,5 @@
 {
   "crons": [
-    { "path": "/api/factura-kiosko?accion=automatica", "schedule": "0 21 * * *" }
+    { "path": "/api/factura-kiosko?accion=automatica", "schedule": "40 14 * * *" }
   ]
 }
