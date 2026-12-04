@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { enviarKmErp } from "../kmErp";
 import React, { useEffect, useState } from "react";
 import { Gauge, Check } from "lucide-react";
 
@@ -71,6 +72,19 @@ export default function KmView({ data, persistRevisionUnidad, rutaPropia, identi
   const [guardando, setGuardando] = useState(false);
   const [enviado, setEnviado] = useState(false);
   const [error, setError] = useState(null);
+  const [erp, setErp] = useState(null); // { estado: 'enviando'|'ok'|'aviso'|'error', texto, placas, km, puedeForzar }
+
+  function mostrarErp(r, placas, kmEnviado) {
+    if (!r) return;
+    if (r.ok && r.enviado) setErp({ estado: "ok", texto: `También quedó en el ERP (${Number(kmEnviado).toLocaleString("es-MX")} km${r.km_anterior ? `; antes ${Number(r.km_anterior).toLocaleString("es-MX")}` : ""}).` });
+    else if (r.ok) setErp({ estado: "ok", texto: r.mensaje || "El ERP ya tenía ese kilometraje." });
+    else setErp({ estado: r.motivo === "mayor_600" ? "aviso" : "error", texto: r.mensaje || "No se pudo mandar al ERP.", placas, km: kmEnviado, puedeForzar: r.motivo === "mayor_600", reintentar: r.motivo === "error" });
+  }
+  async function reenviarErp(forzar) {
+    const { placas, km: k } = erp || {};
+    setErp({ estado: "enviando", texto: "Mandando al ERP…" });
+    mostrarErp(await enviarKmErp(placas, k, forzar), placas, k);
+  }
 
   async function guardar() {
     const valor = String(km).trim();
@@ -100,7 +114,8 @@ export default function KmView({ data, persistRevisionUnidad, rutaPropia, identi
     setGuardando(true);
     setError(null);
     try {
-      await persistRevisionUnidad({
+      setErp(null);
+      const res = await persistRevisionUnidad({
         id: `KM-${Date.now()}`,
         unidadId,
         ruta: rutaRegistro,
@@ -111,6 +126,10 @@ export default function KmView({ data, persistRevisionUnidad, rutaPropia, identi
       });
       setEnviado(true);
       setConfirmarMenor(false);
+      if (res?.erp) {
+        setErp({ estado: "enviando", texto: "Mandando al ERP…" });
+        res.erp.then((r) => mostrarErp(r, res.placas, res.km));
+      }
       setKm(valor || (ultimoKmNum ? String(ultimoKmNum) : ""));
       setPaquetes("");
     } catch (err) {
@@ -205,6 +224,13 @@ export default function KmView({ data, persistRevisionUnidad, rutaPropia, identi
         {enviado && !error && (
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#3DDC97", marginTop: 10 }}>
             <Check size={13} /> Guardado{modoGerente && unidad?.placas ? ` (${unidad.placas})` : ""}. Ya aparece en {modoGerente ? "UNIDADES" : "el Kardex de salida"}.
+          </div>
+        )}
+        {erp && (
+          <div style={{ fontSize: 12, marginTop: 8, color: erp.estado === "ok" ? "#3DDC97" : erp.estado === "enviando" ? "#9AA7BD" : erp.estado === "aviso" ? "#F5B841" : "#FF6B6B" }}>
+            {erp.estado === "ok" ? "🏢 " : erp.estado === "enviando" ? "⏳ " : "⚠ "}{erp.texto}
+            {erp.puedeForzar && <button className="btn-ghost" style={{ marginLeft: 8, fontSize: 11.5, padding: "3px 10px" }} onClick={() => reenviarErp(true)}>Sí, mandarlo al ERP</button>}
+            {erp.reintentar && <button className="btn-ghost" style={{ marginLeft: 8, fontSize: 11.5, padding: "3px 10px" }} onClick={() => reenviarErp(false)}>Reintentar</button>}
           </div>
         )}
       </div>
