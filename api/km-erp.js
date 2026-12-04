@@ -13,8 +13,8 @@
 
 export const config = { runtime: 'edge' };
 
-const ERP = (process.env.ERP_API || 'https://jmdresources.blogdns.com/backend_api/api').replace(/\/+$/, '');
-const CLO = process.env.ERP_CLO_ID || '10';
+import { CLO, erp, loginErp, unidadesErp } from './_erp-lib.js';
+
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const MAX_SALTO = 600; // la página del ERP pide confirmar si el km sube más de 600 de una vez
@@ -28,33 +28,6 @@ async function usuario(token) {
   return r.ok ? r.json() : null;
 }
 
-async function erp(path, { token, method = 'GET', body } = {}) {
-  const r = await fetch(`${ERP}/${path}`, {
-    method,
-    headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const t = await r.text();
-  let j = null;
-  try { j = t ? JSON.parse(t) : null; } catch { j = { texto: t.slice(0, 200) }; }
-  if (!r.ok || j?.success === false) {
-    const e = new Error(j?.message || j?.mensaje || j?.error || `El ERP respondió ${r.status}`);
-    e.status = r.status;
-    throw e;
-  }
-  return j;
-}
-
-async function login() {
-  const usuarioErp = process.env.ERP_USUARIO;
-  const pass = process.env.ERP_CONTRASENA;
-  if (!usuarioErp || !pass) throw new Error('Faltan ERP_USUARIO / ERP_CONTRASENA en Vercel.');
-  const j = await erp('auth/login', { method: 'POST', body: { username: usuarioErp, password: pass } });
-  const token = j?.token || j?.access_token || j?.data?.token || j?.data?.access_token || j?.user?.token || j?.authorization?.token;
-  if (!token) throw new Error('El ERP no regresó el permiso de sesión (token).');
-  return token;
-}
-
 export default async function handler(req) {
   if (req.method !== 'POST') return json({ error: 'método no permitido' }, 405);
   const u = await usuario((req.headers.get('authorization') || '').replace(/^Bearer\s+/i, ''));
@@ -66,9 +39,8 @@ export default async function handler(req) {
   if ((!placas && !ruta) || !Number.isFinite(km) || km <= 0) return json({ ok: false, motivo: 'error', mensaje: 'Faltan placas (o ruta) o kilometraje.' }, 400);
 
   try {
-    const token = await login();
-    const lista = await erp(`vehiculo/by_clo/${encodeURIComponent(CLO)}`, { token });
-    const unidades = lista?.vehicles || lista?.vehiculos || lista?.data || [];
+    const token = await loginErp();
+    const unidades = await unidadesErp(token);
     // Por placas (lo que SMART-TRACK tiene asignado); si no hay, por la ruta que el ERP tiene en esa unidad
     const v = (placas && unidades.find((x) => normPlaca(x.placas) === placas))
       || (!placas && ruta && unidades.find((x) => String(x.ruta || '').trim().toUpperCase() === ruta));
