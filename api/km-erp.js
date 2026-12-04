@@ -8,7 +8,7 @@
 //   ERP_USUARIO, ERP_CONTRASENA   (de preferencia una cuenta solo para SMART-TRACK)
 //   ERP_CLO_ID = 10 (Puerto Vallarta) · ERP_API (opcional)
 //
-//   POST /api/km-erp  { placas, km, forzar? }   con Authorization: Bearer <sesión de SMART-TRACK>
+//   POST /api/km-erp  { placas | ruta, km, forzar? }   con Authorization: Bearer <sesión de SMART-TRACK>
 //   → { ok, enviado, km_anterior, … } | { ok:false, motivo:'mayor_600'|'menor'|'igual'|'no_encontrada'|'error', mensaje }
 
 export const config = { runtime: 'edge' };
@@ -61,15 +61,18 @@ export default async function handler(req) {
   if (!u) return json({ error: 'Inicia sesión en SMART-TRACK.' }, 401);
   const body = await req.json().catch(() => ({}));
   const placas = normPlaca(body.placas);
+  const ruta = String(body.ruta || '').trim().toUpperCase();
   const km = Math.round(Number(String(body.km || '').replace(/[^\d.]/g, '')));
-  if (!placas || !Number.isFinite(km) || km <= 0) return json({ ok: false, motivo: 'error', mensaje: 'Faltan placas o kilometraje.' }, 400);
+  if ((!placas && !ruta) || !Number.isFinite(km) || km <= 0) return json({ ok: false, motivo: 'error', mensaje: 'Faltan placas (o ruta) o kilometraje.' }, 400);
 
   try {
     const token = await login();
     const lista = await erp(`vehiculo/by_clo/${encodeURIComponent(CLO)}`, { token });
     const unidades = lista?.vehicles || lista?.vehiculos || lista?.data || [];
-    const v = unidades.find((x) => normPlaca(x.placas) === placas);
-    if (!v) return json({ ok: false, motivo: 'no_encontrada', mensaje: `La unidad ${placas} no está en el CLO del ERP.` });
+    // Por placas (lo que SMART-TRACK tiene asignado); si no hay, por la ruta que el ERP tiene en esa unidad
+    const v = (placas && unidades.find((x) => normPlaca(x.placas) === placas))
+      || (!placas && ruta && unidades.find((x) => String(x.ruta || '').trim().toUpperCase() === ruta));
+    if (!v) return json({ ok: false, motivo: 'no_encontrada', mensaje: placas ? `La unidad ${placas} no está en el CLO del ERP.` : `En el ERP ninguna unidad tiene la ruta ${ruta}.` });
 
     const anterior = Math.round(Number(v.km_anterior) || 0);
     if (km === anterior) return json({ ok: true, enviado: false, motivo: 'igual', km_anterior: anterior, mensaje: 'El ERP ya tenía ese kilometraje.' });
@@ -81,7 +84,7 @@ export default async function handler(req) {
     // Igual que la página: se manda la unidad completa con el nuevo km (conserva ruta, asignado, estatus, tarjeta)
     const payload = { ...v, nuevo_kilometraje: String(km), clo_id: Number(CLO) || CLO, id_empleado_acompanante: v.id_empleado_acompanante || null };
     await erp('vehiculo/kilometraje_vehiculo', { token, method: 'POST', body: payload });
-    return json({ ok: true, enviado: true, km_anterior: anterior, ruta: v.ruta || null });
+    return json({ ok: true, enviado: true, km_anterior: anterior, ruta: v.ruta || null, placas: v.placas });
   } catch (e) {
     return json({ ok: false, motivo: 'error', mensaje: `No se pudo guardar en el ERP: ${e.message}` }, 200);
   }
