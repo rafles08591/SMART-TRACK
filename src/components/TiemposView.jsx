@@ -22,6 +22,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import * as XLSX from "xlsx";
+import { enviarKmErp } from "../kmErp";
 import { createClient } from "@supabase/supabase-js";
 
 // Este panel de tiempos vive en su PROPIO proyecto de Supabase (independiente
@@ -186,6 +187,20 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
   const [selectedAccion, setSelectedAccion] = useState("");
   const [registrando, setRegistrando] = useState(false);
   const [kmSalida, setKmSalida] = useState("");
+  const [erpKm, setErpKm] = useState(null); // resultado de mandar el km al ERP
+
+  // Manda el km al ERP (Registro Kilometraje): por las placas de la unidad asignada a esa ruta en UNIDADES,
+  // o si no hay, por la ruta que el ERP tiene en la unidad. No detiene el registro en TIEMPOS.
+  const mandarKmAlErp = async (ruta, kmValor, forzar = false) => {
+    if (!String(kmValor || "").trim()) return;
+    const unidadId = data?.asignacionesUnidades?.[ruta];
+    const placas = (data?.unidadesFlota || []).find((u) => u.id === unidadId)?.placas;
+    setErpKm({ estado: "enviando", texto: `Mandando el km de ${ruta} al ERP…` });
+    const r = await enviarKmErp(placas || { ruta }, kmValor, forzar);
+    if (r?.ok && r.enviado) setErpKm({ estado: "ok", texto: `🏢 ${ruta}: ${Number(kmValor).toLocaleString("es-MX")} km también quedó en el ERP${r.placas ? ` (${r.placas})` : ""}.` });
+    else if (r?.ok) setErpKm({ estado: "ok", texto: `🏢 ${ruta}: ${r.mensaje || "el ERP ya tenía ese km."}` });
+    else setErpKm({ estado: r?.motivo === "mayor_600" ? "aviso" : "error", texto: `${ruta}: ${r?.mensaje || "No se pudo mandar al ERP."}`, ruta, km: kmValor, puedeForzar: r?.motivo === "mayor_600", reintentar: r?.motivo === "error" });
+  };
   const [paquetesSalida, setPaquetesSalida] = useState(""); // va al Kardex de rutas y equipamiento
   const [actividadInput, setActividadInput] = useState("");
 
@@ -454,6 +469,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
       setRegistrando(true);
       try {
         await marcarKmSalida(selectedRuta, kmSalida, paquetesSalida);
+        mandarKmAlErp(selectedRuta, kmSalida);
         setKmSalida("");
         setPaquetesSalida("");
       } finally {
@@ -480,6 +496,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
           ? { km: Number(kmSalida), ...(String(paquetesSalida).trim() !== "" ? { paquetes: Number(paquetesSalida) } : {}) }
           : {};
         await marcarInstante(selectedRuta, area.key, area.nombre, extra);
+        if (esSalidaARuta) mandarKmAlErp(selectedRuta, kmSalida);
         setKmSalida("");
         setPaquetesSalida("");
       }
@@ -646,6 +663,14 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
               <Check size={13} style={{ verticalAlign: "-2px" }} /> {registrando ? "Registrando..." : "Registrar"}
             </button>
           </div>
+
+          {erpKm && (
+            <div style={{ marginTop: 10, fontSize: 12.5, color: erpKm.estado === "ok" ? "#3DDC97" : erpKm.estado === "enviando" ? "#9AA7BD" : erpKm.estado === "aviso" ? "#F5B841" : "#FF6B6B" }}>
+              {erpKm.estado === "enviando" ? "⏳ " : erpKm.estado === "ok" ? "" : "⚠ "}{erpKm.texto}
+              {erpKm.puedeForzar && <button className="btn-ghost" style={{ marginLeft: 8, fontSize: 11.5, padding: "3px 10px" }} onClick={() => mandarKmAlErp(erpKm.ruta, erpKm.km, true)}>Sí, mandarlo al ERP</button>}
+              {erpKm.reintentar && <button className="btn-ghost" style={{ marginLeft: 8, fontSize: 11.5, padding: "3px 10px" }} onClick={() => mandarKmAlErp(erpKm.ruta, erpKm.km)}>Reintentar</button>}
+            </div>
+          )}
 
           {mostrarCampoKm && (
             <div style={{ marginTop: 12 }}>
