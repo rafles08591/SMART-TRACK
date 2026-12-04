@@ -146,7 +146,8 @@ function Facturar({ clientes, onNuevoCliente, onHecho }) {
                   </tr>
                 ))}
                 <tr style={{ borderTop: "1px solid #1E2A42" }}><td style={{ padding: 4 }} colSpan={3}>Costo de distribución</td><td style={{ padding: 4, textAlign: "right" }}>{$(o.costo_distribucion)}</td></tr>
-                <tr><td style={{ padding: 4, fontWeight: 800 }} colSpan={3}>Total con IVA</td><td style={{ padding: 4, textAlign: "right", fontWeight: 800 }}>{$(o.total_con_iva)}</td></tr>
+                <tr><td style={{ padding: 4, color: "#9AA7BD" }} colSpan={3}>Productos con IVA</td><td style={{ padding: 4, textAlign: "right", color: "#9AA7BD" }}>{$(o.total_con_iva)}</td></tr>
+                <tr><td style={{ padding: 4, fontWeight: 800 }} colSpan={3}>Total a facturar (con distribución)</td><td style={{ padding: 4, textAlign: "right", fontWeight: 800 }}>{$(o.total_factura ?? o.total_con_iva + o.costo_distribucion)}</td></tr>
               </tbody>
             </table>
           </div>
@@ -166,10 +167,10 @@ function Facturar({ clientes, onNuevoCliente, onHecho }) {
           )}
           {!o.ya_facturada && !bloqueo && !resultado && (
             !confirmar
-              ? <button className="btn" style={{ marginTop: 12 }} onClick={() => setConfirmar(true)}>Generar factura · {$(o.total_con_iva)}</button>
+              ? <button className="btn" style={{ marginTop: 12 }} onClick={() => setConfirmar(true)}>Generar factura · {$(o.total_factura ?? o.total_con_iva + o.costo_distribucion)}</button>
               : (
                 <div style={{ marginTop: 12, padding: 12, borderRadius: 10, border: "1px solid #f59e0b88", background: "#f59e0b14" }}>
-                  <div style={{ fontSize: 13, marginBottom: 8 }}>¿Generar la factura de <b>{$(o.total_con_iva)}</b> a nombre de <b>{f.legal_name}</b> ({f.tax_id})? Ya no se puede deshacer desde aquí.</div>
+                  <div style={{ fontSize: 13, marginBottom: 8 }}>¿Generar la factura de <b>{$(o.total_factura ?? o.total_con_iva + o.costo_distribucion)}</b> a nombre de <b>{f.legal_name}</b> ({f.tax_id})? Ya no se puede deshacer desde aquí.</div>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button className="btn" disabled={generando} onClick={generar}>{generando ? "Generando…" : "Sí, generar"}</button>
                     <button className="btn-ghost" disabled={generando} onClick={() => setConfirmar(false)}>Cancelar</button>
@@ -256,7 +257,7 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
           <select style={inp} value={c.state} onChange={set("state")}>{ESTADOS.map((e) => <option key={e}>{e}</option>)}</select></label>
       </div>
       <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12, fontSize: 13 }}>
-        <input type="checkbox" checked={!!c.automatica} onChange={set("automatica")} /> Facturar sus tickets a crédito automáticamente (diario, 3 pm)
+        <input type="checkbox" checked={!!c.automatica} onChange={set("automatica")} /> Facturar sus tickets a crédito automáticamente (diario, 8:40 am)
       </label>
       <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
         <button className="btn" disabled={guardando} onClick={guardar}>{guardando ? "Guardando…" : "Guardar cliente"}</button>
@@ -350,7 +351,7 @@ function Automatica({ onHecho }) {
     <div className="card" style={card}>
       <div style={{ fontWeight: 800, marginBottom: 6 }}>🤖 Facturación automática</div>
       <div style={{ fontSize: 12.5, color: "#9AA7BD", marginBottom: 10 }}>
-        Todos los días a las <b>3:00 pm</b> se facturan solos los tickets <b>a crédito</b> de este mes (del día anterior para atrás) de los clientes marcados como
+        Todos los días a las <b>8:40 am</b> se facturan solos los tickets <b>a crédito</b> de este mes (del día anterior para atrás, con la cartera de la noche) de los clientes marcados como
         "automática". Los tickets salen de la cartera que baja el robot de PowerStreet. Cada factura se manda a sus correos y por WhatsApp.
         Los tickets de <b>contado</b> no vienen en la cartera: esos se facturan a mano en "Facturar ticket".
       </div>
@@ -360,6 +361,7 @@ function Automatica({ onHecho }) {
       </div>
       {prev && (
         <div style={{ marginTop: 12, fontSize: 13 }}>
+          {prev.cartera && <div style={{ color: "#9AA7BD", fontSize: 12 }}>Cartera usada: {prev.cartera}</div>}
           <div style={{ color: "#9AA7BD" }}>{prev.clientes} cliente{prev.clientes === 1 ? "" : "s"} en automático · <b style={{ color: "#E8EDF5" }}>{pend.length} por facturar</b> · {prev.saltados?.length || 0} ya hechos o en espera</div>
           {prev.clientes === 0 && <div style={{ color: "#f59e0b", marginTop: 6 }}>Ningún cliente tiene marcada la casilla "Facturar sus tickets automáticamente".</div>}
           {pend.length > 0 && <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 6 }}>Quita la palomita de los que <b>ya se facturaron por otro medio</b>; esos ya no se facturan solos.</div>}
