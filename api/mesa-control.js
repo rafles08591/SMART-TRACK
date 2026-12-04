@@ -462,10 +462,26 @@ export default async function handler(req) {
       const equipo = (await listaContactos(cfgBot)).filter((c) => c.tipo !== 'vendedor').map((c) => ({ id: c.id, nombre: c.nombre || c.grupo, tipo: c.tipo, riesgo: c.riesgo }));
       return json({ fecha, config: cfg, programadas: prog, resultados: res, datos: datos.map((d) => ({ ruta: d.ruta, visitas: (d.visitas || []).length, actualizado_en: d.actualizado_en })), equipo });
     }
+    // Lee del ERP lo que realmente quedó guardado en esa mesa (misma consulta que usa el ERP en "Ejecución de calidad")
+    if (accion === 'ver_erp') {
+      const ruta = claveRuta(q.get('ruta'));
+      const fecha = esFecha(q.get('fecha')) ? q.get('fecha') : hoyMX();
+      const [fila] = await sb(`mesa_control?fecha=eq.${fecha}&ruta=eq.${ruta}&select=erp_session`);
+      if (!fila?.erp_session) return json({ error: 'Esta mesa no tiene número de guardado del ERP.' }, 404);
+      const tk = await loginErp();
+      const r = await erp(`form/respuestas/ecruta?session=${encodeURIComponent(fila.erp_session)}`, { token: tk });
+      const NOMBRES = { 29: 'CLO', 30: 'Ruta', 31: 'Empleado', 20: 'Puntos que cumple', 21: 'Agotamientos', 22: 'Comentarios', 23: 'Desempeño del día', 24: 'Feedback (imagen)' };
+      const respuestas = (Array.isArray(r?.answers) ? r.answers : []).map((a) => {
+        let v = a.respuestas ?? a.respuesta ?? a.answer ?? '';
+        if (typeof v === 'string' && /^\s*\[/.test(v)) { try { v = JSON.parse(v); } catch { /* texto */ } }
+        return { pregunta: NOMBRES[a.question_form_id] || `Pregunta ${a.question_form_id}`, id: a.question_form_id, valor: v };
+      });
+      return json({ session: fila.erp_session, respuestas });
+    }
     if (accion === 'historial') {
       const desde = esFecha(q.get('desde')) ? q.get('desde') : new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
       const hasta = esFecha(q.get('hasta')) ? q.get('hasta') : hoyMX();
-      const filas = await sb(`mesa_control?fecha=gte.${desde}&fecha=lte.${hasta}&select=fecha,ruta,seleccion,empleado,cumplidos,total,criterios,hallazgos,metricas,desempeno,erp_estado,erp_error,whatsapp&order=fecha.desc,ruta.asc`);
+      const filas = await sb(`mesa_control?fecha=gte.${desde}&fecha=lte.${hasta}&select=fecha,ruta,seleccion,empleado,cumplidos,total,criterios,hallazgos,metricas,desempeno,erp_estado,erp_session,erp_error,whatsapp&order=fecha.desc,ruta.asc`);
       return json({ desde, hasta, filas });
     }
     if (accion === 'config') {
