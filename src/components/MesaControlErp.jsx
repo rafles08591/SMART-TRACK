@@ -31,7 +31,7 @@ function Resultado({ f }) {
     <div className="card" style={{ padding: 10, marginBottom: 8 }}>
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", cursor: "pointer" }} onClick={() => setAbierto(!abierto)}>
         <b style={{ fontSize: 15 }}>{f.ruta}</b>
-        <span style={{ fontSize: 12, color: "#9AA7BD", flex: 1 }}>{f.empleado} · {SEL[f.seleccion] || f.seleccion}{f.fecha ? ` · ${fechaCorta(f.fecha)}` : ""}</span>
+        <span style={{ fontSize: 12, color: "#9AA7BD", flex: 1 }}>{f.empleado} · {SEL[f.seleccion] || f.seleccion}{f.fecha ? ` · ${fechaCorta(f.fecha)}` : ""}{f.metricas?.fuente === "manual" ? " · 📤 subida a mano" : ""}</span>
         <b style={{ color, fontSize: 16 }}>{f.cumplidos}/{f.total}</b>
         <span style={{ fontSize: 11.5, color: f.erp_estado === "guardada" ? "#3DDC97" : "#FF6B6B" }}>
           {f.erp_estado === "guardada" ? "✅ ERP" : f.erp_estado ? `⚠️ ERP ${f.erp_estado}` : "ERP —"}
@@ -55,7 +55,7 @@ function Resultado({ f }) {
   );
 }
 
-export default function MesaControlErp() {
+export default function MesaControlErp({ mesaControl = [] }) {
   const [abierto, setAbierto] = useState(true);
   const [fecha, setFecha] = useState(hoy());
   const [est, setEst] = useState(null);
@@ -84,6 +84,13 @@ export default function MesaControlErp() {
   }
   const res = est?.resultados || [];
   const datos = est?.datos || [];
+  // Rutas con mesa de control subida A MANO para la fecha elegida (botón "Subir mesa de control")
+  const manuales = {};
+  (mesaControl || []).forEach((r) => {
+    const m = String(r.vendedor || "").toUpperCase().match(/J\d{3}/);
+    if (m && r.fecha === fecha) manuales[m[0]] = (manuales[m[0]] || 0) + 1;
+  });
+  const hayDatos = (ruta) => datos.some((d) => d.ruta === ruta && d.visitas) || !!manuales[ruta];
   return (
     <div className="card" style={{ ...card, border: "1px solid #22d3ee55" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
@@ -141,7 +148,8 @@ export default function MesaControlErp() {
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
         <input type="date" value={fecha} max={hoy()} onChange={(e) => setFecha(e.target.value)} />
         <span style={{ fontSize: 12, color: "#9AA7BD", flex: 1 }}>
-          {datos.length ? `Reportes bajados: ${datos.map((d) => `${d.ruta} (${d.visitas})`).join(" · ")}` : "Aún no hay reportes de PowerStreet de este día."}
+          {datos.length ? `Del robot: ${datos.map((d) => `${d.ruta} (${d.visitas})`).join(" · ")}` : "El robot aún no baja reportes de este día."}
+          {Object.keys(manuales).length ? ` · Subidas a mano: ${Object.keys(manuales).sort().map((r) => `${r} (${manuales[r]})`).join(" · ")}` : ""}
         </span>
         <button className="btn-ghost" disabled={ocupado} onClick={() => correr(() => api({ accion: "pedir", fecha }, true), (r) => `🤖 ${r.nota}`)}>🤖 Bajar de PowerStreet ahora</button>
         <button className="btn-ghost" disabled={ocupado} onClick={() => cargar()}>↻</button>
@@ -155,12 +163,12 @@ export default function MesaControlErp() {
           <select value={manual.ruta} onChange={(e) => setManual({ ...manual, ruta: e.target.value })}>{RUTAS.map((r) => <option key={r}>{r}</option>)}</select>
           <label><input type="checkbox" checked={manual.guardar_erp} disabled={fecha !== hoy()} onChange={(e) => setManual({ ...manual, guardar_erp: e.target.checked })} /> Guardar en ERP{fecha !== hoy() ? " (solo el mismo día)" : ""}</label>
           <label><input type="checkbox" checked={manual.enviar} onChange={(e) => setManual({ ...manual, enviar: e.target.checked })} /> Mandar WhatsApp</label>
-          <button className="btn" disabled={ocupado || !datos.some((d) => d.ruta === manual.ruta && d.visitas)}
+          <button className="btn" disabled={ocupado || !hayDatos(manual.ruta)}
             onClick={() => correr(() => api({ accion: "evaluar", fecha, ...manual, guardar_erp: manual.guardar_erp && fecha === hoy() }, true), (r) => `✅ ${r.resultado.ruta}: ${r.resultado.cumplidos}/${r.resultado.total}${r.resultado.erp ? ` · ERP ${r.resultado.erp}` : ""}`)}>
             Calificar
           </button>
         </div>
-        <div style={{ fontSize: 11.5, color: "#9AA7BD", marginTop: 4 }}>Sin marcar nada solo calcula la calificación (vista previa). Necesita que el robot ya haya bajado el reporte de esa ruta.</div>
+        <div style={{ fontSize: 11.5, color: "#9AA7BD", marginTop: 4 }}>Sin marcar nada solo calcula la calificación (vista previa). Usa el reporte del robot y, si no hay, la mesa de control que subiste a mano (con la subida a mano no se revisan los pedidos eOrdering).</div>
       </div>
 
       {msg && <div style={{ marginTop: 10, fontSize: 13, color: msg.startsWith("⚠️") ? "#FF6B6B" : "#3DDC97" }}>{msg}</div>}
