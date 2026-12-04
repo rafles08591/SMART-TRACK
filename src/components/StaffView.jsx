@@ -639,7 +639,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
             </div>
           ) : objTab === "mesa" ? (
             <>
-              <MesaControlErp />
+              <MesaControlErp mesaControl={data.mesaControl || []} />
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 16 }}>
                 <select value={rutaMesaSeleccionada} onChange={(e) => setRutaMesaSeleccionada(e.target.value)} style={{ flex: 1, minWidth: 200 }}>
                   {data.vendedores.map((v) => (
