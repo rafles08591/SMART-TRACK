@@ -115,6 +115,17 @@ async function objetivoVisitas(fecha) {
     return Object.fromEntries(filas.map((f) => [claveRuta(f.ruta), f]));
   } catch { return {}; }
 }
+// Mesa de control subida A MANO en SMART-TRACK (botón "Subir mesa de control"): vive en el blob (data.mesaControl)
+async function visitasManuales(fecha, ruta) {
+  const [fila] = await sb('ventas_app_state?id=eq.main&select=mc:data->mesaControl');
+  const regs = Array.isArray(fila?.mc) ? fila.mc : [];
+  return regs.filter((r) => r.fecha === fecha && claveRuta(r.vendedor) === ruta).map((r) => ({
+    codigo: String(r.clienteCodigo || r.cliente || '').trim(), cliente: String(r.cliente || '').trim(), inicio: hhmm(r.inicio), final: hhmm(r.final),
+    estancia: Number(r.tiempoEstancia) || 0, traslado: 0, tipoInicio: String(r.tipoInicio || '').toUpperCase(), tipoFin: String(r.tipoFin || '').toUpperCase(),
+    volumen: Number(r.volumen) || 0, estatus: '', potencial: '',
+  }));
+}
+
 async function carteraVencidaPorRuta() {
   try {
     const [fila] = await sb('ventas_app_state?id=eq.main&select=cv:data->carteraVencida');
@@ -145,7 +156,7 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos }) {
   // 1) Pedidos eOrdering: todos Emitidos (Cambio Contado cuenta como entregado); Rechazado / Pendiente no
   const ped = pedidos || [];
   const malos = ped.filter((p) => /rechaz|pendien|cancel/i.test(p.status));
-  c.pedidos = { ok: malos.length === 0, detalle: ped.length ? (malos.length ? `${malos.length} de ${ped.length} pedidos sin entregar: ${malos.slice(0, 4).map((p) => `${p.nombre} (${p.status}${p.motivo ? ` · ${p.motivo}` : ''})`).join(', ')}` : `${ped.length} pedidos entregados`) : 'sin pedidos eOrdering' };
+  c.pedidos = pedidos === null ? { ok: true, detalle: 'no se revisó: no hay reporte de pedidos (mesa subida a mano)' } : { ok: malos.length === 0, detalle: ped.length ? (malos.length ? `${malos.length} de ${ped.length} pedidos sin entregar: ${malos.slice(0, 4).map((p) => `${p.nombre} (${p.status}${p.motivo ? ` · ${p.motivo}` : ''})`).join(', ')}` : `${ped.length} pedidos entregados`) : 'sin pedidos eOrdering' };
 
   // 2) ITO: visitó a todos los clientes del objetivo de la mañana
   const lista = Array.isArray(objetivo?.clientes) ? objetivo.clientes : null;
@@ -332,10 +343,17 @@ async function elegirRutas(fecha, conDatos, cfg) {
 
 async function procesarRuta({ fecha, ruta, seleccion, cfg, cfgBot, guardarErp, enviar, ctx, por }) {
   const [prev] = await sb(`mesa_control?fecha=eq.${fecha}&ruta=eq.${ruta}&select=*`);
-  const [datos] = await sb(`mesa_control_datos?fecha=eq.${fecha}&ruta=eq.${ruta}&select=*`);
-  if (!datos || !Array.isArray(datos.visitas) || !datos.visitas.length) throw new Error(`no hay reporte de visitas de ${ruta} del ${fecha} (el robot lo baja a las 8:45 pm)`);
+  let [datos] = await sb(`mesa_control_datos?fecha=eq.${fecha}&ruta=eq.${ruta}&select=*`);
+  let fuente = 'robot';
+  if (!datos || !Array.isArray(datos.visitas) || !datos.visitas.length) {
+    // Sin reporte del robot: se usa la mesa de control que se subió a mano en SMART-TRACK
+    const manual = await visitasManuales(fecha, ruta);
+    if (!manual.length) throw new Error(`no hay mesa de control de ${ruta} del ${fecha}: súbela a mano o pide "Bajar de PowerStreet ahora"`);
+    datos = { visitas: manual, pedidos: datos?.pedidos ?? null };
+    fuente = 'manual';
+  }
   const resumen = ctx.resumen.find((f) => claveRuta(f.ruta) === ruta) || null;
-  const cal = calificar(ruta, { visitas: datos.visitas, pedidos: datos.pedidos || [], resumen, objetivo: ctx.objetivos[ruta], vencidos: ctx.cartera.por[ruta] });
+  const cal = calificar(ruta, { visitas: datos.visitas, pedidos: datos.pedidos ?? null, resumen, objetivo: ctx.objetivos[ruta], vencidos: ctx.cartera.por[ruta] });
   const unidad = ctx.unidades.find((u) => claveRuta(u.ruta) === ruta);
   const empleado = (typeof unidad?.empleado_asignado === 'string' ? unidad.empleado_asignado : unidad?.empleado_asignado?.fullname) || prev?.empleado || '';
   let erp_estado = prev?.erp_estado || null, erp_session = prev?.erp_session || null, erp_error = null;
@@ -350,7 +368,7 @@ async function procesarRuta({ fecha, ruta, seleccion, cfg, cfgBot, guardarErp, e
   if (enviar) whatsapp = await mandarRetro({ ruta, fecha, empleado, cal, cfg, cfgBot }).catch((e) => [{ ok: false, error: e.message }]);
   const fila = {
     fecha, ruta, seleccion: seleccion || prev?.seleccion || 'manual', empleado, criterios: cal.criterios, cumplidos: cal.cumplidos, total: cal.total,
-    hallazgos: cal.hallazgos, metricas: cal.metricas, desempeno: textoDesempeno(ruta, cal), comentarios: textoComentarios(cal),
+    hallazgos: cal.hallazgos, metricas: { ...cal.metricas, fuente }, desempeno: textoDesempeno(ruta, cal), comentarios: textoComentarios(cal),
     erp_estado, erp_session: erp_session ? String(erp_session) : null, erp_error, whatsapp, actualizado_en: new Date().toISOString(), actualizado_por: por,
   };
   await upsert('mesa_control', [fila], 'fecha,ruta');
@@ -447,7 +465,7 @@ export default async function handler(req) {
     if (accion === 'historial') {
       const desde = esFecha(q.get('desde')) ? q.get('desde') : new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
       const hasta = esFecha(q.get('hasta')) ? q.get('hasta') : hoyMX();
-      const filas = await sb(`mesa_control?fecha=gte.${desde}&fecha=lte.${hasta}&select=fecha,ruta,seleccion,empleado,cumplidos,total,criterios,hallazgos,desempeno,erp_estado,erp_error,whatsapp&order=fecha.desc,ruta.asc`);
+      const filas = await sb(`mesa_control?fecha=gte.${desde}&fecha=lte.${hasta}&select=fecha,ruta,seleccion,empleado,cumplidos,total,criterios,hallazgos,metricas,desempeno,erp_estado,erp_error,whatsapp&order=fecha.desc,ruta.asc`);
       return json({ desde, hasta, filas });
     }
     if (accion === 'config') {
