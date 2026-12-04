@@ -36,6 +36,7 @@ const NUR_MEDIO_MAYOREO = "802878M050";
 const VENDEDOR_MEDIO_MAYOREO = "MEDIO MAYOREO";
 
 import { cacheLeer, cacheGuardar } from "./cacheLocal";
+import { enviarKmErp } from "./kmErp";
 import { supabase } from "./supabaseClient";
 import { paquetesACajetillas, infoProducto } from "./productosFacturables";
 import Login from "./components/Login";
@@ -1265,6 +1266,16 @@ export default function App() {
     await persistParcialFresco((fresca) => ({
       revisionesUnidades: [...(fresca.revisionesUnidades || []), nuevaRevision],
     }));
+    // Si trae kilometraje, se manda también al ERP (Registro Kilometraje). No detiene el guardado aquí:
+    // quien llamó puede esperar "erp" para mostrar si sí quedó allá.
+    const km = nuevaRevision?.operativo?.kilometraje;
+    const unidad = (data.unidadesFlota || []).find((u) => u.id === nuevaRevision?.unidadId);
+    if (km && unidad?.placas) {
+      const erp = enviarKmErp(unidad.placas, km);
+      erp.then((r) => { if (!r?.ok && r?.motivo !== "igual") console.warn("KM al ERP:", r?.mensaje); });
+      return { erp, placas: unidad.placas, km };
+    }
+    return { erp: null };
   }
 
   // Cambios de configuración del módulo de Unidades (alta/edición/borrado de
