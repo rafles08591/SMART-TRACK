@@ -87,6 +87,8 @@ function resumenOrden(o) {
     cliente: o.cliente, nombre: o.nombre, ticket: o.numero_contado, fecha: o.fecha, tipo: o.tipo,
     items, costo_distribucion: Number(o.costo_distribucion_total) || 0,
     total_sin_iva: Number(o.total_sin_iva) || 0, total_con_iva: Number(o.total_con_iva) || 0,
+    // Lo que de verdad se factura: productos + costo de distribución (igual que el total del ticket)
+    total_factura: Math.round(((Number(o.total_con_iva) || 0) + (Number(o.costo_distribucion_total) || 0)) * 100) / 100,
     ya_facturada: o.factura_status === 'valid', factura_id: o.factura_id || null,
     fuera_de_mes: fueraDeMes(o.fecha), metodo_pago: metodoPago(o),
   };
@@ -166,13 +168,13 @@ async function facturarTicket(cliente, ticket, quien, opciones = {}) {
   try {
     creada = await kiosko('api/invoice_not_registered/create', { method: 'POST', body: JSON.stringify(armarFactura(f, o)) });
   } catch (e) {
-    await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_con_iva, estado: 'error', error: String(e.message).slice(0, 500), creado_por: quien });
+    await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_factura, estado: 'error', error: String(e.message).slice(0, 500), creado_por: quien });
     return { error: `El kiosko no generó la factura: ${e.message}`, detalle: e.datos || null, status: 502 };
   }
   // El id viene en la respuesta; si no, se vuelve a leer el ticket (ya trae factura_id)
   let facturaId = creada?.id || creada?.data?.id || creada?.factura_id || creada?.data?.factura_id || null;
   if (!facturaId) { try { facturaId = (await traerOrden(cliente, ticket)).factura_id || null; } catch { /* */ } }
-  await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_con_iva, factura_id: facturaId, estado: 'creada', creado_por: quien });
+  await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_factura, factura_id: facturaId, estado: 'creada', creado_por: quien });
 
   let email = null;
   if (opciones.email !== false && facturaId && f.email) {
@@ -190,16 +192,17 @@ async function facturarTicket(cliente, ticket, quien, opciones = {}) {
 // Toma los tickets a CRÉDITO de la cartera que baja el robot (data.carteraVencida) de los clientes marcados como
 // "automática", de este mes y de días anteriores (el kiosko pide que el vendedor ya haya liquidado), y los factura.
 // Se salta los que ya se facturaron y los que fallaron hoy (para no insistir); los de contado no vienen en la cartera.
-// La corre Vercel todos los días (vercel.json → crons) y también se puede correr / revisar desde SMART-TRACK.
+// La corre Vercel todos los días a las 8:40 am (vercel.json → crons) y también se puede correr / revisar desde SMART-TRACK.
 const hoyMX = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
 const normCod = (c) => String(c || '').trim().toUpperCase().replace(/^0+/, '');
 const numeroTicket = (doc) => (String(doc || '').match(/(\d{3,})(?!.*\d)/) || [])[1] || '';
 
 async function ticketsPendientes() {
   const clientes = await sb('clientes_factura?automatica=eq.true&select=codigo_cliente,legal_name');
-  if (!clientes.length) return { clientes: [], pendientes: [], saltados: [] };
+  if (!clientes.length) return { clientes: [], pendientes: [], saltados: [], carteraEn: null };
   const [fila] = await sb('ventas_app_state?id=eq.main&select=cv:data->carteraVencida');
   const registros = Array.isArray(fila?.cv?.registros) ? fila.cv.registros : [];
+  const carteraEn = fila?.cv?.cargadoEn || null;
   const porCod = new Map(clientes.map((c) => [normCod(c.codigo_cliente), c]));
   const hoy = hoyMX();
   const mes = hoy.slice(0, 7);
@@ -208,13 +211,15 @@ async function ticketsPendientes() {
     const c = porCod.get(normCod(r.clienteCodigo));
     if (!c || r.tipoDocumento === 'Factura') continue;
     const fecha = String(r.fecha || '').slice(0, 10);
-    if (!fecha.startsWith(mes) || fecha >= hoy) continue; // de este mes y ya liquidado (día anterior o antes)
+    // De este mes y de días ANTERIORES (el kiosko pide que el vendedor ya haya liquidado: se factura al día siguiente).
+    // Corre a las 8:40 am con la cartera de la noche anterior (8:30 pm).
+    if (!fecha.startsWith(mes) || fecha >= hoy) continue;
     const ticket = numeroTicket(r.documento);
     if (!ticket) continue;
     candidatos.set(`${c.codigo_cliente}|${ticket}`, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket, fecha, documento: r.documento, importe: r.importe ?? null });
   }
   const lista = [...candidatos.values()];
-  if (!lista.length) return { clientes, pendientes: [], saltados: [] };
+  if (!lista.length) return { clientes, pendientes: [], saltados: [], carteraEn };
   const hechos = await sb(`facturas_kiosko?ticket=in.(${[...new Set(lista.map((x) => `"${x.ticket}"`))].join(',')})&select=codigo_cliente,ticket,estado,creado_en`);
   const pendientes = [], saltados = [];
   for (const t of lista) {
@@ -224,7 +229,7 @@ async function ticketsPendientes() {
     else if (h.some((x) => x.estado === 'error' && new Date(x.creado_en).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === hoy)) saltados.push({ ...t, motivo: 'falló hoy; se reintenta mañana' });
     else pendientes.push(t);
   }
-  return { clientes, pendientes, saltados };
+  return { clientes, pendientes, saltados, carteraEn };
 }
 
 async function avisarResumen(lineas) {
@@ -240,8 +245,9 @@ async function avisarResumen(lineas) {
 }
 
 async function automatica(req, prueba, quien) {
-  const { clientes, pendientes, saltados } = await ticketsPendientes();
-  if (prueba) return json({ prueba: true, clientes: clientes.length, pendientes, saltados });
+  const { clientes, pendientes, saltados, carteraEn } = await ticketsPendientes();
+  const horaCartera = carteraEn ? new Date(carteraEn).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null;
+  if (prueba) return json({ prueba: true, clientes: clientes.length, pendientes, saltados, cartera: horaCartera });
   // Se contesta "en vivo" (streaming) para que Vercel no corte la función mientras se facturan varios tickets
   const enc = new TextEncoder();
   const stream = new ReadableStream({
@@ -255,10 +261,17 @@ async function automatica(req, prueba, quien) {
           linea({ ticket: t.ticket, cliente: t.cliente, ...(r.error ? { error: r.error } : { ok: true, ya_estaba: !!r.ya_estaba, factura_id: r.factura_id }) });
           resumen.push(`${r.error ? '❌' : r.ya_estaba ? '↩️' : '✅'} ${t.nombre} #${t.cliente} · ticket ${t.ticket}${r.error ? ` · ${r.error}` : r.ya_estaba ? ' · ya estaba facturado' : ''}`);
         } catch (e) {
-          linea({ ticket: t.ticket, cliente: t.cliente, error: e.message });
-          resumen.push(`❌ ${t.nombre} #${t.cliente} · ticket ${t.ticket} · ${e.message}`);
+          // Ticket de ayer que el kiosko aún no tiene (no se ha liquidado): no es error, sale mañana
+          const espera = e.status === 404 && t.fecha === new Date(Date.now() - 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+          linea({ ticket: t.ticket, cliente: t.cliente, error: espera ? 'aún no está en el kiosko; se reintenta mañana' : e.message });
+          resumen.push(`${espera ? '⏳' : '❌'} ${t.nombre} #${t.cliente} · ticket ${t.ticket} · ${espera ? 'aún no está en el kiosko (sin liquidar); se reintenta mañana' : e.message}`);
         }
       }
+      // Aviso si la cartera no es la de hoy en la noche (p. ej. el robot no pudo con el captcha): se usó la anterior
+      // Debe ser la de anoche (8 pm o después) o una de hoy; si es más vieja, se avisa
+      const ayer8pm = new Date(`${new Date(Date.now() - 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' })}T20:00:00-06:00`).getTime();
+      const reciente = carteraEn && new Date(carteraEn).getTime() >= ayer8pm;
+      if (resumen.length && !reciente) resumen.unshift(`⚠ Se usó la cartera del ${horaCartera || '?'} (la de anoche no se cargó); lo que falte sale mañana.`);
       await avisarResumen(resumen);
       linea({ fin: true });
       ctl.close();
