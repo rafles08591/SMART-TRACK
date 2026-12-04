@@ -1,0 +1,179 @@
+// @ts-nocheck
+// 🧭 Mesa de control automática: todos los días (L–S) a las 8:45 pm el robot baja de PowerStreet los reportes de
+// visitas y pedidos; SMART-TRACK califica 3 rutas al azar (+ las programadas), guarda la mesa en el ERP
+// (Mesa de control VDZ) y manda la retro por WhatsApp al vendedor y a supervisión/gerencia.
+import React, { useEffect, useState } from "react";
+import { supabase } from "../supabaseClient";
+
+const RUTAS = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
+const lbl = { display: "block", fontSize: 11.5, color: "#9AA7BD", marginBottom: 4 };
+const card = { padding: 14, marginBottom: 12 };
+const hoy = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+const fechaCorta = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const SEL = { aleatoria: "🎲 Al azar", programada: "📌 Programada", manual: "✋ Manual" };
+
+async function api(params, post) {
+  const { data: ses } = await supabase.auth.getSession();
+  const headers = { Authorization: `Bearer ${ses?.session?.access_token || ""}` };
+  const r = post
+    ? await fetch("/api/mesa-control", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(params) })
+    : await fetch(`/api/mesa-control?${new URLSearchParams(params)}`, { headers });
+  const j = await r.json().catch(() => ({ error: `Error ${r.status}` }));
+  if (!r.ok || j.error) throw new Error(j.error || `Error ${r.status}`);
+  return j;
+}
+
+function Resultado({ f }) {
+  const [abierto, setAbierto] = useState(false);
+  const color = f.cumplidos >= 9 ? "#3DDC97" : f.cumplidos >= 7 ? "#FBBF24" : "#FF6B6B";
+  const wa = Array.isArray(f.whatsapp) ? f.whatsapp : [];
+  return (
+    <div className="card" style={{ padding: 10, marginBottom: 8 }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", cursor: "pointer" }} onClick={() => setAbierto(!abierto)}>
+        <b style={{ fontSize: 15 }}>{f.ruta}</b>
+        <span style={{ fontSize: 12, color: "#9AA7BD", flex: 1 }}>{f.empleado} · {SEL[f.seleccion] || f.seleccion}{f.fecha ? ` · ${fechaCorta(f.fecha)}` : ""}</span>
+        <b style={{ color, fontSize: 16 }}>{f.cumplidos}/{f.total}</b>
+        <span style={{ fontSize: 11.5, color: f.erp_estado === "guardada" ? "#3DDC97" : "#FF6B6B" }}>
+          {f.erp_estado === "guardada" ? "✅ ERP" : f.erp_estado ? `⚠️ ERP ${f.erp_estado}` : "ERP —"}
+        </span>
+        <span style={{ fontSize: 11.5, color: "#9AA7BD" }}>💬 {wa.filter((w) => w.ok).length}/{wa.length}</span>
+        <span>{abierto ? "▲" : "▼"}</span>
+      </div>
+      {abierto && (
+        <div style={{ marginTop: 8, fontSize: 12.5 }}>
+          {(f.criterios || []).map((c) => (
+            <div key={c.clave} style={{ padding: "2px 0" }}>{c.ok ? "✅" : "❌"} <b>{c.nombre}</b> <span style={{ color: "#9AA7BD" }}>— {c.detalle}</span></div>
+          ))}
+          {(f.hallazgos || []).length > 0 && (
+            <div style={{ marginTop: 8 }}><b>📌 Hallazgos</b>{f.hallazgos.map((h, i) => <div key={i} style={{ color: "#CBD5E1" }}>• {h}</div>)}</div>
+          )}
+          {f.erp_error && <div style={{ color: "#FF6B6B", marginTop: 6 }}>ERP: {f.erp_error}</div>}
+          {wa.length > 0 && <div style={{ color: "#9AA7BD", marginTop: 6 }}>WhatsApp: {wa.map((w) => `${w.ok ? "✓" : "✗"} ${w.a}${w.error ? ` (${w.error})` : ""}`).join(" · ")}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function MesaControlErp() {
+  const [abierto, setAbierto] = useState(true);
+  const [fecha, setFecha] = useState(hoy());
+  const [est, setEst] = useState(null);
+  const [cfg, setCfg] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  const [prog, setProg] = useState({ fecha: hoy(), ruta: "J201", nota: "" });
+  const [manual, setManual] = useState({ ruta: "J201", guardar_erp: false, enviar: false });
+  const [hist, setHist] = useState(null);
+
+  const cargar = async (f = fecha) => {
+    try { const j = await api({ accion: "estado", fecha: f }); setEst(j); setCfg(j.config); setMsg(""); }
+    catch (e) { setMsg(`⚠️ ${e.message}`); }
+  };
+  useEffect(() => { if (abierto) cargar(); }, [abierto, fecha]);
+
+  const correr = async (fn, ok) => {
+    setOcupado(true); setMsg("Trabajando…");
+    try { const r = await fn(); setMsg(typeof ok === "function" ? ok(r) : ok); await cargar(); }
+    catch (e) { setMsg(`⚠️ ${e.message}`); }
+    setOcupado(false);
+  };
+
+  if (!abierto) {
+    return <button className="btn" style={{ marginBottom: 12 }} onClick={() => setAbierto(true)}>🧭 Mesa automática (ERP + WhatsApp)</button>;
+  }
+  const res = est?.resultados || [];
+  const datos = est?.datos || [];
+  return (
+    <div className="card" style={{ ...card, border: "1px solid #22d3ee55" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+        <b style={{ flex: 1, fontSize: 15 }}>🧭 Mesa de control automática</b>
+        <button className="btn-ghost" onClick={() => setAbierto(false)}>Ocultar</button>
+      </div>
+      <p style={{ fontSize: 12, color: "#9AA7BD", marginTop: 0 }}>
+        L–S a las 8:45 pm el robot baja de PowerStreet las visitas y pedidos del día. Se califican {cfg?.rutas_por_dia ?? 3} rutas al azar
+        (más las programadas), se guarda la mesa en el ERP y se manda la retro por WhatsApp al vendedor y a supervisión.
+      </p>
+
+      {cfg && (
+        <div className="card" style={{ padding: 10, marginBottom: 10 }}>
+          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center", fontSize: 13 }}>
+            <label><input type="checkbox" checked={cfg.activo !== false} onChange={(e) => setCfg({ ...cfg, activo: e.target.checked })} /> Automática encendida</label>
+            <label>Rutas al día <input type="number" min={0} max={7} value={cfg.rutas_por_dia} onChange={(e) => setCfg({ ...cfg, rutas_por_dia: e.target.value })} style={{ width: 54 }} /></label>
+            <label><input type="checkbox" checked={cfg.guardar_erp !== false} onChange={(e) => setCfg({ ...cfg, guardar_erp: e.target.checked })} /> Guardar en ERP</label>
+            <label><input type="checkbox" checked={cfg.enviar_whatsapp !== false} onChange={(e) => setCfg({ ...cfg, enviar_whatsapp: e.target.checked })} /> Mandar WhatsApp</label>
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <span style={lbl}>Quién recibe la retro además del vendedor (Supervisor 1, Gerente…). Si no marcas nadie, va a los de equipo con "riesgo" activado.</span>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 13 }}>
+              {(est?.equipo || []).map((c) => {
+                const ids = (cfg.destinatarios || []).map(String);
+                const on = ids.includes(String(c.id));
+                return (
+                  <label key={c.id}>
+                    <input type="checkbox" checked={on} onChange={() => setCfg({ ...cfg, destinatarios: on ? ids.filter((x) => x !== String(c.id)) : [...ids, String(c.id)] })} /> {c.nombre}{c.tipo === "grupo" ? " (grupo)" : ""}
+                  </label>
+                );
+              })}
+              {!(est?.equipo || []).length && <span style={{ color: "#9AA7BD" }}>No hay contactos de equipo en Robotina → Contactos.</span>}
+            </div>
+          </div>
+          <button className="btn" style={{ marginTop: 8 }} disabled={ocupado} onClick={() => correr(() => api({ accion: "config", ...cfg }, true), "✅ Configuración guardada")}>💾 Guardar configuración</button>
+        </div>
+      )}
+
+      <div className="card" style={{ padding: 10, marginBottom: 10 }}>
+        <b style={{ fontSize: 13 }}>📌 Programar mesa a una ruta</b>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+          <input type="date" value={prog.fecha} min={hoy()} onChange={(e) => setProg({ ...prog, fecha: e.target.value })} />
+          <select value={prog.ruta} onChange={(e) => setProg({ ...prog, ruta: e.target.value })}>{RUTAS.map((r) => <option key={r}>{r}</option>)}</select>
+          <input placeholder="Nota (opcional)" value={prog.nota} onChange={(e) => setProg({ ...prog, nota: e.target.value })} style={{ flex: 1, minWidth: 140 }} />
+          <button className="btn" disabled={ocupado} onClick={() => correr(() => api({ accion: "programar", ...prog }, true), `✅ ${prog.ruta} programada para ${fechaCorta(prog.fecha)}`)}>Programar</button>
+        </div>
+        {(est?.programadas || []).map((p) => (
+          <div key={p.id} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, marginTop: 6 }}>
+            <span style={{ flex: 1 }}>📌 {fechaCorta(String(p.fecha).slice(0, 10))} · <b>{p.ruta}</b>{p.nota ? ` · ${p.nota}` : ""} <span style={{ color: "#9AA7BD" }}>({p.creado_por})</span></span>
+            <button className="btn-ghost" disabled={ocupado} onClick={() => correr(() => api({ accion: "quitar", id: p.id }, true), "Quitada")}>Quitar</button>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
+        <input type="date" value={fecha} max={hoy()} onChange={(e) => setFecha(e.target.value)} />
+        <span style={{ fontSize: 12, color: "#9AA7BD", flex: 1 }}>
+          {datos.length ? `Reportes bajados: ${datos.map((d) => `${d.ruta} (${d.visitas})`).join(" · ")}` : "Aún no hay reportes de PowerStreet de este día."}
+        </span>
+        <button className="btn-ghost" disabled={ocupado} onClick={() => correr(() => api({ accion: "pedir", fecha }, true), (r) => `🤖 ${r.nota}`)}>🤖 Bajar de PowerStreet ahora</button>
+        <button className="btn-ghost" disabled={ocupado} onClick={() => cargar()}>↻</button>
+      </div>
+
+      {res.length ? res.map((f) => <Resultado key={f.ruta} f={f} />) : <div style={{ fontSize: 12.5, color: "#9AA7BD", marginBottom: 8 }}>Sin mesas este día.</div>}
+
+      <div className="card" style={{ padding: 10, marginTop: 10 }}>
+        <b style={{ fontSize: 13 }}>✋ Calificar una ruta a mano ({fechaCorta(fecha)})</b>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 6, fontSize: 13 }}>
+          <select value={manual.ruta} onChange={(e) => setManual({ ...manual, ruta: e.target.value })}>{RUTAS.map((r) => <option key={r}>{r}</option>)}</select>
+          <label><input type="checkbox" checked={manual.guardar_erp} disabled={fecha !== hoy()} onChange={(e) => setManual({ ...manual, guardar_erp: e.target.checked })} /> Guardar en ERP{fecha !== hoy() ? " (solo el mismo día)" : ""}</label>
+          <label><input type="checkbox" checked={manual.enviar} onChange={(e) => setManual({ ...manual, enviar: e.target.checked })} /> Mandar WhatsApp</label>
+          <button className="btn" disabled={ocupado || !datos.some((d) => d.ruta === manual.ruta && d.visitas)}
+            onClick={() => correr(() => api({ accion: "evaluar", fecha, ...manual, guardar_erp: manual.guardar_erp && fecha === hoy() }, true), (r) => `✅ ${r.resultado.ruta}: ${r.resultado.cumplidos}/${r.resultado.total}${r.resultado.erp ? ` · ERP ${r.resultado.erp}` : ""}`)}>
+            Calificar
+          </button>
+        </div>
+        <div style={{ fontSize: 11.5, color: "#9AA7BD", marginTop: 4 }}>Sin marcar nada solo calcula la calificación (vista previa). Necesita que el robot ya haya bajado el reporte de esa ruta.</div>
+      </div>
+
+      {msg && <div style={{ marginTop: 10, fontSize: 13, color: msg.startsWith("⚠️") ? "#FF6B6B" : "#3DDC97" }}>{msg}</div>}
+
+      <div style={{ marginTop: 12 }}>
+        <button className="btn-ghost" onClick={async () => { try { setHist((await api({ accion: "historial" })).filas); } catch (e) { setMsg(`⚠️ ${e.message}`); } }}>📜 Historial (30 días)</button>
+        {hist && (
+          <div style={{ marginTop: 8 }}>
+            {!hist.length && <div style={{ fontSize: 12.5, color: "#9AA7BD" }}>Sin mesas en los últimos 30 días.</div>}
+            {hist.map((f) => <Resultado key={`${f.fecha}${f.ruta}`} f={f} />)}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
