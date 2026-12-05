@@ -27,6 +27,7 @@ export const config = { runtime: 'edge' };
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const FORM_ID = process.env.ERP_MESA_FORM || '20220915164003';
+const HORA_MIN_CALIFICAR = Number(process.env.MESA_HORA_MIN || 20); // antes de esta hora no se califica solo
 const RUTAS = ['J201', 'J202', 'J203', 'J204', 'J205', 'J206', 'J207'];
 // Compradores absolutos (visitas efectivas): cumple si son MÁS de este número
 const UMBRAL_EFECTIVAS = { J201: 39, J202: 41, J203: 41, J204: 41, J205: 41, J206: 41, J207: 39 };
@@ -392,13 +393,44 @@ async function guardarEnErp(token, { ruta, empleado, cal }) {
 }
 
 // ───────────────────────────────────────────── WhatsApp
-async function enviarTexto(numero, texto) {
+function evo() {
   const base = (process.env.EVOLUTION_URL || '').replace(/\/+$/, '');
   const key = process.env.EVOLUTION_APIKEY || process.env.EVOLUTION_API_KEY || '';
-  const inst = process.env.EVOLUTION_INSTANCE || 'open';
+  const inst = encodeURIComponent(process.env.EVOLUTION_INSTANCE || 'open');
+  return { base, key, inst };
+}
+
+// En México el WhatsApp de un celular puede estar como 52… o 521…: si se manda al que no es, Evolution lo
+// acepta pero NUNCA llega. Se le pregunta a Evolution cuál es el real (igual que hace el robot con sin visita).
+async function numerosReales(numeros) {
+  const { base, key, inst } = evo();
+  const real = {};
+  const sueltos = [...new Set(numeros.filter((n) => n && !String(n).includes('@')).map((n) => String(n).replace(/\D/g, '').slice(-10)))];
+  if (!base || !key || !sueltos.length) return real;
+  try {
+    const r = await fetch(`${base}/chat/whatsappNumbers/${inst}`, {
+      method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ numbers: sueltos.flatMap((d) => [`52${d}`, `521${d}`]) }),
+    });
+    const lista = await r.json().catch(() => []);
+    for (const x of Array.isArray(lista) ? lista : []) {
+      if (!x?.exists || !x.jid) continue;
+      const jid = String(x.jid).split('@')[0];
+      real[jid.slice(-10)] = jid;
+    }
+  } catch { /* se manda como venga */ }
+  return real;
+}
+
+async function enviarTexto(numero, texto, reales = {}) {
+  const { base, key, inst } = evo();
   if (!base || !key) return { ok: false, error: 'faltan EVOLUTION_URL / EVOLUTION_APIKEY' };
-  const r = await fetch(`${base}/message/sendText/${inst}`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ number: numero, text: texto }) });
-  return { ok: r.ok, error: r.ok ? undefined : (await r.text()).slice(0, 150) };
+  const esGrupo = String(numero).includes('@');
+  const d = String(numero).replace(/\D/g, '').slice(-10);
+  if (!esGrupo && !reales[d]) return { ok: false, error: `el número ${d} no tiene WhatsApp (revisa Contactos)` };
+  const num = esGrupo ? numero : reales[d];
+  const r = await fetch(`${base}/message/sendText/${inst}`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ number: num, text: texto }) });
+  return { ok: r.ok, numero: num, error: r.ok ? undefined : (await r.text()).slice(0, 150) };
 }
 
 function mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor, nombreVendedor }) {
@@ -424,17 +456,19 @@ function mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor, nombreVendedor
 
 async function mandarRetro({ ruta, fecha, empleado, cal, cfg, cfgBot }) {
   const lista = await listaContactos(cfgBot);
-  const envios = [];
   const vend = lista.find((c) => c.activo && c.tipo === 'vendedor' && claveRuta(c.ruta) === ruta);
-  if (vend) {
-    const r = await enviarTexto(numeroEnvio(vend.telefono), mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor: true, nombreVendedor: primerNombre(vend.nombre || empleado, ruta) }));
-    envios.push({ a: vend.nombre || ruta, tipo: 'vendedor', ok: r.ok, error: r.error });
-  } else envios.push({ a: ruta, tipo: 'vendedor', ok: false, error: 'la ruta no tiene WhatsApp en Contactos' });
   const ids = Array.isArray(cfg.destinatarios) ? cfg.destinatarios.map(String) : [];
   const equipo = lista.filter((c) => c.activo && c.tipo !== 'vendedor' && (ids.length ? ids.includes(String(c.id)) : c.tipo === 'equipo' && c.riesgo));
+  const reales = await numerosReales([vend && numeroEnvio(vend.telefono), ...equipo.map(destino)]);
+  const envios = [];
+  if (vend) {
+    const r = await enviarTexto(numeroEnvio(vend.telefono), mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor: true, nombreVendedor: primerNombre(vend.nombre || empleado, ruta) }), reales);
+    envios.push({ a: vend.nombre || ruta, tipo: 'vendedor', ok: r.ok, error: r.error });
+  } else envios.push({ a: ruta, tipo: 'vendedor', ok: false, error: 'la ruta no tiene WhatsApp en Contactos' });
   const texto = mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor: false });
   for (const c of equipo) {
-    const r = await enviarTexto(destino(c), texto);
+    await new Promise((res) => setTimeout(res, 1200));
+    const r = await enviarTexto(destino(c), texto, reales);
     envios.push({ a: c.nombre || c.grupo, tipo: c.tipo, ok: r.ok, error: r.error });
   }
   return envios;
@@ -471,7 +505,7 @@ async function elegirRutas(fecha, conDatos, cfg) {
   return [...elegidas.entries()].map(([ruta, seleccion]) => ({ ruta, seleccion }));
 }
 
-async function procesarRuta({ fecha, ruta, seleccion, cfg, cfgBot, guardarErp, enviar, ctx, por }) {
+async function procesarRuta({ fecha, ruta, seleccion, cfg, cfgBot, guardarErp, enviar, ctx, por, forzarErp = false }) {
   const [prev] = await sb(`mesa_control?fecha=eq.${fecha}&ruta=eq.${ruta}&select=*`);
   let [datos] = await sb(`mesa_control_datos?fecha=eq.${fecha}&ruta=eq.${ruta}&select=*`);
   let fuente = 'robot';
@@ -487,7 +521,7 @@ async function procesarRuta({ fecha, ruta, seleccion, cfg, cfgBot, guardarErp, e
   const unidad = ctx.unidades.find((u) => claveRuta(u.ruta) === ruta);
   const empleado = (typeof unidad?.empleado_asignado === 'string' ? unidad.empleado_asignado : unidad?.empleado_asignado?.fullname) || prev?.empleado || '';
   let erp_estado = prev?.erp_estado || null, erp_session = prev?.erp_session || null, erp_error = null;
-  if (guardarErp && erp_estado !== 'guardada') {
+  if (guardarErp && (erp_estado !== 'guardada' || forzarErp)) {
     if (fecha !== hoyMX()) { erp_estado = 'no_guardada'; erp_error = 'Solo se guarda en el ERP la mesa del mismo día (el ERP le pone la fecha de hoy).'; }
     else {
       try { erp_session = await guardarEnErp(ctx.token, { ruta, empleado, cal }); erp_estado = 'guardada'; }
@@ -567,6 +601,12 @@ export default async function handler(req) {
       try { pestana = await reflejarEnPestana(fecha, body.visitas); } catch (e) { pestana = { error: e.message }; }
       const cfg = await leerConfig();
       if (cfg.activo === false) return { ok: true, guardadas: filas.length, pestana, evaluadas: [], nota: 'mesa de control automática apagada en SMART-TRACK' };
+      // Solo se califica (ERP + WhatsApp) en la corrida de la noche: si los reportes se bajan antes
+      // (botón "Bajar de PowerStreet ahora"), únicamente se guardan y se reflejan en la pestaña.
+      const horaMX = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hourCycle: 'h23' }));
+      if (fecha === hoyMX() && horaMX < HORA_MIN_CALIFICAR) {
+        return { ok: true, guardadas: filas.length, pestana, evaluadas: [], nota: `reportes guardados; la calificación automática es a partir de las ${HORA_MIN_CALIFICAR}:00` };
+      }
       const conDatos = filas.filter((f) => f.visitas.length).map((f) => f.ruta);
       const rutas = await elegirRutas(fecha, conDatos, cfg);
       const cfgBot = await configBot();
@@ -627,6 +667,17 @@ export default async function handler(req) {
       respuestas.sort((a, b) => orden.indexOf(Number(a.id)) - orden.indexOf(Number(b.id)));
       return json({ session: fila.erp_session, respuestas });
     }
+    // Volver a mandar la retro de una mesa ya hecha (con lo que quedó guardado, sin recalificar)
+    if (accion === 'reenviar') {
+      const ruta = claveRuta(body.ruta);
+      const fecha = esFecha(body.fecha) ? body.fecha : hoyMX();
+      const [f] = await sb(`mesa_control?fecha=eq.${fecha}&ruta=eq.${ruta}&select=*`);
+      if (!f) return json({ error: 'No hay mesa de esa ruta y fecha.' }, 404);
+      const cal = { criterios: f.criterios || [], cumplidos: f.cumplidos, total: f.total, hallazgos: f.hallazgos || [], metricas: f.metricas || {} };
+      const whatsapp = await mandarRetro({ ruta, fecha, empleado: f.empleado, cal, cfg: await leerConfig(), cfgBot: await configBot() });
+      await upsert('mesa_control', [{ fecha, ruta, whatsapp, actualizado_en: new Date().toISOString(), actualizado_por: quien }], 'fecha,ruta');
+      return json({ ok: true, whatsapp });
+    }
     if (accion === 'historial') {
       const desde = esFecha(q.get('desde')) ? q.get('desde') : new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
       const hasta = esFecha(q.get('hasta')) ? q.get('hasta') : hoyMX();
@@ -666,7 +717,7 @@ export default async function handler(req) {
       const cfg = await leerConfig();
       const ctx = await contexto(fecha, !!body.guardar_erp);
       if (body.guardar_erp && !ctx.token) return { ok: false, error: `No pude entrar al ERP: ${ctx.errorErp}` };
-      const r = await procesarRuta({ fecha, ruta, seleccion: 'manual', cfg, cfgBot: await configBot(), ctx, por: quien, guardarErp: !!body.guardar_erp, enviar: !!body.enviar });
+      const r = await procesarRuta({ fecha, ruta, seleccion: body.reguardar ? null : 'manual', cfg, cfgBot: await configBot(), ctx, por: quien, guardarErp: !!body.guardar_erp, enviar: !!body.enviar, forzarErp: !!body.reguardar });
       const [fila] = await sb(`mesa_control?fecha=eq.${fecha}&ruta=eq.${ruta}&select=*`);
       return { ok: true, resultado: r, fila };
       });
