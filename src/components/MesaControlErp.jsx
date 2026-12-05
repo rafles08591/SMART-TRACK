@@ -70,6 +70,9 @@ function Resultado({ f, alCambiar }) {
           {(f.criterios || []).map((c) => (
             <div key={c.clave} style={{ padding: "2px 0" }}>{c.ok ? "✅" : "❌"} <b>{c.nombre}</b> <span style={{ color: "#9AA7BD" }}>— {c.detalle}</span></div>
           ))}
+          {(f.metricas?.otc_detalle || []).length > 0 && (
+            <div style={{ marginTop: 8 }}><b>🛍️ OTC del día</b>{f.metricas.otc_detalle.map((x, i) => <div key={i} style={{ color: "#CBD5E1" }}>• {x.articulo}: {Math.round(x.piezas)} pza · ${Math.round(x.pesos).toLocaleString("es-MX")}</div>)}</div>
+          )}
           {(f.hallazgos || []).length > 0 && (
             <div style={{ marginTop: 8 }}><b>📌 Hallazgos</b>{f.hallazgos.map((h, i) => <div key={i} style={{ color: "#CBD5E1" }}>• {h}</div>)}</div>
           )}
@@ -201,7 +204,9 @@ export default function MesaControlErp({ mesaControl = [] }) {
           {datos.length ? `Del robot: ${datos.map((d) => `${d.ruta} (${d.visitas})`).join(" · ")}` : "El robot aún no baja reportes de este día."}
           {Object.keys(manuales).length ? ` · Subidas a mano: ${Object.keys(manuales).sort().map((r) => `${r} (${manuales[r]})`).join(" · ")}` : ""}
         </span>
-        <button className="btn-ghost" disabled={ocupado} onClick={() => correr(() => api({ accion: "pedir", fecha }, true), (r) => `🤖 ${r.nota}`)}>🤖 Bajar de PowerStreet ahora</button>
+        <button className="btn-ghost" disabled={ocupado} onClick={() => correr(() => api({ accion: "pedir", fecha }, true), (r) => `🤖 ${r.nota}`)}>🔄 Actualizar datos ahora</button>
+        <button className="btn" disabled={ocupado || fecha !== hoy()} title="Baja los datos y hace la mesa de hoy sin esperar a las 8:45 pm"
+          onClick={() => { if (window.confirm("¿Hacer la mesa de control de hoy AHORA? Se califican las rutas del día (3 al azar + programadas) con lo que llevan hasta este momento, se suben al ERP y se manda la retro. En la noche ya no se vuelven a subir.")) correr(() => api({ accion: "pedir", fecha, mesa: true }, true), (r) => `🧭 ${r.nota}`); }}>🧭 Mesa anticipada</button>
         <button className="btn-ghost" disabled={ocupado} onClick={() => cargar()}>↻</button>
       </div>
 
