@@ -179,6 +179,52 @@ async function reflejarEnPestana(fecha, visitas) {
   return { rutas: rutasNuevas.size, visitas: nuevos.length };
 }
 
+// Reporte "Cobertura ITO % Geocerca Detalle V2" (LLiga PMM): una fila por visita con dentro/fuera de itinerario,
+// secuencia ITO vs real, visita efectiva y los totales oficiales (programadas, únicas ITO, totales, en geocerca).
+function itoPorRuta(celdas) {
+  const filas = Array.isArray(celdas) ? celdas : [];
+  const h = filas.findIndex((f) => Array.isArray(f) && f.map(String).includes('Vendedor') && f.map(String).includes('Status'));
+  if (h < 0) return {};
+  const H = filas[h].map((x) => String(x).trim());
+  const col = (f, k) => f[H.indexOf(k)];
+  const por = {};
+  for (const f of filas.slice(h + 1)) {
+    if (!Array.isArray(f) || !col(f, 'Vendedor')) continue;
+    const ruta = claveRuta(String(col(f, 'Vendedor')).split(' - ')[0]);
+    const r = (por[ruta] ||= { programadas: 0, unicas: 0, totales: 0, geocerca: 0, visitas: [] });
+    r.programadas = Number(col(f, 'Visitas_Programadas')) || r.programadas;
+    r.unicas = Number(col(f, 'Visitas_Unicas_ITO')) || r.unicas;
+    r.totales = Number(col(f, 'Visitas_Totales')) || r.totales;
+    r.geocerca = Number(col(f, 'Visitas_Geocerca')) || r.geocerca;
+    r.visitas.push({
+      codigo: String(col(f, 'Cliente') || '').trim(), cliente: String(col(f, 'nombreCliente') || '').trim(),
+      dentro: /dentro/i.test(String(col(f, 'Status') || '')), secIto: Number(col(f, 'Secuencia_ITO')) || null, secReal: Number(col(f, 'Secuencia_Real')) || null,
+      inicio: hhmm(col(f, 'Inicio_de_visita')), fin: hhmm(col(f, 'Fin_de_visita')), estancia: Number(col(f, 'Tiempo_de_estancia_en_visita')) || 0,
+      traslado: Number(col(f, 'Tiempo_translado')) || 0, efectiva: /^s/i.test(String(col(f, 'Visita_efectiva') || '')),
+      apertura: String(col(f, 'Apertura') || '').toUpperCase(),
+    });
+  }
+  return por;
+}
+
+// Detalle de OTC del día por ruta (tabla otc_dia: una fila por fecha con todos los registros)
+async function otcDetalle(fecha) {
+  try {
+    const [fila] = await sb(`otc_dia?fecha=eq.${fecha}&select=registros`);
+    const por = {};
+    for (const r of Array.isArray(fila?.registros) ? fila.registros : []) {
+      const ruta = claveRuta(r.rutaCodigo || r.vendedor || r.rutaCompleta);
+      const art = String(r.articulo || r.codigo || r.codigoArticulo || '').trim();
+      const pzas = Number(r.totalUnidades ?? r.unidadesVendidas) || 0;
+      const pesos = Number(r.totalPesos ?? r.monto ?? r.ventas) || 0;
+      if (!ruta || !art || (!pzas && !pesos)) continue;
+      const m = ((por[ruta] ||= {})[art] ||= { articulo: art, piezas: 0, pesos: 0 });
+      m.piezas += pzas; m.pesos += pesos;
+    }
+    return Object.fromEntries(Object.entries(por).map(([k, v]) => [k, Object.values(v).sort((a, b) => b.pesos - a.pesos)]));
+  } catch { return {}; }
+}
+
 // ───────────────────────────────────────────── Datos de SMART-TRACK para calificar
 async function objetivoVisitas(fecha) {
   try {
@@ -214,11 +260,14 @@ async function carteraVencidaPorRuta() {
 }
 
 // ───────────────────────────────────────────── Calificación
-function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos }) {
+function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos, ito = null, otcProd = [] }) {
   const v = visitas.filter((x) => x.estatus !== 'ANULADO');
   const clientesVis = new Map();
   for (const x of v) if (!clientesVis.has(normCod(x.codigo))) clientesVis.set(normCod(x.codigo), x);
-  const efectivas = new Set(v.filter((x) => x.volumen > 0).map((x) => normCod(x.codigo))).size;
+  // Con el reporte ITO de PowerStreet, las efectivas son las que él marca como "SI"
+  const efectivas = ito?.visitas?.length
+    ? new Set(ito.visitas.filter((x) => x.efectiva).map((x) => normCod(x.codigo))).size
+    : new Set(v.filter((x) => x.volumen > 0).map((x) => normCod(x.codigo))).size;
   const ex = resumen?.extra || {};
   const venta = n(resumen?.venta_dia), obj = n(resumen?.objetivo_dia);
   const pctVol = venta !== null && obj ? (venta / obj) * 100 : null;
@@ -231,7 +280,11 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos }) {
 
   // 2) ITO: visitó a todos los clientes del objetivo de la mañana
   const lista = Array.isArray(objetivo?.clientes) ? objetivo.clientes : null;
-  if (lista && lista.length) {
+  if (ito?.programadas) {
+    // ITO oficial de PowerStreet: visitas únicas del itinerario contra programadas
+    const falt = Math.max(0, ito.programadas - ito.unicas);
+    c.ito = { ok: falt === 0, detalle: `visitó ${ito.unicas} de ${ito.programadas} del itinerario (PowerStreet)`, faltan: Array.from({ length: falt }, () => '') };
+  } else if (lista && lista.length) {
     const faltan = lista.filter((cl) => !clientesVis.has(normCod(cl.cliente)));
     c.ito = { ok: faltan.length === 0, detalle: faltan.length ? `faltaron ${faltan.length} de ${lista.length}: ${faltan.slice(0, 5).map((cl) => cl.nombre || cl.cliente).join(', ')}${faltan.length > 5 ? '…' : ''}` : `visitó los ${lista.length} del objetivo`, faltan: faltan.map((cl) => cl.nombre || cl.cliente) };
   } else {
@@ -266,8 +319,10 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos }) {
   c.otc = { ok: otcObj ? (otc || 0) >= otcObj : true, detalle: otcObj ? `$${fmt(otc || 0, 0)} de $${fmt(otcObj, 0)}` : 'sin meta OTC del día' };
 
   // 10) Visitas totales vs objetivo
-  const objVis = lista?.length || n(resumen?.clientes_programados);
-  c.visitas = { ok: objVis ? clientesVis.size >= objVis : true, detalle: objVis ? `${clientesVis.size} clientes visitados de ${objVis}` : `${clientesVis.size} clientes visitados` };
+  const objVis = ito?.programadas || lista?.length || n(resumen?.clientes_programados);
+  c.visitas = ito?.programadas
+    ? { ok: ito.totales >= ito.programadas, detalle: `${ito.totales} visitas de ${ito.programadas} programadas (${ito.totales - ito.unicas} fuera de itinerario)` }
+    : { ok: objVis ? clientesVis.size >= objVis : true, detalle: objVis ? `${clientesVis.size} clientes visitados de ${objVis}` : `${clientesVis.size} clientes visitados` };
 
   // 11) % automáticas: cumple solo con 0 inicios AUTOMÁTICOS
   const auto = v.filter((x) => /AUTOM/.test(x.tipoInicio));
@@ -288,6 +343,14 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos }) {
   if (largas.length) hallazgos.push(`⏱️ Permanencias largas: ${largas.slice(0, 4).map((x) => `${x.cliente} ${x.estancia} min`).join(', ')}`);
   if (traslados.length) hallazgos.push(`🚚 Traslados largos: ${traslados.slice(0, 3).map((x) => `${x.traslado} min antes de ${x.cliente}`).join(', ')}`);
   if (sinVenta.length) hallazgos.push(`🛒 ${sinVenta.length} clientes visitados sin venta`);
+  // Del reporte ITO: fuera de itinerario, fuera de geocerca y orden de la ruta
+  const fueraIt = (ito?.visitas || []).filter((x) => !x.dentro);
+  const fueraGeo = ito ? Math.max(0, ito.totales - ito.geocerca) : 0;
+  if (fueraIt.length) hallazgos.push(`🧭 ${fueraIt.length} visitas fuera de itinerario: ${fueraIt.slice(0, 5).map((x) => `${x.cliente} (${x.inicio})`).join(', ')}${fueraIt.length > 5 ? '…' : ''}`);
+  if (fueraGeo) hallazgos.push(`📍 ${fueraGeo} visitas registradas fuera de la geocerca del cliente`);
+  // OTC del día: qué vendió
+  const otcTot = otcProd.reduce((s2, x) => s2 + x.pesos, 0);
+  if (otcProd.length) hallazgos.push(`🛍️ OTC $${fmt(otcTot, 0)}: ${otcProd.slice(0, 6).map((x) => `${x.articulo} ${fmt(x.piezas, 0)} pza`).join(', ')}${otcProd.length > 6 ? '…' : ''}`);
   if (inicio) hallazgos.push(`🕘 Primer cliente ${inicio} · último ${fin || '—'}`);
 
   // Versión corta de cada punto (para el WhatsApp) y datos sueltos (para escribir las observaciones del ERP)
@@ -295,7 +358,7 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos }) {
   const nFaltan = Array.isArray(c.ito.faltan) ? c.ito.faltan.length : null;
   const breve = {
     pedidos: pedidos === null ? 'sin reporte de pedidos' : `${malos.length} de ${ped.length} pedidos sin entregar`,
-    ito: nFaltan !== null ? `faltaron ${nFaltan} de ${lista.length} clientes` : c.ito.detalle,
+    ito: ito?.programadas ? `visitó ${ito.unicas} de ${ito.programadas} del itinerario` : (nFaltan !== null && lista ? `faltaron ${nFaltan} de ${lista.length} clientes` : c.ito.detalle),
     skus_volumen: obj ? `${fmt(venta)} de ${fmt(obj)} (${Math.round(pctVol)}%)` : 'sin objetivo',
     skus_compradores: marcasMal.map((m) => `${m.nombre} ${fmt(n(m.vendido) || 0)}/${fmt(n(m.objetivo))}`).join(', '),
     redenciones: '',
@@ -312,11 +375,14 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos }) {
   if (auto.length) hallazgosCortos.push(`${auto.length} inicios automáticos (${corto3(auto.map((x) => x.cliente))})`);
   if (largas.length) hallazgosCortos.push(`permanencias largas: ${largas.slice(0, 2).map((x) => `${x.cliente} ${x.estancia} min`).join(', ')}`);
   if (sinVenta.length) hallazgosCortos.push(`${sinVenta.length} clientes visitados sin venta`);
+  if (fueraIt.length) hallazgosCortos.push(`${fueraIt.length} visitas fuera de itinerario (${corto3(fueraIt.map((x) => `${x.cliente} ${x.inicio}`))})`);
+  if (fueraGeo) hallazgosCortos.push(`${fueraGeo} visitas fuera de la geocerca del cliente`);
   if (inicio) hallazgosCortos.push(`primer cliente ${inicio}, último ${fin || '—'}`);
 
   const criterios = PUNTOS.map((p) => ({ clave: p.clave, nombre: p.corto, erp: p.erp, ok: !!c[p.clave].ok, detalle: c[p.clave].detalle, breve: breve[p.clave] || '' }));
   const cumplidos = criterios.filter((x) => x.ok).length;
   const metricas = { faltan_ito: nFaltan, objetivo_visitas: objVis || null, marcas_mal: marcasMal.map((m) => m.nombre), pedidos_mal: pedidos === null ? null : malos.length,
+    fuera_itinerario: fueraIt.length, fuera_geocerca: fueraGeo, otc_detalle: otcProd.slice(0, 15), ito_oficial: !!ito?.programadas,
     vencidos: venc.length, monto_vencido: montoVenc, otc: otc || 0, otc_objetivo: otcObj, sin_venta: sinVenta.length, hallazgos_cortos: hallazgosCortos,
     visitas: clientesVis.size, efectivas, venta, objetivo: obj, pct_volumen: pctVol, menos3: menos3.length, automaticas: auto.length, manuales: manual.length, pedidos: ped.length, inicio, fin };
   return { criterios, cumplidos, total: criterios.length, hallazgos, metricas };
@@ -352,6 +418,8 @@ function textoComentarios(cal) {
   if (no.has('otc')) t.push(`OTC abajo de la meta ($${fmt(m.otc, 0)} de $${fmt(m.otc_objetivo, 0)}).`);
   if (no.has('automaticas')) t.push(`${m.automaticas} visitas iniciadas en automático.`);
   const obs = [];
+  if (m.fuera_itinerario) obs.push(`${m.fuera_itinerario} visitas fuera de itinerario`);
+  if (m.fuera_geocerca) obs.push(`${m.fuera_geocerca} visitas fuera de geocerca`);
   if (m.menos3) obs.push(`${m.menos3} visitas de menos de 3 minutos`);
   if (m.sin_venta) obs.push(`${m.sin_venta} clientes sin venta`);
   if (obs.length) t.push(`Se observan ${listaY(obs)}.`);
@@ -445,8 +513,16 @@ function mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor, nombreVendedor
     L.push(`❌ ${paraVendedor ? 'Te faltó' : 'No cumple'}:`);
     no.forEach((x) => L.push(`• ${ETIQUETA[x.clave]}${x.breve ? `: ${x.breve}` : ''}`));
   }
+  // Detalle de lo que vendió de OTC
+  const od = cal.metricas?.otc_detalle || [];
+  const m = cal.metricas || {};
+  if (od.length) {
+    L.push('', `🛍️ *OTC del día: $${fmt(od.reduce((t, x) => t + x.pesos, 0), 0)}*${m.otc_objetivo ? ` de $${fmt(m.otc_objetivo, 0)}` : ''}`);
+    od.slice(0, 8).forEach((x) => L.push(`• ${x.articulo}: ${fmt(x.piezas, 0)} pza · $${fmt(x.pesos, 0)}`));
+    if (od.length > 8) L.push(`• y ${od.length - 8} productos más`);
+  } else if (m.otc_objetivo) L.push('', `🛍️ *OTC del día:* sin venta${m.otc ? ` registrada por producto ($${fmt(m.otc, 0)})` : ''}`);
   const h = cal.metricas?.hallazgos_cortos || [];
-  if (h.length) { L.push('', '📌 *Hallazgos*'); h.slice(0, 5).forEach((x) => L.push(`• ${x.charAt(0).toUpperCase()}${x.slice(1)}`)); }
+  if (h.length) { L.push('', '📌 *Hallazgos*'); h.slice(0, 6).forEach((x) => L.push(`• ${x.charAt(0).toUpperCase()}${x.slice(1)}`)); }
   L.push('');
   L.push(paraVendedor
     ? (no.length ? 'Mañana enfócate en lo que quedó en ❌. ¡Tú puedes! 💪' : '¡Excelente día, así se trabaja! 🏆')
@@ -517,7 +593,7 @@ async function procesarRuta({ fecha, ruta, seleccion, cfg, cfgBot, guardarErp, e
     fuente = 'manual';
   }
   const resumen = ctx.resumen.find((f) => claveRuta(f.ruta) === ruta) || null;
-  const cal = calificar(ruta, { visitas: datos.visitas, pedidos: datos.pedidos ?? null, resumen, objetivo: ctx.objetivos[ruta], vencidos: ctx.cartera.por[ruta] });
+  const cal = calificar(ruta, { visitas: datos.visitas, pedidos: datos.pedidos ?? null, resumen, objetivo: ctx.objetivos[ruta], vencidos: ctx.cartera.por[ruta], ito: datos.ito || null, otcProd: ctx.otc[ruta] || [] });
   const unidad = ctx.unidades.find((u) => claveRuta(u.ruta) === ruta);
   const empleado = (typeof unidad?.empleado_asignado === 'string' ? unidad.empleado_asignado : unidad?.empleado_asignado?.fullname) || prev?.empleado || '';
   let erp_estado = prev?.erp_estado || null, erp_session = prev?.erp_session || null, erp_error = null;
@@ -540,11 +616,11 @@ async function procesarRuta({ fecha, ruta, seleccion, cfg, cfgBot, guardarErp, e
 }
 
 async function contexto(fecha, necesitaErp) {
-  const [resumen, objetivos, cartera] = await Promise.all([filasDeFecha(fecha).catch(() => []), objetivoVisitas(fecha), carteraVencidaPorRuta()]);
+  const [resumen, objetivos, cartera, otc] = await Promise.all([filasDeFecha(fecha).catch(() => []), objetivoVisitas(fecha), carteraVencidaPorRuta(), otcDetalle(fecha)]);
   let token = null, unidades = [], errorErp = null;
   try { token = await loginErp(); unidades = await unidadesErp(token); }
   catch (e) { errorErp = e.message; if (necesitaErp) console.log('ERP:', e.message); }
-  return { resumen, objetivos, cartera, token, unidades, errorErp };
+  return { resumen, objetivos, cartera, otc, token, unidades, errorErp };
 }
 
 // Vercel corta a los 25 s si no ha empezado la respuesta: se manda un espacio cada 8 s y al final el JSON
@@ -586,27 +662,40 @@ export default async function handler(req) {
     if (robot && accion === 'datos') return enStream(async () => {
       const fecha = esFecha(body.fecha) ? body.fecha : hoyMX();
       const ped = pedidosPorRuta(body.pedidos);
+      const ito = body.ito ? itoPorRuta(body.ito) : null;
       const filas = [];
       for (const ruta of RUTAS) {
         const vis = filasVisitas(body.visitas?.[ruta]);
         if (!body.visitas?.[ruta] && !ped[ruta]) continue;
-        filas.push({ fecha, ruta, visitas: vis, pedidos: body.pedidos ? (ped[ruta] || []) : null, actualizado_en: new Date().toISOString() });
+        const fila = { fecha, ruta, visitas: vis, pedidos: body.pedidos ? (ped[ruta] || []) : null, actualizado_en: new Date().toISOString() };
+        if (ito) fila.ito = ito[ruta] || null;
+        filas.push(fila);
       }
       if (filas.length) await upsert('mesa_control_datos', filas, 'fecha,ruta');
       // Solo se guardan los reportes crudos de los últimos 4 días
       await sb(`mesa_control_datos?fecha=lt.${sumarDiasISO(hoyMX(), -3)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
       await sb(`mesa_control?fecha=lt.${sumarDiasISO(hoyMX(), -35)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
-      // La pestaña "Mesa de control" de siempre queda con lo del día (las 7 rutas)
+      // ¿Toca calificar? Solo cuando el robot lo pide (corrida de las 8:45 pm o "Bajar ahora") y además:
+      // es de noche (desde las 8 pm), es de un día anterior, o el staff pidió una MESA ANTICIPADA.
+      // Las bajadas de cada hora solo refrescan los datos (y no tocan el documento general).
+      const cfg0 = await leerConfig();
+      const p0 = cfg0.pedido || {};
+      const anticipada = !!(p0.mesa && p0.atendido && !p0.usada && Date.now() - new Date(p0.en).getTime() < 90 * 60000);
+      const horaMX = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hourCycle: 'h23' }));
+      const califica = body.calificar !== false && (fecha < hoyMX() || horaMX >= HORA_MIN_CALIFICAR || anticipada);
+      // La pestaña "Mesa de control" de siempre (y el sin visita semanal) se actualiza en la corrida que califica
       let pestana = null;
-      try { pestana = await reflejarEnPestana(fecha, body.visitas); } catch (e) { pestana = { error: e.message }; }
+      if (body.calificar !== false) {
+        try { pestana = await reflejarEnPestana(fecha, body.visitas); } catch (e) { pestana = { error: e.message }; }
+      }
       const cfg = await leerConfig();
       if (cfg.activo === false) return { ok: true, guardadas: filas.length, pestana, evaluadas: [], nota: 'mesa de control automática apagada en SMART-TRACK' };
       // Solo se califica (ERP + WhatsApp) en la corrida de la noche: si los reportes se bajan antes
       // (botón "Bajar de PowerStreet ahora"), únicamente se guardan y se reflejan en la pestaña.
-      const horaMX = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hourCycle: 'h23' }));
-      if (fecha === hoyMX() && horaMX < HORA_MIN_CALIFICAR) {
-        return { ok: true, guardadas: filas.length, pestana, evaluadas: [], nota: `reportes guardados; la calificación automática es a partir de las ${HORA_MIN_CALIFICAR}:00` };
+      if (!califica) {
+        return { ok: true, guardadas: filas.length, pestana, evaluadas: [], nota: body.calificar === false ? 'datos actualizados' : `reportes guardados; la calificación es a partir de las ${HORA_MIN_CALIFICAR}:00 (o con "Mesa anticipada")` };
       }
+      if (anticipada) await upsert('mesa_control_config', [{ id: 1, pedido: { ...p0, usada: true } }], 'id');
       const conDatos = filas.filter((f) => f.visitas.length).map((f) => f.ruta);
       const rutas = await elegirRutas(fecha, conDatos, cfg);
       const cfgBot = await configBot();
@@ -678,6 +767,18 @@ export default async function handler(req) {
       await upsert('mesa_control', [{ fecha, ruta, whatsapp, actualizado_en: new Date().toISOString(), actualizado_por: quien }], 'fecha,ruta');
       return json({ ok: true, whatsapp });
     }
+    // Lo más nuevo que bajó el robot, en el formato de la pestaña "Mesa de control" de siempre
+    if (accion === 'registros') {
+      const desde = sumarDiasISO(hoyMX(), -3);
+      const filas = await sb(`mesa_control_datos?fecha=gte.${desde}&select=fecha,ruta,visitas,actualizado_en&order=fecha.desc`);
+      const ult = {};
+      for (const f of filas) if (!ult[f.ruta] && (f.visitas || []).length) ult[f.ruta] = f;
+      const registros = Object.values(ult).flatMap((f) => (f.visitas || []).filter((x) => x.estatus !== 'ANULADO').map((x) => ({
+        vendedor: `RUTA ${f.ruta}`, fecha: f.fecha, cliente: x.cliente, clienteCodigo: x.codigo, inicio: x.inicio ? `${x.inicio}:00` : '', final: x.final ? `${x.final}:00` : '',
+        tiempoEstancia: x.estancia, tipoInicio: x.tipoInicio, tipoFin: x.tipoFin, volumen: x.estatus === 'ANULADO' ? 0 : x.volumen, descuento: 0,
+      })));
+      return json({ registros, actualizado: Object.fromEntries(Object.values(ult).map((f) => [f.ruta, f.actualizado_en])) });
+    }
     if (accion === 'historial') {
       const desde = esFecha(q.get('desde')) ? q.get('desde') : new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
       const hasta = esFecha(q.get('hasta')) ? q.get('hasta') : hoyMX();
@@ -706,8 +807,9 @@ export default async function handler(req) {
     }
     if (accion === 'pedir') {
       const fecha = esFecha(body.fecha) ? body.fecha : hoyMX();
-      await upsert('mesa_control_config', [{ id: 1, pedido: { en: new Date().toISOString(), por: quien, fecha, atendido: false } }], 'id');
-      return json({ ok: true, nota: 'El robot lo toma en máximo 1 minuto (te pedirá el captcha por WhatsApp si no hay ciclo corriendo).' });
+      const mesa = !!body.mesa;
+      await upsert('mesa_control_config', [{ id: 1, pedido: { en: new Date().toISOString(), por: quien, fecha, atendido: false, mesa } }], 'id');
+      return json({ ok: true, nota: `El robot lo toma en máximo 1 minuto (te pedirá el captcha por WhatsApp si no hay ciclo corriendo).${mesa ? ' Al llegar los datos se hace la mesa: 3 rutas, ERP y WhatsApp.' : ' Solo se actualizan los datos.'}` });
     }
     if (accion === 'evaluar') {
       const ruta = claveRuta(body.ruta);
@@ -727,4 +829,4 @@ export default async function handler(req) {
     return json({ error: String(e.message || e).slice(0, 400) }, 500);
   }
 }
-export { calificar, filasVisitas, pedidosPorRuta, mensajeRetro, textoComentarios };
+export { calificar, filasVisitas, pedidosPorRuta, mensajeRetro, textoComentarios, itoPorRuta };
