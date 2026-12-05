@@ -206,6 +206,31 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
   const [fondoUrl, setFondoUrl] = useFondoPersonalizado(staffUsername);
   const [tab, setTab] = useState("resumen");
   const [objTab, setObjTab] = useState("dia");
+  // Mesa de control: lo más nuevo que bajó el robot (cada hora) sin pasar por el documento general.
+  // Por ruta, si lo del robot es de una fecha igual o más nueva que lo subido, se usa lo del robot.
+  const [mesaRobot, setMesaRobot] = useState([]);
+  useEffect(() => {
+    if (objTab !== "mesa") return undefined;
+    let vivo = true;
+    const leer = async () => {
+      try {
+        const { data: ses } = await supabase.auth.getSession();
+        const r = await fetch("/api/mesa-control?accion=registros", { headers: { Authorization: `Bearer ${ses?.session?.access_token || ""}` } });
+        const j = await r.json();
+        if (vivo && Array.isArray(j.registros)) setMesaRobot(j.registros);
+      } catch { /* se queda con lo subido */ }
+    };
+    leer();
+    const t = setInterval(leer, 10 * 60 * 1000);
+    return () => { vivo = false; clearInterval(t); };
+  }, [objTab]);
+  const mesaControlFresca = React.useMemo(() => {
+    const base = data.mesaControl || [];
+    if (!mesaRobot.length) return base;
+    const fechaDe = (lista, ruta) => lista.filter((r) => r.vendedor === ruta).reduce((m, r) => (r.fecha > m ? r.fecha : m), "");
+    const rutasRobot = [...new Set(mesaRobot.map((r) => r.vendedor))].filter((ruta) => fechaDe(mesaRobot, ruta) >= fechaDe(base, ruta));
+    return base.filter((r) => !rutasRobot.includes(r.vendedor)).concat(mesaRobot.filter((r) => rutasRobot.includes(r.vendedor)));
+  }, [data.mesaControl, mesaRobot]);
   // Fecha a la que corresponde el reporte de Visitas NUR que se va a
   // pegar — por default hoy, pero se puede cambiar si el reporte que se
   // está subiendo en realidad es de otro día (ej. un catch-up atrasado),
@@ -651,9 +676,9 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
                 </button>
                 <button
                   className="btn-ghost"
-                  disabled={!analizarMesaControl(data.mesaControl || [], rutaMesaSeleccionada)}
+                  disabled={!analizarMesaControl(mesaControlFresca, rutaMesaSeleccionada)}
                   onClick={() => descargarExcelMesaControl(
-                    analizarMesaControl(data.mesaControl || [], rutaMesaSeleccionada),
+                    analizarMesaControl(mesaControlFresca, rutaMesaSeleccionada),
                     rutaMesaSeleccionada,
                     NOMBRES[rutaMesaSeleccionada],
                     revisorNombre
@@ -674,14 +699,14 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
               )}
               <MesaControlView
                 data={data}
-                analisis={analizarMesaControl(data.mesaControl || [], rutaMesaSeleccionada)}
+                analisis={analizarMesaControl(mesaControlFresca, rutaMesaSeleccionada)}
                 nombreRuta={rutaMesaSeleccionada}
                 nombreVendedor={NOMBRES[rutaMesaSeleccionada]}
                 revisor={revisorNombre}
                 vendedorStats={stats.porVendedor.find((v) => v.name === rutaMesaSeleccionada)}
                 resumenPedidos={calcularResumenPedidos(data.pedidosDia, rutaMesaSeleccionada)}
                 visitasVsObjetivo={calcularVisitasVsObjetivo(data.pedidosDia, rutaMesaSeleccionada, data.objetivosVisitasDia, todayISO())}
-                mesaControl={data.mesaControl || []}
+                mesaControl={mesaControlFresca}
               />
             </>
           ) : objTab === "cuponera" ? (
