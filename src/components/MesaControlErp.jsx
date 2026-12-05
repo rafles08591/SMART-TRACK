@@ -23,7 +23,27 @@ async function api(params, post) {
   return j;
 }
 
-function Resultado({ f }) {
+function Resultado({ f, alCambiar }) {
+  const [enviando, setEnviando] = useState("");
+  const reguardar = async () => {
+    if (!window.confirm(`Se va a subir OTRA mesa de ${f.ruta} al ERP con los datos completos del día. La que ya está en el ERP no se borra (eso se hace desde el ERP). ¿Continuar?`)) return;
+    setEnviando("Subiendo al ERP…");
+    try {
+      const r = await api({ accion: "evaluar", fecha: String(f.fecha).slice(0, 10), ruta: f.ruta, guardar_erp: true, enviar: false, reguardar: true }, true);
+      if (r.ok === false) throw new Error(r.error);
+      setEnviando(`ERP: ${r.resultado.erp || "—"} · ${r.resultado.cumplidos}/${r.resultado.total}`);
+      alCambiar && alCambiar();
+    } catch (e) { setEnviando(`⚠️ ${e.message}`); }
+  };
+  const reenviar = async () => {
+    setEnviando("Mandando…");
+    try {
+      const r = await api({ accion: "reenviar", fecha: String(f.fecha).slice(0, 10), ruta: f.ruta }, true);
+      const ok = r.whatsapp.filter((w) => w.ok).length;
+      setEnviando(`${ok} de ${r.whatsapp.length} enviados${r.whatsapp.some((w) => !w.ok) ? ` · ✗ ${r.whatsapp.filter((w) => !w.ok).map((w) => `${w.a}: ${w.error}`).join(" · ")}` : ""}`);
+      alCambiar && alCambiar();
+    } catch (e) { setEnviando(`⚠️ ${e.message}`); }
+  };
   const [abierto, setAbierto] = useState(false);
   const [erp, setErp] = useState(null);
   const verErp = async () => {
@@ -54,6 +74,11 @@ function Resultado({ f }) {
             <div style={{ marginTop: 8 }}><b>📌 Hallazgos</b>{f.hallazgos.map((h, i) => <div key={i} style={{ color: "#CBD5E1" }}>• {h}</div>)}</div>
           )}
           {f.erp_error && <div style={{ color: "#FF6B6B", marginTop: 6 }}>ERP: {f.erp_error}</div>}
+          <div style={{ marginTop: 8 }}>
+            <button className="btn-ghost" onClick={reenviar} disabled={enviando === "Mandando…"}>📲 Reenviar retro por WhatsApp</button>
+            {String(f.fecha).slice(0, 10) === hoy() && <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={reguardar}>⬆️ Volver a subir al ERP</button>}
+            {enviando && <span style={{ fontSize: 12, marginLeft: 8, color: enviando.startsWith("⚠️") ? "#FF6B6B" : "#9AA7BD" }}>{enviando}</span>}
+          </div>
           {f.erp_session && (
             <div style={{ marginTop: 8 }}>
               <button className="btn-ghost" onClick={verErp}>🔎 Ver lo que quedó en el ERP</button>
@@ -180,7 +205,7 @@ export default function MesaControlErp({ mesaControl = [] }) {
         <button className="btn-ghost" disabled={ocupado} onClick={() => cargar()}>↻</button>
       </div>
 
-      {res.length ? res.map((f) => <Resultado key={f.ruta} f={f} />) : <div style={{ fontSize: 12.5, color: "#9AA7BD", marginBottom: 8 }}>Sin mesas este día.</div>}
+      {res.length ? res.map((f) => <Resultado key={f.ruta} f={f} alCambiar={() => cargar()} />) : <div style={{ fontSize: 12.5, color: "#9AA7BD", marginBottom: 8 }}>Sin mesas este día.</div>}
 
       <div className="card" style={{ padding: 10, marginTop: 10 }}>
         <b style={{ fontSize: 13 }}>✋ Calificar una ruta a mano ({fechaCorta(fecha)})</b>
@@ -193,6 +218,7 @@ export default function MesaControlErp({ mesaControl = [] }) {
             Calificar
           </button>
         </div>
+        {manual.guardar_erp && fecha === hoy() && new Date().getHours() < 20 && <div style={{ fontSize: 12, color: "#FBBF24", marginTop: 4 }}>⚠️ Aún no termina el día: se subiría al ERP con lo que lleva la ruta hasta ahorita.</div>}
         <div style={{ fontSize: 11.5, color: "#9AA7BD", marginTop: 4 }}>Sin marcar nada solo calcula la calificación (vista previa). Usa el reporte del robot y, si no hay, la mesa de control que subiste a mano (con la subida a mano no se revisan los pedidos eOrdering).</div>
       </div>
 
