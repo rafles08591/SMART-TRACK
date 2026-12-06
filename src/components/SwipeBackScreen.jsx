@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useBotonAtras } from "../botonAtras";
 
 /* ============================================================
    SwipeBackScreen.jsx
@@ -40,6 +41,8 @@ import { useRef, useState } from "react";
    ============================================================ */
 
 export default function SwipeBackScreen({ title, icon, onBack, children }) {
+  // Flecha "atrás" de Android: regresa a la pantalla anterior en vez de salir de la app
+  useBotonAtras(true, onBack);
   const screenRef = useRef(null);
   const [dragX, setDragX] = useState(0);
   const [dragging, setDragging] = useState(false);
