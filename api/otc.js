@@ -251,7 +251,46 @@ async function enviarInvitacion(tel, nombreCompleto) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return { ok: false, error: 'WhatsApp no lo aceptó: ' + (j?.error?.error_data?.details || j?.error?.message || r.status) };
   await rest(`clientes_otc?telefono=eq.${tel}`, { method: 'PATCH', body: JSON.stringify({ invitado_en: new Date().toISOString() }) }).catch(() => {});
+  const cli = (await rest(`clientes_otc?telefono=eq.${tel}&select=nombre,ruta,codigo_cliente`).catch(() => []))[0] || {};
+  await registrarEnvio({ message_id: j?.messages?.[0]?.id || null, telefono: tel, nombre: cli.nombre || nombreCompleto || null, ruta: cli.ruta ? normRuta(cli.ruta) : null, codigo_cliente: cli.codigo_cliente || null, tipo: 'invitacion' });
   return { ok: true, id: j?.messages?.[0]?.id || null };
+}
+
+// ---------- 📬 Embudo de envíos (otc_envios): enviado → entregado → leído → abrió catálogo → contestó → pidió
+async function registrarEnvio(f) {
+  if (!f.message_id && !f.telefono) return;
+  await rest('otc_envios', { method: 'POST', headers: { Prefer: 'return=minimal,resolution=ignore-duplicates' }, body: JSON.stringify(f) }).catch(() => {});
+}
+// Marca en el ÚLTIMO envío de ese teléfono (de los últimos 3 días) que abrió / contestó / pidió (solo la primera vez)
+async function marcarEnvio(tel, campo) {
+  if (!tel) return;
+  try {
+    const desde = new Date(Date.now() - 3 * 86400000).toISOString();
+    const [e] = await rest(`otc_envios?telefono=eq.${tel}&enviado_en=gte.${desde}&select=id,${campo}&order=enviado_en.desc&limit=1`);
+    if (e && !e[campo]) await rest(`otc_envios?id=eq.${e.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ [campo]: new Date().toISOString() }) });
+  } catch { /* la tabla aún no existe */ }
+}
+const RANGO_ESTADO = { enviado: 0, entregado: 1, leido: 2, fallido: 3 };
+async function aplicarEstados(lista) {
+  let n = 0;
+  for (const st of (Array.isArray(lista) ? lista : []).slice(0, 200)) {
+    const id = String(st?.id || '');
+    const estado = { sent: 'enviado', delivered: 'entregado', read: 'leido', failed: 'fallido' }[st?.status];
+    if (!id || !estado) continue;
+    const cuando = st.timestamp ? new Date(Number(st.timestamp) * 1000).toISOString() : new Date().toISOString();
+    const [e] = await rest(`otc_envios?message_id=eq.${encodeURIComponent(id)}&select=id,estado,entregado_en,leido_en`).catch(() => []);
+    if (!e) continue; // no es una plantilla de OTC
+    const cambio = {};
+    if (estado === 'entregado' && !e.entregado_en) cambio.entregado_en = cuando;
+    if (estado === 'leido') { if (!e.leido_en) cambio.leido_en = cuando; if (!e.entregado_en) cambio.entregado_en = cuando; }
+    if (estado === 'fallido') {
+      const er = (st.errors || [])[0] || {};
+      Object.assign(cambio, { fallido_en: cuando, error_code: er.code != null ? String(er.code) : null, error_texto: String(er.error_data?.details || er.message || er.title || '').slice(0, 300) || null });
+    }
+    if ((RANGO_ESTADO[estado] ?? 0) > (RANGO_ESTADO[e.estado] ?? 0) || estado === 'fallido') cambio.estado = estado;
+    if (Object.keys(cambio).length) { await rest(`otc_envios?id=eq.${e.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(cambio) }); n += 1; }
+  }
+  return n;
 }
 
 // ---------- consulta pública: cualquiera (sin sesión) revisa si un cliente ya está en OTC, lo da de alta o lo corrige.
@@ -414,6 +453,7 @@ export default async function handler(req) {
     if (req.method === 'GET' && accion === 'catalogo') {
       const hoy = hoyMX();
       const tel = await telDeLink(url.searchParams.get('c'));
+      if (tel) await marcarEnvio(tel, 'abrio_en');
       const [prods, cli] = await Promise.all([
         productosActivos(),
         tel ? rest(`clientes_otc?telefono=eq.${tel}&select=nombre,ruta,dia_visita,codigo_cliente`) : Promise.resolve([]),
@@ -571,6 +611,7 @@ export default async function handler(req) {
         await rest(`otc_rascas?telefono=eq.${tel}&semana=eq.${rasca.semana}`, { method: 'PATCH', body: JSON.stringify({ usado_en: new Date().toISOString(), pedido_id: pedido.id }) }).catch(() => {});
       }
       await avisar(pedido);
+      await marcarEnvio(tel, 'pedido_en');
       return json({ ok: true, folio: pedido.id, total, ahorro, regalos, dia_visita: pedido.dia_visita, registrado: !!cli.telefono,
         nombre: pedido.nombre, c: cli.telefono ? `${tel}.${await firma(tel)}` : null, premio: premioAplicado, premio_aviso: premioAviso,
         ruleta: rasca?.premio?.tipo === 'nada' && !rasca.ruleta_en ? !!premiosValidos(await rascaConfig(), 'ruleta').length : false });
@@ -611,6 +652,7 @@ export default async function handler(req) {
       // n8n manda aquí CADA mensaje que escribe un cliente → se contesta lo de baja y se guarda en otc_mensajes
       const tel = normTel(body.telefono);
       const res = await respuestaPromo(tel, body.texto, body.boton);
+      await marcarEnvio(tel, 'respondio_en');
       if (tel.length === 12) {
         const fila = { telefono: tel, texto: String(body.texto || '').slice(0, 1000) || null, boton: String(body.boton || '') || null,
           tipo: String(body.tipo || '') || null, nombre_whatsapp: String(body.nombre_whatsapp || '').slice(0, 80) || null,
@@ -619,6 +661,20 @@ export default async function handler(req) {
           .catch(() => {}); // si la tabla aún no existe, el bot sigue igual
       }
       return json(res);
+    }
+    // n8n: después de mandar cada plantilla del día
+    if (req.method === 'POST' && accion === 'envio_promo') {
+      const tel = normTel(body.telefono);
+      const cli = (await rest(`clientes_otc?telefono=eq.${tel}&select=nombre,ruta,codigo_cliente`).catch(() => []))[0] || {};
+      const fila = { message_id: String(body.message_id || '') || null, telefono: tel, nombre: cli.nombre || body.nombre || null,
+        ruta: cli.ruta ? normRuta(cli.ruta) : null, codigo_cliente: cli.codigo_cliente || null, tipo: body.tipo || 'promo' };
+      if (body.error) Object.assign(fila, { estado: 'fallido', fallido_en: new Date().toISOString(), error_texto: String(body.error).slice(0, 300) });
+      await registrarEnvio(fila);
+      return json({ ok: true });
+    }
+    // n8n: avisos de WhatsApp (enviado / entregado / leído / fallido)
+    if (req.method === 'POST' && accion === 'estados_wa') {
+      return json({ ok: true, actualizados: await aplicarEstados(body.estados) });
     }
     if (req.method === 'GET' && accion === 'clientes_dia') {
       const dia = normDia(url.searchParams.get('dia'));
@@ -652,6 +708,7 @@ export default async function handler(req) {
         texto: body.texto || productos.map((p) => `${p.cantidad} x ${p.producto}`).join('\n'),
         total: Number(body.total) || null,
       });
+      await marcarEnvio(tel, 'pedido_en');
       return json({ ok: true, registrado: !!cli.telefono, pedido: nuevo });
     }
     if (req.method === 'GET' && accion === 'pedidos_cliente') {
