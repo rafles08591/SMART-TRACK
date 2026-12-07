@@ -44,6 +44,96 @@ function Kpi({ titulo, valor, nota, color = "#E8EDF5" }) {
   );
 }
 
+// Motivos más comunes por los que WhatsApp no entrega una plantilla
+const MOTIVOS = {
+  "131049": "Meta lo frenó: ya recibió muchos mensajes de marketing (límite por persona)",
+  "131050": "El cliente desactivó los mensajes de marketing de empresas",
+  "131026": "El número no tiene WhatsApp o no puede recibir",
+  "131047": "Fuera de la ventana de 24 h",
+  "131042": "Problema de pago de la cuenta de WhatsApp",
+  "130472": "Meta lo dejó fuera (prueba de Meta)",
+  "131000": "Error de WhatsApp",
+};
+const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+
+function Embudo({ envios }) {
+  const tot = envios.length;
+  const fall = envios.filter((e) => e.estado === "fallido");
+  const ent = envios.filter((e) => e.entregado_en || e.leido_en);
+  const leid = envios.filter((e) => e.leido_en);
+  const abr = envios.filter((e) => e.abrio_en);
+  const resp = envios.filter((e) => e.respondio_en);
+  const ped = envios.filter((e) => e.pedido_en);
+  const ignor = leid.filter((e) => !e.abrio_en && !e.respondio_en && !e.pedido_en);
+  const noLeid = ent.filter((e) => !e.leido_en);
+  const pasos = [
+    ["📤 Enviados", tot, tot, "#9AA7BD"],
+    ["📬 Entregados", ent.length, tot, "#22d3ee"],
+    ["👀 Leídos", leid.length, tot, "#a78bfa"],
+    ["🛒 Abrieron catálogo", abr.length, tot, "#3DDC97"],
+    ["💬 Contestaron", resp.length, tot, "#38bdf8"],
+    ["✅ Pidieron", ped.length, tot, "#22c55e"],
+  ];
+  const motivos = {};
+  fall.forEach((e) => { const k = MOTIVOS[e.error_code] || e.error_texto || "Sin detalle"; motivos[k] = (motivos[k] || 0) + 1; });
+  const porRuta = {};
+  envios.forEach((e) => {
+    const r = normRuta(e.ruta || "") || "Sin ruta";
+    const x = (porRuta[r] ||= { env: 0, ent: 0, leid: 0, abr: 0, ped: 0, fall: 0 });
+    x.env += 1; if (e.entregado_en || e.leido_en) x.ent += 1; if (e.leido_en) x.leid += 1; if (e.abrio_en) x.abr += 1; if (e.pedido_en) x.ped += 1; if (e.estado === "fallido") x.fall += 1;
+  });
+  if (!tot) return (
+    <div className="card" style={{ padding: 12, marginBottom: 12, fontSize: 12.5, color: "#9AA7BD" }}>
+      📬 Todavía no hay envíos registrados en este periodo. Se empiezan a contar con el flujo de n8n con embudo (desde la próxima promoción de las 10:00).
+    </div>
+  );
+  return (
+    <div className="card" style={{ padding: 12, marginBottom: 12 }}>
+      <b style={{ fontSize: 14 }}>📬 ¿Qué pasa con los WhatsApp que mandamos?</b>
+      <div style={{ marginTop: 8 }}>
+        {pasos.map(([t, n, base, color]) => (
+          <div key={t} style={{ display: "flex", alignItems: "center", gap: 8, margin: "4px 0", fontSize: 13 }}>
+            <span style={{ width: 150 }}>{t}</span>
+            <div style={{ flex: 1, background: "#1f2937", borderRadius: 6, height: 14, overflow: "hidden" }}>
+              <div style={{ width: `${base ? (n / base) * 100 : 0}%`, background: color, height: "100%" }} />
+            </div>
+            <b style={{ width: 90, textAlign: "right" }}>{n} <span style={{ color: "#9AA7BD", fontWeight: 400 }}>{pct(n, base)}</span></b>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12.5, marginTop: 8 }}>
+        <span>🙈 <b>{ignor.length}</b> lo leyeron y no hicieron nada</span>
+        <span>📭 <b>{noLeid.length}</b> les llegó y no lo han abierto</span>
+        <span style={{ color: fall.length ? "#FF6B6B" : undefined }}>⚠️ <b>{fall.length}</b> no se entregaron</span>
+      </div>
+      {fall.length > 0 && (
+        <div style={{ fontSize: 12, marginTop: 6, color: "#FCA5A5" }}>
+          {Object.entries(motivos).sort((a, b) => b[1] - a[1]).map(([m, n]) => <div key={m}>• {n} — {m}</div>)}
+        </div>
+      )}
+      <div style={{ overflowX: "auto", marginTop: 10 }}>
+        <table style={{ fontSize: 12, borderCollapse: "collapse", width: "100%" }}>
+          <thead><tr style={{ color: "#9AA7BD" }}>{["Ruta", "Enviados", "Entregados", "Leídos", "Abrieron", "Pidieron", "Fallidos"].map((h) => <th key={h} style={{ textAlign: h === "Ruta" ? "left" : "right", padding: "3px 6px" }}>{h}</th>)}</tr></thead>
+          <tbody>
+            {Object.entries(porRuta).sort().map(([r, x]) => (
+              <tr key={r} style={{ borderTop: "1px solid #1f2937" }}>
+                <td style={{ padding: "3px 6px" }}><b>{r}</b></td>
+                <td style={{ textAlign: "right", padding: "3px 6px" }}>{x.env}</td>
+                <td style={{ textAlign: "right", padding: "3px 6px" }}>{x.ent} <span style={{ color: "#9AA7BD" }}>{pct(x.ent, x.env)}</span></td>
+                <td style={{ textAlign: "right", padding: "3px 6px" }}>{x.leid} <span style={{ color: "#9AA7BD" }}>{pct(x.leid, x.env)}</span></td>
+                <td style={{ textAlign: "right", padding: "3px 6px" }}>{x.abr} <span style={{ color: "#9AA7BD" }}>{pct(x.abr, x.env)}</span></td>
+                <td style={{ textAlign: "right", padding: "3px 6px" }}>{x.ped}</td>
+                <td style={{ textAlign: "right", padding: "3px 6px", color: x.fall ? "#FF6B6B" : undefined }}>{x.fall}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ fontSize: 11, color: "#9AA7BD", marginTop: 6 }}>"Leídos" solo cuenta a quien tiene activadas las palomitas azules; si las tiene apagadas aparece como entregado aunque lo haya visto.</div>
+    </div>
+  );
+}
+
 export default function MensajesOtc({ rutaFija = null }) {
   const [periodo, setPeriodo] = useState("7");
   const [filtro, setFiltro] = useState("sinpedido");
@@ -51,6 +141,7 @@ export default function MensajesOtc({ rutaFija = null }) {
   const [msgs, setMsgs] = useState([]);
   const [clientes, setClientes] = useState([]);
   const [pedidos, setPedidos] = useState([]);
+  const [envios, setEnvios] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState("");
   const [abierto, setAbierto] = useState(null);
@@ -58,11 +149,13 @@ export default function MensajesOtc({ rutaFija = null }) {
   async function cargar() {
     setCargando(true);
     const ini = desde(PERIODOS.find((p) => p.key === periodo)?.dias ?? 7);
-    const [m, c, p] = await Promise.all([
+    const [m, c, p, e] = await Promise.all([
       supabase.from("otc_mensajes").select("*").gte("creado_en", ini).order("creado_en", { ascending: false }).limit(3000),
       supabase.from("clientes_otc").select("telefono,nombre,ruta,codigo_cliente,dia_visita,whatsapp_baja,no_interesa_en,invitado_en,activo").limit(5000),
       supabase.from("pedidos_otc").select("telefono,creado_en").gte("creado_en", ini).limit(3000),
+      supabase.from("otc_envios").select("telefono,nombre,ruta,codigo_cliente,tipo,enviado_en,estado,entregado_en,leido_en,fallido_en,error_code,error_texto,abrio_en,respondio_en,pedido_en").gte("enviado_en", ini).order("enviado_en", { ascending: false }).limit(5000),
     ]);
+    setEnvios(e.error ? [] : e.data || []);
     if (m.error) setError(/relation|does not exist|schema cache/i.test(m.error.message) ? "Falta correr otc_mensajes.sql en Supabase. Mientras, solo se ven las bajas." : m.error.message);
     else setError("");
     setMsgs(m.data || []);
@@ -99,7 +192,8 @@ export default function MensajesOtc({ rutaFija = null }) {
   const bajasPeriodo = clientesRuta.filter((c) => c.whatsapp_baja && c.whatsapp_baja >= ini).sort((a, b) => b.whatsapp_baja.localeCompare(a.whatsapp_baja));
   const bajasTotal = clientesRuta.filter((c) => c.whatsapp_baja).length;
   const noIntPeriodo = clientesRuta.filter((c) => c.no_interesa_en && c.no_interesa_en >= ini).length;
-  const invitados = clientesRuta.filter((c) => c.invitado_en && c.invitado_en >= ini).length;
+  const enviosRuta = envios.filter((e) => rutaOk(e.ruta || cliDe[e.telefono]?.ruta || ""));
+  const invitados = enviosRuta.length ? new Set(enviosRuta.map((e) => e.telefono)).size : clientesRuta.filter((c) => c.invitado_en && c.invitado_en >= ini).length;
   const sinPedido = conv.filter((v) => !v.pedido);
 
   const lista = filtro === "bajas" ? null
@@ -120,6 +214,13 @@ export default function MensajesOtc({ rutaFija = null }) {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filas.length ? filas : [{ Nota: "Sin mensajes en el periodo" }]), "Mensajes");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(bajas.length ? bajas : [{ Nota: "Nadie se ha dado de baja" }]), "Bajas");
+    const env = envios.filter((e) => rutaOk(e.ruta || "")).map((e) => ({
+      Enviado: fechaHora(e.enviado_en), Ruta: normRuta(e.ruta || ""), Código: e.codigo_cliente || "", Cliente: e.nombre || "", Teléfono: telBonito(e.telefono), Tipo: e.tipo || "",
+      Estado: e.estado, Entregado: e.entregado_en ? fechaHora(e.entregado_en) : "", Leído: e.leido_en ? fechaHora(e.leido_en) : "",
+      "Abrió catálogo": e.abrio_en ? fechaHora(e.abrio_en) : "", Contestó: e.respondio_en ? fechaHora(e.respondio_en) : "", Pidió: e.pedido_en ? fechaHora(e.pedido_en) : "",
+      "Motivo de falla": e.estado === "fallido" ? (MOTIVOS[e.error_code] || e.error_texto || "") : "",
+    }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(env.length ? env : [{ Nota: "Sin envíos registrados" }]), "Envíos");
     XLSX.writeFile(wb, `MENSAJES_OTC_${hoyMx()}.xlsx`);
   }
 
@@ -137,6 +238,8 @@ export default function MensajesOtc({ rutaFija = null }) {
           <Pill activo={filtroRuta === "sin"} onClick={() => setFiltroRuta("sin")}>No registrados</Pill>
         </div>
       )}
+
+      <Embudo envios={enviosRuta} />
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
         <Kpi titulo="Contestaron" valor={conv.length} nota={invitados ? `de ${invitados} a quienes se les mandó` : "clientes que escribieron"} />
