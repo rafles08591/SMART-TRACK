@@ -672,6 +672,18 @@ export default async function handler(req) {
       await registrarEnvio(fila);
       return json({ ok: true });
     }
+    // n8n (5 pm): a quién mandarle el recordatorio → recibieron la promoción de hoy y no la han leído,
+    // ni abrieron el catálogo, ni contestaron, ni pidieron (y no se dieron de baja). Uno por teléfono al día.
+    if (req.method === 'GET' && accion === 'recordatorios') {
+      const ini = new Date(`${hoyMX()}T00:00:00-06:00`).toISOString();
+      const env = await rest(`otc_envios?enviado_en=gte.${ini}&select=telefono,tipo,estado,leido_en,abrio_en,respondio_en,pedido_en&limit=5000`);
+      const yaRec = new Set(env.filter((e) => e.tipo === 'recordatorio').map((e) => e.telefono));
+      const tels = [...new Set(env.filter((e) => e.tipo === 'promo' && e.estado !== 'fallido' && !e.leido_en && !e.abrio_en && !e.respondio_en && !e.pedido_en && !yaRec.has(e.telefono)).map((e) => e.telefono))];
+      if (!tels.length) return json({ clientes: [] });
+      const cli = await rest(`clientes_otc?telefono=in.(${tels.join(',')})&activo=eq.true&select=telefono,nombre,ruta,whatsapp_baja`);
+      const clientes = await Promise.all(cli.filter((c) => !c.whatsapp_baja).map(async (c) => ({ telefono: c.telefono, nombre: c.nombre, ruta: c.ruta, c: `${c.telefono}.${await firma(c.telefono)}` })));
+      return json({ clientes });
+    }
     // n8n: avisos de WhatsApp (enviado / entregado / leído / fallido)
     if (req.method === 'POST' && accion === 'estados_wa') {
       return json({ ok: true, actualizados: await aplicarEstados(body.estados) });
