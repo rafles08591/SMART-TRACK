@@ -56,7 +56,10 @@ const MOTIVOS = {
 };
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "—");
 
-function Embudo({ envios }) {
+function Embudo({ envios: todos }) {
+  // El embudo es de la promoción diaria (y las invitaciones); los recordatorios de las 5 pm se miden aparte
+  const envios = todos.filter((e) => e.tipo !== "recordatorio");
+  const recs = todos.filter((e) => e.tipo === "recordatorio");
   const tot = envios.length;
   const fall = envios.filter((e) => e.estado === "fallido");
   const ent = envios.filter((e) => e.entregado_en || e.leido_en);
@@ -106,6 +109,12 @@ function Embudo({ envios }) {
         <span>📭 <b>{noLeid.length}</b> les llegó y no lo han abierto</span>
         <span style={{ color: fall.length ? "#FF6B6B" : undefined }}>⚠️ <b>{fall.length}</b> no se entregaron</span>
       </div>
+      {recs.length > 0 && (
+        <div style={{ fontSize: 12.5, marginTop: 6 }}>
+          🔔 Recordatorios 5 pm: <b>{recs.length}</b> enviados · {recs.filter((e) => e.leido_en).length} leídos · {recs.filter((e) => e.abrio_en).length} abrieron catálogo · {recs.filter((e) => e.pedido_en).length} pidieron
+          {recs.some((e) => e.estado === "fallido") ? <span style={{ color: "#FCA5A5" }}> · {recs.filter((e) => e.estado === "fallido").length} fallidos</span> : null}
+        </div>
+      )}
       {fall.length > 0 && (
         <div style={{ fontSize: 12, marginTop: 6, color: "#FCA5A5" }}>
           {Object.entries(motivos).sort((a, b) => b[1] - a[1]).map(([m, n]) => <div key={m}>• {n} — {m}</div>)}
