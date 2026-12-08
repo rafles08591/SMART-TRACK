@@ -154,6 +154,65 @@ async function mandarInvitacion(telefono) {
   } catch (e) { return { ok: false, error: e?.message || String(e) }; }
 }
 
+// 🔔 Clientes que VISITAS HOY a los que ayer les llegó la promoción de OTC y no hicieron nada
+// (no abrieron el catálogo, no contestaron, no pidieron): el vendedor se lo recuerda en la visita.
+const DIAS_SEMANA = ["DOMINGO", "LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"];
+const sinAcentoMay = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
+function RecordarOtc({ ruta }) {
+  const [lista, setLista] = useState(null);
+  const [abierto, setAbierto] = useState(true);
+  const [envio, setEnvio] = useState({});
+  useEffect(() => {
+    let vivo = true;
+    (async () => {
+      const hoyDia = DIAS_SEMANA[new Date(new Date().toLocaleString("en-US", { timeZone: "America/Mexico_City" })).getDay()];
+      const desde = new Date(Date.now() - 2 * 86400000).toISOString();
+      let q = supabase.from("otc_envios").select("telefono,nombre,ruta,tipo,estado,enviado_en,entregado_en,leido_en,abrio_en,respondio_en,pedido_en,error_code").gte("enviado_en", desde).order("enviado_en", { ascending: false }).limit(3000);
+      if (ruta) q = q.eq("ruta", ruta);
+      const [e, c] = await Promise.all([q, supabase.from("clientes_otc").select("telefono,nombre,codigo_cliente,dia_visita,ruta,whatsapp_baja").limit(5000)]);
+      if (!vivo || e.error) { if (vivo) setLista([]); return; }
+      const cli = Object.fromEntries((c.data || []).map((x) => [x.telefono, x]));
+      const porTel = new Map();
+      for (const x of e.data || []) {
+        const k = porTel.get(x.telefono) || { ...x, hizo: false };
+        if (x.abrio_en || x.respondio_en || x.pedido_en) k.hizo = true;
+        if (x.leido_en) k.leido_en = k.leido_en || x.leido_en;
+        if (x.entregado_en) k.entregado_en = k.entregado_en || x.entregado_en;
+        porTel.set(x.telefono, k);
+      }
+      const res = [...porTel.values()].filter((x) => !x.hizo && cli[x.telefono] && !cli[x.telefono].whatsapp_baja && sinAcentoMay(cli[x.telefono].dia_visita) === hoyDia)
+        .map((x) => ({ ...x, cli: cli[x.telefono], que: x.estado === "fallido" ? "No le llegó el WhatsApp" : x.leido_en ? "Lo leyó y no pidió" : x.entregado_en ? "Le llegó y no lo ha abierto" : "Enviado, sin confirmar que le llegó" }));
+      setLista(res);
+    })();
+    return () => { vivo = false; };
+  }, [ruta]);
+  if (!lista || !lista.length) return null;
+  return (
+    <div className="card" style={{ padding: 12, marginBottom: 12, border: "1px solid #f59e0b66" }}>
+      <div style={{ display: "flex", alignItems: "center", cursor: "pointer" }} onClick={() => setAbierto(!abierto)}>
+        <b style={{ flex: 1, fontSize: 13.5 }}>🔔 Recuérdales el catálogo hoy ({lista.length})</b><span>{abierto ? "▲" : "▼"}</span>
+      </div>
+      {abierto && (
+        <>
+          <div style={{ fontSize: 12, color: "#9AA7BD", margin: "4px 0 8px" }}>Los visitas hoy y no han usado el WhatsApp con el catálogo. Díselo en la visita o reenvíaselo.</div>
+          {lista.map((x) => (
+            <div key={x.telefono} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: "1px dashed #1E2A42", fontSize: 12.5 }}>
+              <div style={{ flex: 1 }}>
+                <b>{x.cli.nombre || x.nombre}</b>{!ruta && x.cli.ruta ? <span style={{ color: "#9AA7BD" }}> · {x.cli.ruta}</span> : null}
+                <div style={{ color: x.estado === "fallido" ? "#FCA5A5" : "#9AA7BD", fontSize: 11.5 }}>{x.que}{x.cli.codigo_cliente ? ` · #${x.cli.codigo_cliente}` : ""}</div>
+              </div>
+              <button className="btn-ghost" style={{ fontSize: 11.5 }} disabled={!!envio[x.telefono]}
+                onClick={async () => { setEnvio((e) => ({ ...e, [x.telefono]: "…" })); const r = await mandarInvitacion(x.telefono); setEnvio((e) => ({ ...e, [x.telefono]: r.ok ? "✅ Reenviado" : `⚠️ ${r.error}` })); }}>
+                {envio[x.telefono] || "📲 Reenviar"}
+              </button>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
 // El vendedor solo puede corregir SUS altas durante 10 minutos (Supabase también lo valida)
 const MIN_CORREGIR = 10;
 export function minutosParaCorregir(c, uid) {
@@ -616,6 +675,7 @@ export default function PedidosOtcView({ rol = "vendedor", rutaPropia, identidad
             </div>
           )}
 
+          <RecordarOtc ruta={esStaff ? (filtroRuta !== "todas" && filtroRuta !== "sin" ? filtroRuta : null) : miRuta} />
           {error && <div className="card" style={{ padding: 12, marginBottom: 12, color: "#f87171", fontSize: 13 }}>⚠️ {error}</div>}
 
           {totalProductos.length > 0 && (
