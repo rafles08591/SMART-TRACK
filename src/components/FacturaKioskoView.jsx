@@ -81,6 +81,18 @@ function Facturar({ clientes, onNuevoCliente, onHecho }) {
   const [cliente, setCliente] = useState("");
   const [ticket, setTicket] = useState("");
   const [prev, setPrev] = useState(null);
+  // 🎟️ Tickets que encontró el robot para este cliente (contado y crédito, últimos 40 días)
+  const [ticketsCli, setTicketsCli] = useState([]);
+  useEffect(() => {
+    const cod = cliente.trim();
+    if (cod.length < 6) { setTicketsCli([]); return undefined; }
+    let vivo = true;
+    const t = setTimeout(async () => {
+      const { data } = await supabase.from("tickets_ruta").select("ticket,fecha,documento,tipo,paquetes,ruta").ilike("codigo_cliente", cod).order("fecha", { ascending: false }).limit(20);
+      if (vivo) setTicketsCli(data || []);
+    }, 400);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [cliente]);
   const [buscando, setBuscando] = useState(false);
   const [confirmar, setConfirmar] = useState(false);
   const [generando, setGenerando] = useState(false);
@@ -128,6 +140,19 @@ function Facturar({ clientes, onNuevoCliente, onHecho }) {
         </label>
         <button className="btn" disabled={!cliente || !ticket || buscando} onClick={buscar}>{buscando ? "Buscando…" : "Buscar ticket"}</button>
       </div>
+      {ticketsCli.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <span style={lbl}>Tickets de este cliente (del robot) — toca uno para usarlo</span>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {ticketsCli.map((t) => (
+              <button key={t.ticket} className="btn-ghost" style={{ fontSize: 11.5, padding: "4px 8px", borderColor: ticket === String(t.ticket) ? "#22d3ee" : undefined }}
+                onClick={() => { setTicket(String(t.ticket)); setPrev(null); }} title={t.documento}>
+                {String(t.fecha).slice(5, 10).split("-").reverse().join("/")} · <b>{t.ticket}</b> · {t.tipo === "credito" ? "crédito" : "contado"} · {Number(t.paquetes)} paq
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {fiscalLocal && !prev && <div style={{ fontSize: 12, color: "#22c55e", marginTop: 6 }}>✓ {fiscalLocal.legal_name} · {fiscalLocal.tax_id}</div>}
 
       {o && (
@@ -257,7 +282,7 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
           <select style={inp} value={c.state} onChange={set("state")}>{ESTADOS.map((e) => <option key={e}>{e}</option>)}</select></label>
       </div>
       <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12, fontSize: 13 }}>
-        <input type="checkbox" checked={!!c.automatica} onChange={set("automatica")} /> Facturar sus tickets a crédito automáticamente (diario, 8:40 am)
+        <input type="checkbox" checked={!!c.automatica} onChange={set("automatica")} /> Facturar sus tickets automáticamente, contado y crédito (diario, 8:40 am)
       </label>
       <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
         <button className="btn" disabled={guardando} onClick={guardar}>{guardando ? "Guardando…" : "Guardar cliente"}</button>
