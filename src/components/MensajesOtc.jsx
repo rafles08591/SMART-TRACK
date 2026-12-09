@@ -113,6 +113,12 @@ function Embudo({ envios: todos }) {
         <div style={{ fontSize: 12.5, marginTop: 6 }}>
           🔔 Recordatorios 5 pm: <b>{recs.length}</b> enviados · {recs.filter((e) => e.leido_en).length} leídos · {recs.filter((e) => e.abrio_en).length} abrieron catálogo · {recs.filter((e) => e.pedido_en).length} pidieron
           {recs.some((e) => e.estado === "fallido") ? <span style={{ color: "#FCA5A5" }}> · {recs.filter((e) => e.estado === "fallido").length} fallidos</span> : null}
+          {(() => {
+            const m = {};
+            recs.filter((e) => e.estado === "fallido").forEach((e) => { const k = MOTIVOS[e.error_code] || e.error_texto || "Sin detalle"; m[k] = (m[k] || 0) + 1; });
+            const l = Object.entries(m).sort((x, y) => y[1] - x[1]);
+            return l.length ? <div style={{ fontSize: 12, color: "#FCA5A5", marginTop: 4 }}>{l.slice(0, 4).map(([k, n]) => <div key={k}>• {n} — {String(k).slice(0, 220)}</div>)}</div> : null;
+          })()}
         </div>
       )}
       {fall.length > 0 && (
