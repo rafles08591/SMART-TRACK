@@ -207,6 +207,51 @@ function itoPorRuta(celdas) {
   return por;
 }
 
+// 🎟️ Tickets de venta: "Movimientos por almacen detallado" del depósito de la ruta (hora, documento, paquetes)
+// cruzado con las visitas (cliente, inicio, final, volumen). La venta cae dentro de la visita y con los mismos paquetes.
+function movimientosVenta(celdas) {
+  const out = [];
+  for (const f of Array.isArray(celdas) ? celdas : []) {
+    if (!Array.isArray(f) || f.length < 6) continue;
+    const doc = String(f[3] || '').trim();
+    if (!/^Venta (Contado|Credito)\b/i.test(doc)) continue;
+    const num = (doc.match(/(\d+)\s*$/) || [])[1];
+    if (!num) continue;
+    out.push({ hora: hhmm(f[1]), documento: doc, ticket: num, tipo: /credito/i.test(doc) ? 'credito' : 'contado', paquetes: n(f[5]) || 0 });
+  }
+  return out;
+}
+const minutos = (h) => { const [a, b] = String(h || '').split(':').map(Number); return Number.isFinite(a) ? a * 60 + (b || 0) : null; };
+function emparejarTickets(fecha, ruta, visitas, movs) {
+  const usados = new Set();
+  const res = [];
+  const porCliente = new Map();
+  for (const v of visitas) {
+    if (v.estatus === 'ANULADO' || !(v.volumen > 0)) continue;
+    const k = normCod(v.codigo);
+    (porCliente.get(k) || porCliente.set(k, []).get(k)).push(v);
+  }
+  for (const [, vs] of porCliente) {
+    for (const v of vs) {
+      const ini = minutos(v.inicio), fin = minutos(v.final);
+      if (ini == null || fin == null) continue;
+      const enHora = movs.filter((m) => !usados.has(m.ticket) && minutos(m.hora) >= ini - 2 && minutos(m.hora) <= fin + 5);
+      let elegidos = [];
+      let metodo = 'hora+paquetes';
+      const exacto = enHora.find((m) => Math.abs(m.paquetes - v.volumen) < 0.01);
+      if (exacto) elegidos = [exacto];
+      // Varias notas en la misma visita (p. ej. contado y crédito): si juntas suman los paquetes, son todas de él
+      else if (enHora.length > 1 && Math.abs(enHora.reduce((t, m) => t + m.paquetes, 0) - v.volumen) < 0.01) { elegidos = enHora; metodo = 'hora+suma'; }
+      else if (enHora.length === 1) { elegidos = enHora; metodo = 'hora'; }
+      for (const e of elegidos) {
+        usados.add(e.ticket);
+        res.push({ codigo_cliente: v.codigo, ticket: e.ticket, fecha, ruta, cliente: v.cliente, documento: e.documento, tipo: e.tipo, hora: e.hora, paquetes: e.paquetes, metodo });
+      }
+    }
+  }
+  return res;
+}
+
 // Detalle de OTC del día por ruta (tabla otc_dia: una fila por fecha con todos los registros)
 async function otcDetalle(fecha) {
   try {
@@ -672,6 +717,17 @@ export default async function handler(req) {
         filas.push(fila);
       }
       if (filas.length) await upsert('mesa_control_datos', filas, 'fecha,ruta');
+      // Tickets por cliente (para la facturación automática del kiosco)
+      let tickets = null;
+      if (body.movimientos) {
+        try {
+          const lista = [];
+          for (const f of filas) lista.push(...emparejarTickets(fecha, f.ruta, f.visitas, movimientosVenta(body.movimientos[f.ruta])));
+          if (lista.length) await upsert('tickets_ruta', lista, 'codigo_cliente,ticket');
+          await sb(`tickets_ruta?fecha=lt.${sumarDiasISO(hoyMX(), -40)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
+          tickets = lista.length;
+        } catch (e) { tickets = `error: ${e.message.slice(0, 80)}`; }
+      }
       // Solo se guardan los reportes crudos de los últimos 4 días
       await sb(`mesa_control_datos?fecha=lt.${sumarDiasISO(hoyMX(), -3)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
       await sb(`mesa_control?fecha=lt.${sumarDiasISO(hoyMX(), -35)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
@@ -693,7 +749,7 @@ export default async function handler(req) {
       // Solo se califica (ERP + WhatsApp) en la corrida de la noche: si los reportes se bajan antes
       // (botón "Bajar de PowerStreet ahora"), únicamente se guardan y se reflejan en la pestaña.
       if (!califica) {
-        return { ok: true, guardadas: filas.length, pestana, evaluadas: [], nota: body.calificar === false ? 'datos actualizados' : `reportes guardados; la calificación es a partir de las ${HORA_MIN_CALIFICAR}:00 (o con "Mesa anticipada")` };
+        return { ok: true, guardadas: filas.length, pestana, tickets, evaluadas: [], nota: body.calificar === false ? 'datos actualizados' : `reportes guardados; la calificación es a partir de las ${HORA_MIN_CALIFICAR}:00 (o con "Mesa anticipada")` };
       }
       if (anticipada) await upsert('mesa_control_config', [{ id: 1, pedido: { ...p0, usada: true } }], 'id');
       const conDatos = filas.filter((f) => f.visitas.length).map((f) => f.ruta);
@@ -709,7 +765,7 @@ export default async function handler(req) {
             guardarErp: cfg.guardar_erp !== false && !!ctx.token, enviar: cfg.enviar_whatsapp !== false && !yaMandada }));
         } catch (e) { evaluadas.push({ ruta: r.ruta, cumplidos: 0, total: 11, erp: `error: ${e.message.slice(0, 80)}` }); }
       }
-      return { ok: true, guardadas: filas.length, pestana, evaluadas, erp: ctx.errorErp ? `no pude entrar al ERP: ${ctx.errorErp}` : 'ok' };
+      return { ok: true, guardadas: filas.length, pestana, tickets, evaluadas, erp: ctx.errorErp ? `no pude entrar al ERP: ${ctx.errorErp}` : 'ok' };
     });
 
     // ── SMART-TRACK (sesión)
@@ -829,4 +885,4 @@ export default async function handler(req) {
     return json({ error: String(e.message || e).slice(0, 400) }, 500);
   }
 }
-export { calificar, filasVisitas, pedidosPorRuta, mensajeRetro, textoComentarios, itoPorRuta };
+export { calificar, filasVisitas, pedidosPorRuta, mensajeRetro, textoComentarios, itoPorRuta, movimientosVenta, emparejarTickets };
