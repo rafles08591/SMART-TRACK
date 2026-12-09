@@ -218,6 +218,17 @@ async function ticketsPendientes() {
     if (!ticket) continue;
     candidatos.set(`${c.codigo_cliente}|${ticket}`, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket, fecha, documento: r.documento, importe: r.importe ?? null });
   }
+  // 🎟️ Tickets de CONTADO y crédito que arma el robot cada noche (movimientos del depósito + visitas)
+  try {
+    const cods = [...porCod.values()].map((c) => `"${c.codigo_cliente}"`).join(',');
+    const tr = await sb(`tickets_ruta?codigo_cliente=in.(${cods})&fecha=gte.${mes}-01&fecha=lt.${hoy}&select=codigo_cliente,ticket,fecha,documento,tipo,paquetes`);
+    for (const r of tr) {
+      const c = porCod.get(normCod(r.codigo_cliente));
+      if (!c) continue;
+      const k = `${c.codigo_cliente}|${r.ticket}`;
+      if (!candidatos.has(k)) candidatos.set(k, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket: String(r.ticket), fecha: String(r.fecha).slice(0, 10), documento: r.documento, importe: null, origen: 'robot' });
+    }
+  } catch { /* falta correr tickets_ruta.sql: se sigue solo con la cartera */ }
   const lista = [...candidatos.values()];
   if (!lista.length) return { clientes, pendientes: [], saltados: [], carteraEn };
   const hechos = await sb(`facturas_kiosko?ticket=in.(${[...new Set(lista.map((x) => `"${x.ticket}"`))].join(',')})&select=codigo_cliente,ticket,estado,creado_en`);
