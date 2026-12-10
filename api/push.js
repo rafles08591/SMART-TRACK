@@ -202,12 +202,52 @@ async function llegadaGps(token) {
   return { ok: true, ruta, marcado: areaKey, ts, avisos };
 }
 
+// 🌅 Mañana: entró al CLO y no ha salido a ruta → aviso a los 45 min y ALARMA INTENSA a la hora (luego cada 15 min)
+async function revisarManana(rutas, hoy, ahora) {
+  const sinSalir = Object.entries(rutas || {})
+    .filter(([, x]) => x?.areas?.ingreso_clo?.ts && !x.areas.salida_ruta?.ts)
+    .map(([ruta, x]) => ({ ruta, llegada: x.areas.ingreso_clo.ts, total: ahora - x.areas.ingreso_clo.ts }))
+    .filter((x) => x.total >= META_MIN * 60000);
+  if (!sinSalir.length) return 0;
+  const staff = await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys');
+  let avisos = 0;
+  for (const x of sinSalir) {
+    const nivel = x.total < 60 * 60000 ? 1 : 2 + Math.floor((x.total - 60 * 60000) / (15 * 60000));
+    const intensa = nivel >= 2;
+    const min = Math.floor(x.total / 60000);
+    // staff
+    const clave = `${hoy}|${x.ruta}|${x.llegada}|manana`;
+    if (staff.length && !(await yaEnviado(clave, nivel))) {
+      await enviar(staff, {
+        title: intensa ? `🚨🚨 ${x.ruta} lleva ${min} min y NO ha salido a ruta` : `⏰ ${x.ruta} lleva ${min} min en CLO sin salir a ruta`,
+        body: `Entró al CLO a las ${horaMx(x.llegada)}.${intensa ? ' Ya pasó la hora: revisa qué lo detiene.' : ` Meta: salir antes de ${META_MIN} min.`}`,
+        tag: `manana-${x.ruta}`, url: '/', fcm: { tipo: 'aviso', intensa: intensa ? '1' : '0' },
+      });
+      await marcarEnviado(clave, x.ruta, nivel);
+      avisos += 1;
+    }
+    // vendedor
+    const claveV = `${clave}|vendedor`;
+    const subsV = await sb(`push_suscripciones?ruta=eq.${encodeURIComponent(x.ruta)}&select=endpoint,keys`);
+    if (subsV.length && !(await yaEnviado(claveV, nivel))) {
+      await enviar(subsV, {
+        title: intensa ? `🚨 Llevas ${min} min en CLO: ¡sal a ruta ya!` : `⏰ Llevas ${min} min en CLO`,
+        body: intensa ? 'Ya pasó la hora desde que entraste. Tus clientes te esperan.' : `La meta es salir a ruta antes de ${META_MIN} min.`,
+        tag: 'manana-mio', url: '/', fcm: { tipo: 'aviso', intensa: intensa ? '1' : '0' },
+      });
+      await marcarEnviado(claveV, x.ruta, nivel);
+    }
+  }
+  return avisos;
+}
+
 async function revisarClo() {
   const { hoy, rutas } = await leerTablero();
   if (!rutas) return { avisos: 0, nota: 'sin tablero de hoy' };
   const ahora = Date.now();
+  const avisosManana = await revisarManana(rutas, hoy, ahora);
   const dentro = enClo(rutas, ahora);
-  if (!dentro.length) return { avisos: 0 };
+  if (!dentro.length) return { avisos: 0, avisosManana };
   const avisosVendedor = await avisarVendedores(dentro, hoy);
   // 🚨 Alarma al STAFF: al pasar la meta y luego cada 30 min mientras siga en CLO
   let avisos = 0;
@@ -225,7 +265,7 @@ async function revisarClo() {
     await marcarEnviado(clave, x.ruta, nivel);
     avisos += 1;
   }
-  return { avisos, avisosVendedor };
+  return { avisos, avisosVendedor, avisosManana };
 }
 
 export default async function handler(req, res) {
