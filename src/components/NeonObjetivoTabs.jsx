@@ -265,7 +265,7 @@ function sumarFav(u, key) {
   } catch { /* sin almacenamiento */ }
 }
 
-export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, conteos = {}, usuarioFavoritos = null }) {
+export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, conteos = {}, usuarioFavoritos = null, conMenu = true }) {
   const [busqueda, setBusqueda] = useState("");
   const [favs, setFavs] = useState(() => (usuarioFavoritos ? leerFav(usuarioFavoritos) : {}));
   const inputRef = useRef(null);
@@ -315,9 +315,9 @@ export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, c
   const rejilla = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(46%, 190px), 1fr))", gap: 10 };
   const [menu, setMenu] = useState(false);
   const ancho = typeof window !== "undefined" ? window.innerWidth : 400;
-  const [escritorio, setEscritorio] = useState(ancho >= 1100);
+  const [escritorio, setEscritorio] = useState(conMenu && ancho >= 1100);
   useEffect(() => {
-    const f = () => setEscritorio(window.innerWidth >= 1100);
+    const f = () => setEscritorio(conMenu && window.innerWidth >= 1100);
     window.addEventListener("resize", f);
     return () => window.removeEventListener("resize", f);
   }, []);
@@ -365,7 +365,7 @@ export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, c
       )}
       <div style={{ minWidth: 0 }}>
       <div style={{ position: "relative", marginBottom: 16, display: "flex", gap: 8 }}>
-        {!escritorio && (
+        {conMenu && !escritorio && (
           <button type="button" aria-label="Menú de módulos" onClick={() => setMenu(true)} style={{
             flex: "none", width: 44, borderRadius: 12, border: "1px solid #1e2a42", background: "#0b1220", color: "#cbd5e1", fontSize: 20, cursor: "pointer",
           }}>☰</button>
