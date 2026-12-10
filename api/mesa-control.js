@@ -104,7 +104,11 @@ function pedidosPorRuta(celdas) {
     const llenas = f.filter((x) => String(x).trim());
     if (llenas.length === 1 && /^-?\s*J\d{3}\b/i.test(llenas[0].trim())) { ruta = claveRuta(llenas[0]); continue; }
     if (!ruta || !/^\d{2}\/\d{2}\/\d{4}$/.test(String(f[1] || '').trim())) continue;
-    (por[ruta] ||= []).push({ cliente: String(f[2] || '').trim(), nombre: String(f[3] || '').trim(), documento: String(f[4] || '').trim(), status: String(f[5] || '').trim(), motivo: String(f[6] || '').trim(), total: n(f[7]) });
+    // El status y el motivo se buscan por su forma (el reporte a veces trae columnas extra: pedido, Emitido…)
+    const celdasTxt = f.map((x) => String(x ?? '').trim());
+    const status = celdasTxt.find((x) => /^(entregad|parcial|pendien|rechaz|cancel|no entreg|devuel|surtid)/i.test(x)) || celdasTxt[5] || '';
+    const motivo = celdasTxt.find((x) => /^[A-Z]{1,3}\s*-\s*\S/.test(x) && !/^\d/.test(x) && !/CLICK|PEDIDO -/i.test(x)) || '';
+    (por[ruta] ||= []).push({ cliente: celdasTxt[2], nombre: celdasTxt[3], documento: celdasTxt[4], status, motivo, total: n(celdasTxt.find((x) => /^-?[\d,]+\.\d{2}$/.test(x)) ?? f[7]) });
   }
   return por;
 }
@@ -320,8 +324,15 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos, ito = 
 
   // 1) Pedidos eOrdering: todos Emitidos (Cambio Contado cuenta como entregado); Rechazado / Pendiente no
   const ped = pedidos || [];
-  const malos = ped.filter((p) => /rechaz|pendien|cancel/i.test(p.status));
-  c.pedidos = pedidos === null ? { ok: true, detalle: 'no se revisó: no hay reporte de pedidos (mesa subida a mano)' } : { ok: malos.length === 0, detalle: ped.length ? (malos.length ? `${malos.length} de ${ped.length} pedidos sin entregar: ${malos.slice(0, 4).map((p) => `${p.nombre} (${p.status}${p.motivo ? ` · ${p.motivo}` : ''})`).join(', ')}` : `${ped.length} pedidos entregados`) : 'sin pedidos eOrdering' };
+  // Solo Rechazado / Cancelado / No entregado cuentan como NO entregado. Parcial (edición del pedido) y Pendiente
+  // (PowerStreet todavía no lo actualiza a esa hora) cuentan como entregados, pero con observación.
+  const malos = ped.filter((p) => /rechaz|cancel|no entreg|devuel/i.test(p.status));
+  const conObs = ped.filter((p) => !malos.includes(p) && /parcial|pendien/i.test(p.status));
+  const txtPed = (p) => `${p.nombre}: ${String(p.status).toLowerCase()}${p.motivo ? `, ${p.motivo.replace(/^[A-Z]+\s*-\s*/, '').toLowerCase()}` : ''}`;
+  c.pedidos = pedidos === null ? { ok: true, detalle: 'no se revisó: no hay reporte de pedidos (mesa subida a mano)' }
+    : { ok: malos.length === 0, detalle: !ped.length ? 'sin pedidos eOrdering'
+      : malos.length ? `${malos.length} de ${ped.length} pedidos sin entregar: ${malos.slice(0, 4).map(txtPed).join(', ')}`
+      : `${ped.length} pedidos entregados${conObs.length ? `; con observación: ${conObs.slice(0, 4).map(txtPed).join('; ')}` : ''}` };
 
   // 2) ITO: visitó a todos los clientes del objetivo de la mañana
   const lista = Array.isArray(objetivo?.clientes) ? objetivo.clientes : null;
@@ -402,7 +413,7 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos, ito = 
   const montoVenc = venc.reduce((s, x) => s + x.saldo, 0);
   const nFaltan = Array.isArray(c.ito.faltan) ? c.ito.faltan.length : null;
   const breve = {
-    pedidos: pedidos === null ? 'sin reporte de pedidos' : `${malos.length} de ${ped.length} pedidos sin entregar`,
+    pedidos: pedidos === null ? 'sin reporte de pedidos' : malos.length ? `${malos.length} de ${ped.length} pedidos sin entregar` : `${ped.length} entregados${conObs.length ? `, ${conObs.length} con observación` : ''}`,
     ito: ito?.programadas ? `visitó ${ito.unicas} de ${ito.programadas} del itinerario` : (nFaltan !== null && lista ? `faltaron ${nFaltan} de ${lista.length} clientes` : c.ito.detalle),
     skus_volumen: obj ? `${fmt(venta)} de ${fmt(obj)} (${Math.round(pctVol)}%)` : 'sin objetivo',
     skus_compradores: marcasMal.map((m) => `${m.nombre} ${fmt(n(m.vendido) || 0)}/${fmt(n(m.objetivo))}`).join(', '),
@@ -414,6 +425,20 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos, ito = 
     visitas: objVis ? `${clientesVis.size} de ${objVis}` : '',
     automaticas: `${auto.length} automáticas${manual.length ? `, ${manual.length} manuales` : ''}`,
   };
+  const pct = (x) => (x === null || x === undefined || !Number.isFinite(x) ? '—' : `${Math.round(x)}%`);
+  const valor = {
+    pedidos: pedidos === null ? '—' : ped.length ? `${ped.length - malos.length}/${ped.length}${conObs.length ? ` (${conObs.length} obs)` : ''}` : 'sin pedidos',
+    ito: ito?.programadas ? `${ito.unicas}/${ito.programadas}` : lista && nFaltan !== null ? `${lista.length - nFaltan}/${lista.length}` : '—',
+    skus_volumen: obj ? pct(pctVol) : '—',
+    skus_compradores: marcasMal.length ? `${marcasMal.length} abajo` : 'completas',
+    redenciones: c.redenciones?.ok ? 'ok' : 'revisar',
+    ads: obj ? pct(pctVol) : '—',
+    compradores: `${efectivas}`,
+    cobranza: venc.length ? `${venc.length} vencidos` : 'al corriente',
+    otc: otcObj ? `$${fmt(otc || 0, 0)}/$${fmt(otcObj, 0)}` : `$${fmt(otc || 0, 0)}`,
+    visitas: objVis ? `${clientesVis.size}/${objVis}` : `${clientesVis.size}`,
+    automaticas: auto.length ? `${auto.length} auto` : 'todas GPS',
+  };
   const corto3 = (l) => `${l.slice(0, 3).join(', ')}${l.length > 3 ? ` y ${l.length - 3} más` : ''}`;
   const hallazgosCortos = [];
   if (menos3.length) hallazgosCortos.push(`${menos3.length} visitas de menos de 3 min (${corto3(menos3.map((x) => x.cliente))})`);
@@ -424,9 +449,9 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos, ito = 
   if (fueraGeo) hallazgosCortos.push(`${fueraGeo} visitas fuera de la geocerca del cliente`);
   if (inicio) hallazgosCortos.push(`primer cliente ${inicio}, último ${fin || '—'}`);
 
-  const criterios = PUNTOS.map((p) => ({ clave: p.clave, nombre: p.corto, erp: p.erp, ok: !!c[p.clave].ok, detalle: c[p.clave].detalle, breve: breve[p.clave] || '' }));
+  const criterios = PUNTOS.map((p) => ({ clave: p.clave, nombre: p.corto, erp: p.erp, ok: !!c[p.clave].ok, detalle: c[p.clave].detalle, breve: breve[p.clave] || '', valor: valor[p.clave] || '' }));
   const cumplidos = criterios.filter((x) => x.ok).length;
-  const metricas = { faltan_ito: nFaltan, objetivo_visitas: objVis || null, marcas_mal: marcasMal.map((m) => m.nombre), pedidos_mal: pedidos === null ? null : malos.length,
+  const metricas = { faltan_ito: nFaltan, objetivo_visitas: objVis || null, marcas_mal: marcasMal.map((m) => m.nombre), pedidos_mal: pedidos === null ? null : malos.length, pedidos_obs: conObs.map(txtPed),
     fuera_itinerario: fueraIt.length, fuera_geocerca: fueraGeo, otc_detalle: otcProd.slice(0, 15), ito_oficial: !!ito?.programadas,
     vencidos: venc.length, monto_vencido: montoVenc, otc: otc || 0, otc_objetivo: otcObj, sin_venta: sinVenta.length, hallazgos_cortos: hallazgosCortos,
     visitas: clientesVis.size, efectivas, venta, objetivo: obj, pct_volumen: pctVol, menos3: menos3.length, automaticas: auto.length, manuales: manual.length, pedidos: ped.length, inicio, fin };
@@ -450,7 +475,7 @@ function textoComentarios(cal) {
   const m = cal.metricas;
   const no = new Set(cal.criterios.filter((x) => !x.ok).map((x) => x.clave));
   if (!no.size) {
-    const extra = m.menos3 ? ` Solo cuidar ${m.menos3} visitas de menos de 3 minutos.` : '';
+    const extra = `${m.menos3 ? ` Solo cuidar ${m.menos3} visitas de menos de 3 minutos.` : ''}${m.pedidos_obs?.length ? ` Pedidos con observación: ${m.pedidos_obs.slice(0, 3).join('; ')}.` : ''}`;
     return `Ruta cumple con todos los puntos de la mesa de control. Buen trabajo en campo.${extra}`;
   }
   const t = [];
@@ -459,6 +484,7 @@ function textoComentarios(cal) {
   if (no.has('skus_compradores') && m.marcas_mal?.length) t.push(`No cubrió ${listaY(m.marcas_mal.map((x) => String(x).toUpperCase()))}.`);
   if (no.has('compradores')) t.push(`Solo ${m.efectivas} visitas efectivas.`);
   if (no.has('pedidos') && m.pedidos_mal) t.push(`Quedaron ${m.pedidos_mal} pedidos de eOrdering sin entregar.`);
+  if (m.pedidos_obs?.length) t.push(`${m.pedidos_obs.length === 1 ? 'Un pedido se entregó' : `${m.pedidos_obs.length} pedidos se entregaron`} con observación (${m.pedidos_obs.slice(0, 3).join('; ')}).`);
   if (no.has('cobranza')) t.push(`Trae ${m.vencidos} documentos vencidos ($${fmt(m.monto_vencido, 0)}).`);
   if (no.has('otc')) t.push(`OTC abajo de la meta ($${fmt(m.otc, 0)} de $${fmt(m.otc_objetivo, 0)}).`);
   if (no.has('automaticas')) t.push(`${m.automaticas} visitas iniciadas en automático.`);
@@ -553,8 +579,17 @@ function mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor, nombreVendedor
   const L = [`🧭 *Mesa de control · ${ruta}* · ${fechaLarga(fecha)}`];
   L.push(paraVendedor ? `${nombreVendedor || 'Hola'}, tu calificación de hoy: *${cal.cumplidos} de ${cal.total}* ${emoji}` : `${empleado || ruta}: *${cal.cumplidos} de ${cal.total}* ${emoji}`);
   L.push('');
-  if (si.length) L.push(`✅ ${paraVendedor ? 'Cumpliste' : 'Cumple'}: ${si.map((x) => ETIQUETA[x.clave]).join(', ')}`);
+  // 📊 Tabla resumida: los mismos puntos que se suben al ERP
+  const ancho = 19;
+  L.push('📊 *Indicadores (lo que se sube al ERP)*');
+  L.push('```');
+  cal.criterios.forEach((x) => {
+    const nom = (ETIQUETA[x.clave] || x.nombre).replace('Volumen mínimo 90%', 'Vol. mínimo 90%').slice(0, ancho).padEnd(ancho, ' ');
+    L.push(`${x.ok ? '✔' : '✘'} ${nom} ${x.valor || (x.ok ? 'ok' : '—')}`);
+  });
+  L.push('```');
   if (no.length) {
+    L.push('');
     L.push(`❌ ${paraVendedor ? 'Te faltó' : 'No cumple'}:`);
     no.forEach((x) => L.push(`• ${ETIQUETA[x.clave]}${x.breve ? `: ${x.breve}` : ''}`));
   }
