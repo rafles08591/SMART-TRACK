@@ -1,0 +1,155 @@
+package mx.jmd.smarttrack;
+
+import android.Manifest;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.firebase.messaging.FirebaseMessaging;
+
+/** Puente entre SMART-TRACK (web) y Android: permisos, token de avisos (FCM) y el reloj de CLO. */
+@CapacitorPlugin(name = "SmartNativo")
+public class SmartNativoPlugin extends Plugin {
+
+    @PluginMethod
+    public void estado(PluginCall call) {
+        Context c = getContext();
+        JSObject r = new JSObject();
+        r.put("notificaciones", NotificationManagerCompat.from(c).areNotificationsEnabled());
+        r.put("sobreApps", Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c));
+        boolean fs = true;
+        if (Build.VERSION.SDK_INT >= 34) fs = c.getSystemService(NotificationManager.class).canUseFullScreenIntent();
+        r.put("pantallaCompleta", fs);
+        PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        r.put("bateria", Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(c.getPackageName()));
+        r.put("ubicacion", ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_FINE_LOCATION) == 0);
+        r.put("ubicacionSiempre", GeoClo.tienePermisos(c));
+        r.put("gpsActivo", RelojEstado.prefs(c).getBoolean("gps_ok", false));
+        r.put("ruta", RelojEstado.ruta(c));
+        r.put("relojActivo", RelojEstado.activo(c));
+        r.put("version", BuildConfig.VERSION_NAME);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void token(PluginCall call) {
+        try {
+            FirebaseMessaging.getInstance().getToken().addOnCompleteListener(t -> {
+                if (t.isSuccessful() && t.getResult() != null) {
+                    JSObject r = new JSObject();
+                    r.put("token", t.getResult());
+                    call.resolve(r);
+                } else {
+                    call.reject("No se pudo obtener el token de avisos. Revisa tu internet.");
+                }
+            });
+        } catch (Exception e) {
+            call.reject("Esta versión de la app no tiene Firebase configurado.");
+        }
+    }
+
+    @PluginMethod
+    public void pedirPermiso(PluginCall call) {
+        String cual = call.getString("cual", "");
+        Context c = getContext();
+        String pkg = c.getPackageName();
+        try {
+            switch (cual) {
+                case "notificaciones":
+                    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) != 0) {
+                        ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.POST_NOTIFICATIONS }, 4801);
+                    } else {
+                        abrir(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg));
+                    }
+                    break;
+                case "sobreApps":
+                    abrir(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + pkg)));
+                    break;
+                case "pantallaCompleta":
+                    if (Build.VERSION.SDK_INT >= 34) abrir(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + pkg)));
+                    break;
+                case "ubicacion":
+                    ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, 4802);
+                    break;
+                case "ubicacionSiempre":
+                    if (Build.VERSION.SDK_INT == 29) {
+                        ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.ACCESS_BACKGROUND_LOCATION }, 4803);
+                    } else {
+                        // Android 11+: hay que elegir "Permitir todo el tiempo" en los ajustes de la app
+                        abrir(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
+                    }
+                    break;
+                case "bateria":
+                    abrir(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg)));
+                    break;
+                default:
+                    call.reject("Permiso desconocido");
+                    return;
+            }
+            call.resolve();
+        } catch (Exception e) {
+            // Si el celular no tiene esa pantalla, se abren los ajustes de la app
+            try { abrir(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))); } catch (Exception ignored) {}
+            call.resolve();
+        }
+    }
+
+    private void abrir(Intent i) {
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
+    }
+
+    @PluginMethod
+    public void configurar(PluginCall call) {
+        String ruta = call.getString("ruta", "");
+        RelojEstado.prefs(getContext()).edit().putString("ruta", ruta == null ? "" : ruta.toUpperCase()).apply();
+        call.resolve();
+    }
+
+    /** 📍 Guarda la geocerca del CLO y el token, y la registra. */
+    @PluginMethod
+    public void configurarGps(PluginCall call) {
+        Double lat = call.getDouble("lat"), lng = call.getDouble("lng");
+        Float radio = call.getFloat("radio", 150f);
+        if (lat == null || lng == null) { call.reject("Faltan las coordenadas del CLO"); return; }
+        RelojEstado.prefs(getContext()).edit()
+            .putLong("gps_lat", Double.doubleToRawLongBits(lat))
+            .putLong("gps_lng", Double.doubleToRawLongBits(lng))
+            .putFloat("gps_radio", radio == null ? 150f : radio)
+            .putString("fcm_token", call.getString("token", ""))
+            .putString("api_url", call.getString("url", "https://smart-track-orpin.vercel.app"))
+            .apply();
+        String motivo = GeoClo.registrar(getContext());
+        RelojEstado.prefs(getContext()).edit().putBoolean("gps_ok", motivo == null).apply();
+        JSObject r = new JSObject();
+        r.put("ok", motivo == null);
+        if (motivo != null) r.put("motivo", motivo);
+        call.resolve(r);
+    }
+
+    /** Lo llama la web cuando ve que ya entró a CLO (por si el aviso de Firebase no llegó). */
+    @PluginMethod
+    public void iniciarReloj(PluginCall call) {
+        Long llegada = call.getLong("llegada");
+        if (llegada == null || llegada <= 0) { call.reject("Falta la hora de llegada"); return; }
+        RelojService.iniciar(getContext(), llegada, call.getString("ruta", RelojEstado.ruta(getContext())), call.getInt("meta", RelojEstado.META_MIN_DEFAULT), call.getBoolean("abrir", false));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void detenerReloj(PluginCall call) {
+        RelojService.detener(getContext());
+        call.resolve();
+    }
+}

@@ -1,0 +1,273 @@
+// api/push.js — 🔔 Notificaciones al celular (Web Push), llegan aunque SMART-TRACK esté cerrado.
+//   POST {accion:'suscribir', suscripcion, quien, puesto, ruta}   (sesión de SMART-TRACK)
+//   POST {accion:'desuscribir', endpoint}                          (sesión)
+//   POST {accion:'probar'}                                         (sesión: manda una de prueba a sus celulares)
+//   POST {accion:'aviso_vendedor', ruta}                           (sesión, al marcar Ingreso a CLO): aviso inmediato al vendedor
+//   POST {accion:'llegada_gps', token}                            (app Android, geocerca del CLO): marca Ingreso a CLO solo
+//   POST {accion:'revisar_clo'}                                    (robot, x-bot-token, cada 3 min): avisa al staff
+//        cuando un vendedor pasa la meta en CLO (desde "Ingreso a CLO (fin de ruta)") y luego cada 30 min.
+// Variables en Vercel: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (mailto:…), META_CLO_MIN (opcional, 45),
+//   CLO_LAT, CLO_LNG, CLO_RADIO_M (geocerca del CLO para marcar la llegada por GPS; radio por defecto 150 m),
+//   FIREBASE_SERVICE_ACCOUNT (JSON de la cuenta de servicio de Firebase: avisos a la app de Android).
+import webpush from 'web-push';
+import crypto from 'crypto';
+
+const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+// Tablero de Tiempos (otro proyecto de Supabase; llave pública, la misma que usa la app)
+const TIEMPOS_URL = 'https://nzbsmkscvzttekkwgkqz.supabase.co';
+const TIEMPOS_KEY = 'sb_publishable_Px5yEBkZfC8-zty4LPYnNg_INLvGZXU';
+const META_MIN = Number(process.env.META_CLO_MIN || 45);
+
+function hdr(extra = {}) {
+  const h = { apikey: SERVICE_KEY, 'Content-Type': 'application/json', ...extra };
+  if (!SERVICE_KEY.startsWith('sb_')) h.Authorization = `Bearer ${SERVICE_KEY}`;
+  return h;
+}
+async function sb(path, opts = {}) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...opts, headers: hdr(opts.headers) });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`Supabase ${r.status}: ${t.slice(0, 200)}`);
+  return t ? JSON.parse(t) : null;
+}
+async function usuario(req) {
+  const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!token) return null;
+  const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${token}` } });
+  return r.ok ? r.json() : null;
+}
+const esRobot = (req) => {
+  const t = req.headers['x-bot-token'];
+  return !!t && (t === process.env.BOT_TOKEN || t === process.env.CRON_SECRET);
+};
+
+let vapidListo = false;
+function configurar() {
+  if (vapidListo) return;
+  if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) throw new Error('Faltan VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY en Vercel.');
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:soporte@jmd.mx', process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+  vapidListo = true;
+}
+
+// ── 📱 App de Android: avisos por Firebase Cloud Messaging (HTTP v1) ──
+let googleToken = null;
+function cuentaFirebase() {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { /* puede venir en base64 */ }
+  try { return JSON.parse(Buffer.from(raw, 'base64').toString('utf8')); } catch { return null; }
+}
+async function tokenGoogle(sa) {
+  if (googleToken && googleToken.vence > Date.now() + 60000) return googleToken.token;
+  const ahora = Math.floor(Date.now() / 1000);
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const sinFirma = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: ahora, exp: ahora + 3600 })}`;
+  const firma = crypto.createSign('RSA-SHA256').update(sinFirma).sign(sa.private_key, 'base64url');
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${sinFirma}.${firma}` }),
+  });
+  const j = await r.json();
+  if (!j.access_token) throw new Error(`Firebase: ${JSON.stringify(j).slice(0, 150)}`);
+  googleToken = { token: j.access_token, vence: Date.now() + (j.expires_in || 3600) * 1000 };
+  return googleToken.token;
+}
+async function enviarFcm(token, datos) {
+  const sa = cuentaFirebase();
+  if (!sa) return false;
+  const data = Object.fromEntries(Object.entries(datos).filter(([, v]) => v != null && typeof v !== 'object').map(([k, v]) => [k, String(v)]));
+  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+    method: 'POST', headers: { Authorization: `Bearer ${await tokenGoogle(sa)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: { token, data, android: { priority: 'HIGH', ttl: '3600s' } } }),
+  });
+  if (r.ok) return true;
+  const t = await r.text();
+  if (r.status === 404 || /UNREGISTERED/.test(t)) { const e = new Error('token vencido'); e.statusCode = 410; throw e; }
+  return false;
+}
+
+async function enviar(subs, payload) {
+  let ok = 0;
+  const { fcm, ...web } = payload;
+  for (const s of subs) {
+    try {
+      if (String(s.endpoint).startsWith('fcm:')) {
+        if (await enviarFcm(s.endpoint.slice(4), { ...web, ...(fcm || {}) })) ok += 1;
+        continue;
+      }
+      configurar();
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(web), { TTL: 3600, urgency: 'high' });
+      ok += 1;
+    } catch (e) {
+      // 404/410: el celular ya no tiene esa suscripción → se borra
+      if (e.statusCode === 404 || e.statusCode === 410) await sb(`push_suscripciones?endpoint=eq.${encodeURIComponent(s.endpoint)}`, { method: 'DELETE' }).catch(() => {});
+    }
+  }
+  return ok;
+}
+
+const fmtMin = (ms) => `${Math.floor(ms / 60000)} min`;
+function pasoDe(a) {
+  const liq = a.liquidacion || {}, alm = a.almacen || {};
+  if (alm.entrada && !alm.salida) return 'en Almacén';
+  if (liq.entrada && !liq.salida) return 'en Liquidación';
+  if (liq.salida && !alm.entrada) return 'pasando a Almacén';
+  if (!liq.entrada) return 'esperando Liquidación';
+  return 'por salir';
+}
+
+async function leerTablero() {
+  const r = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?key=eq.board-activo&select=value`, { headers: { apikey: TIEMPOS_KEY, Authorization: `Bearer ${TIEMPOS_KEY}` } });
+  const [fila] = r.ok ? await r.json() : [];
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+  const v = fila?.value;
+  return { hoy, rutas: v && v.fecha === hoy ? v.rutas || {} : null };
+}
+const horaMx = (ts) => new Date(ts).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: 'numeric', minute: '2-digit' });
+// Rutas que están dentro de CLO (llegaron y no han salido)
+function enClo(rutas, ahora) {
+  return Object.entries(rutas || {})
+    .filter(([, x]) => x?.areas?.ingreso_clo_fin?.ts && !x.areas.salida_clo_final?.ts)
+    .map(([ruta, x]) => ({ ruta, llegada: x.areas.ingreso_clo_fin.ts, total: ahora - x.areas.ingreso_clo_fin.ts, paso: pasoDe(x.areas) }));
+}
+async function yaEnviado(clave, nivel) {
+  const [prev] = await sb(`push_avisos?clave=eq.${encodeURIComponent(clave)}&select=nivel`);
+  return !!prev && prev.nivel >= nivel;
+}
+async function marcarEnviado(clave, ruta, nivel) {
+  await sb('push_avisos?on_conflict=clave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ clave, ruta, nivel, enviado_en: new Date().toISOString() }]) });
+}
+
+// ⏱️ Avisos al celular del VENDEDOR: 1 = al entrar a CLO, 2 = a los 30 min, 3 = pasó la meta
+function avisoVendedor(x, nivel) {
+  // fcm: datos para la app de Android (arranca el reloj nativo con burbuja y pantalla completa)
+  const base = { tag: 'clo-mio', url: '/?reloj=1', fcm: { tipo: nivel === 1 ? 'clo_inicio' : 'aviso', llegada: x.llegada, ruta: x.ruta, meta: META_MIN } };
+  if (nivel === 1) return { ...base, title: `⏱️ Entraste al CLO a las ${horaMx(x.llegada)}`, body: `Tu reloj ya está corriendo · meta ${META_MIN} min. Toca para verlo.` };
+  if (nivel === 2) return { ...base, title: `⏱️ Llevas ${fmtMin(x.total)} en CLO`, body: `Vas ${x.paso}. Te quedan ${Math.max(0, META_MIN - Math.floor(x.total / 60000))} min para la meta.` };
+  return { ...base, title: `🚨 Pasaste la meta: ${fmtMin(x.total)} en CLO`, body: `Vas ${x.paso}. Apúrale para cerrar liquidación y almacén.` };
+}
+const nivelVendedor = (x) => (x.total >= META_MIN * 60000 ? 3 : x.total >= 30 * 60000 ? 2 : 1);
+
+async function avisarVendedores(lista, hoy, soloRuta) {
+  let avisos = 0;
+  for (const x of lista) {
+    if (soloRuta && x.ruta !== soloRuta) continue;
+    const nivel = nivelVendedor(x);
+    const clave = `${hoy}|${x.ruta}|${x.llegada}|vendedor`;
+    if (await yaEnviado(clave, nivel)) continue;
+    const subs = await sb(`push_suscripciones?ruta=eq.${encodeURIComponent(x.ruta)}&select=endpoint,keys`);
+    if (!subs.length) continue;
+    if (await enviar(subs, avisoVendedor(x, nivel))) avisos += 1;
+    await marcarEnviado(clave, x.ruta, nivel);
+  }
+  return avisos;
+}
+
+// 📍 Llegada por GPS: el celular del vendedor entró a la geocerca del CLO → se marca "Ingreso a CLO (fin de ruta)"
+// solo si ya salió a ruta hace más de 60 min y todavía no tiene ingreso. Después se le prende su reloj al instante.
+async function llegadaGps(token) {
+  const [sub] = await sb(`push_suscripciones?endpoint=eq.${encodeURIComponent(`fcm:${token}`)}&select=ruta`);
+  const ruta = sub?.ruta;
+  if (!ruta) return { ok: false, motivo: 'celular sin ruta registrada' };
+  const h = { apikey: TIEMPOS_KEY, Authorization: `Bearer ${TIEMPOS_KEY}`, 'Content-Type': 'application/json' };
+  const r = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?key=eq.board-activo&select=value`, { headers: h });
+  const [fila] = r.ok ? await r.json() : [];
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+  const v = fila?.value;
+  if (!v || v.fecha !== hoy) return { ok: false, motivo: 'sin tablero de hoy', ruta };
+  const rr = v.rutas?.[ruta];
+  const salio = rr?.areas?.salida_ruta?.ts;
+  if (!salio) return { ok: false, motivo: 'todavía no sale a ruta', ruta };
+  if (Date.now() - salio < 60 * 60000) return { ok: false, motivo: 'salió hace menos de 1 hora', ruta };
+  if (rr.areas.ingreso_clo_fin?.ts) return { ok: false, motivo: 'ya tenía ingreso', ruta };
+  const ts = Date.now();
+  const nuevo = { ...v, rutas: { ...v.rutas, [ruta]: { ...rr, areas: { ...rr.areas, ingreso_clo_fin: { ts, usuario: '📍 GPS' } } } } };
+  const w = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?on_conflict=key`, {
+    method: 'POST', headers: { ...h, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ key: 'board-activo', value: nuevo, updated_at: new Date().toISOString() }]),
+  });
+  if (!w.ok) return { ok: false, motivo: `no se pudo guardar (${w.status})`, ruta };
+  const avisos = await avisarVendedores(enClo(nuevo.rutas, Date.now()), hoy, ruta);
+  return { ok: true, ruta, marcado: ts, avisos };
+}
+
+async function revisarClo() {
+  const { hoy, rutas } = await leerTablero();
+  if (!rutas) return { avisos: 0, nota: 'sin tablero de hoy' };
+  const ahora = Date.now();
+  const dentro = enClo(rutas, ahora);
+  if (!dentro.length) return { avisos: 0 };
+  const avisosVendedor = await avisarVendedores(dentro, hoy);
+  // 🚨 Alarma al STAFF: al pasar la meta y luego cada 30 min mientras siga en CLO
+  let avisos = 0;
+  const pasados = dentro.filter((x) => x.total > META_MIN * 60000);
+  const subs = pasados.length ? await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys') : [];
+  for (const x of subs.length ? pasados : []) {
+    const nivel = 1 + Math.floor((x.total - META_MIN * 60000) / (30 * 60000));
+    const clave = `${hoy}|${x.ruta}|${x.llegada}`;
+    if (await yaEnviado(clave, nivel)) continue;
+    await enviar(subs, {
+      title: `🚨 ${x.ruta} lleva ${fmtMin(x.total)} en CLO`,
+      body: `Pasó la meta de ${META_MIN} min · ${x.paso}. Llegó a las ${horaMx(x.llegada)}`,
+      tag: `clo-${x.ruta}`, url: '/',
+    });
+    await marcarEnviado(clave, x.ruta, nivel);
+    avisos += 1;
+  }
+  return { avisos, avisosVendedor };
+}
+
+export default async function handler(req, res) {
+  try {
+    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    const accion = body.accion || req.query?.accion;
+    if (accion === 'clave') {
+      const lat = Number(process.env.CLO_LAT), lng = Number(process.env.CLO_LNG);
+      return res.json({
+        publicKey: process.env.VAPID_PUBLIC_KEY || null,
+        gps: Number.isFinite(lat) && Number.isFinite(lng) && lat && lng ? { lat, lng, radio: Number(process.env.CLO_RADIO_M || 150) } : null,
+      });
+    }
+    if (accion === 'llegada_gps') {
+      // Lo llama la app de Android desde la geocerca (sin sesión): se identifica con su token de avisos registrado
+      const token = String(body.token || '');
+      if (token.length < 20) return res.status(400).json({ error: 'token inválido' });
+      return res.json(await llegadaGps(token));
+    }
+    if (accion === 'revisar_clo') {
+      if (!esRobot(req)) return res.status(401).json({ error: 'No autorizado' });
+      return res.json(await revisarClo());
+    }
+    const u = await usuario(req);
+    if (!u) return res.status(401).json({ error: 'Inicia sesión en SMART-TRACK.' });
+    if (accion === 'suscribir') {
+      const s = body.suscripcion || {};
+      const esFcm = String(s.endpoint || '').startsWith('fcm:');
+      if (!s.endpoint || (!esFcm && (!s.keys?.p256dh || !s.keys?.auth))) return res.status(400).json({ error: 'Suscripción inválida.' });
+      await sb('push_suscripciones?on_conflict=endpoint', {
+        method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ endpoint: s.endpoint, keys: s.keys || {}, usuario: String(u.email || '').replace(/@.*/, ''), quien: String(body.quien || '').slice(0, 60), puesto: String(body.puesto || '').slice(0, 30), ruta: body.ruta ? String(body.ruta).toUpperCase().slice(0, 10) : null, tipo_clo: !body.ruta, actualizado_en: new Date().toISOString() }]),
+      });
+      return res.json({ ok: true });
+    }
+    if (accion === 'aviso_vendedor') {
+      // Se llama al marcar "Ingreso a CLO (fin de ruta)" en Tiempos → el vendedor recibe su aviso al instante
+      const { hoy, rutas } = await leerTablero();
+      const ruta = String(body.ruta || '').toUpperCase();
+      const n = rutas ? await avisarVendedores(enClo(rutas, Date.now()), hoy, ruta) : 0;
+      return res.json({ ok: true, avisos: n });
+    }
+    if (accion === 'desuscribir') {
+      await sb(`push_suscripciones?endpoint=eq.${encodeURIComponent(String(body.endpoint || ''))}`, { method: 'DELETE' });
+      return res.json({ ok: true });
+    }
+    if (accion === 'probar') {
+      const subs = await sb(`push_suscripciones?endpoint=eq.${encodeURIComponent(String(body.endpoint || ''))}&select=endpoint,keys`);
+      const n = await enviar(subs, { title: '🔔 Avisos de SMART-TRACK activados', body: 'Así te va a llegar la alarma cuando un vendedor pase la meta en CLO.', tag: 'prueba', url: '/' });
+      return res.json({ ok: n > 0 });
+    }
+    return res.status(400).json({ error: 'Acción no válida.' });
+  } catch (e) {
+    return res.status(500).json({ error: String(e.message || e).slice(0, 300) });
+  }
+}
