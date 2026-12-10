@@ -9,8 +9,26 @@ export default function AvisosVendedor({ ruta, nombre }) {
   const [st, setSt] = useState(null);
   const [msg, setMsg] = useState("");
   const leer = () => estadoPush({ gps: true }).then(setSt).catch(() => setSt({ soportado: false }));
-  // 📍 Con todo activado, cada vez que abre la app se (re)registra la geocerca del CLO
-  useEffect(() => { if (st?.nativo && st.activo) configurarGpsNativo(); }, [st?.nativo, st?.activo]);
+  const [gps, setGps] = useState(null);      // resultado de registrar la geocerca
+  const [dist, setDist] = useState(null);    // metros al CLO (diagnóstico)
+  // 📍 Con todo activado, cada vez que abre la app: se vuelve a ligar este celular a SU ruta y se registra la geocerca
+  useEffect(() => {
+    if (!st?.nativo || !st.activo) return;
+    (async () => {
+      try { await activarPush({ quien: nombre, puesto: "vendedor", ruta }); } catch { /* sin internet */ }
+      const g = await configurarGpsNativo();
+      setGps(g);
+      if (g?.gps && navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition((p) => {
+          const R = 6371000, rad = (x) => (x * Math.PI) / 180;
+          const dLat = rad(g.gps.lat - p.coords.latitude), dLng = rad(g.gps.lng - p.coords.longitude);
+          const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(p.coords.latitude)) * Math.cos(rad(g.gps.lat)) * Math.sin(dLng / 2) ** 2;
+          setDist(Math.round(2 * R * Math.asin(Math.sqrt(a))));
+        }, () => setDist(-1), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st?.nativo, st?.activo, ruta]);
   useEffect(() => {
     leer();
     // al regresar de los ajustes de Android se vuelve a revisar
@@ -18,6 +36,16 @@ export default function AvisosVendedor({ ruta, nombre }) {
     document.addEventListener("visibilitychange", v);
     return () => document.removeEventListener("visibilitychange", v);
   }, []);
+  if (st?.nativo && st.activo) {
+    // Línea chiquita de estado: así se sabe si la llegada automática está lista y a qué distancia está del CLO
+    const ok = gps?.ok;
+    return (
+      <div style={{ margin: "6px 0 10px", fontSize: 12, color: ok ? "#3DDC97" : "#F2B134", display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <span>📍 Llegada automática {gps == null ? "revisando…" : ok ? `activa (${ruta})` : `no activa: ${gps.motivo || "sin respuesta"}`}</span>
+        {ok && dist != null && <span style={{ color: "#9AA7BD" }}>· {dist < 0 ? "sin ubicación ahorita" : dist >= 1000 ? `estás a ${(dist / 1000).toFixed(1)} km del CLO` : `estás a ${dist} m del CLO${dist <= (gps.gps?.radio || 150) ? " (dentro)" : ""}`}</span>}
+      </div>
+    );
+  }
   if (!st || !st.soportado || st.activo) return null;
   const activar = async () => {
     setMsg("Activando…");
