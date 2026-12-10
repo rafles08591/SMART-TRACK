@@ -158,7 +158,23 @@ async function mandarInvitacion(telefono) {
 // (no abrieron el catálogo, no contestaron, no pidieron): el vendedor se lo recuerda en la visita.
 const DIAS_SEMANA = ["DOMINGO", "LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"];
 const sinAcentoMay = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
-function RecordarOtc({ ruta }) {
+function VistaRecordar({ esStaff, miRuta }) {
+  const [ruta, setRuta] = useState(esStaff ? null : miRuta);
+  return (
+    <div>
+      {esStaff && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+          {[null, "J201", "J202", "J203", "J204", "J205", "J206", "J207"].map((r) => (
+            <button key={r || "todas"} className="btn-ghost" style={{ fontSize: 12, padding: "5px 12px", borderColor: ruta === r ? "#fb923c" : undefined, color: ruta === r ? "#fb923c" : undefined }} onClick={() => setRuta(r)}>{r || "Todas"}</button>
+          ))}
+        </div>
+      )}
+      <RecordarOtc key={ruta || "todas"} ruta={ruta} siempre />
+    </div>
+  );
+}
+
+function RecordarOtc({ ruta, siempre = false }) {
   const [lista, setLista] = useState(null);
   const [abierto, setAbierto] = useState(true);
   const [envio, setEnvio] = useState({});
@@ -173,20 +189,26 @@ function RecordarOtc({ ruta }) {
       if (!vivo || e.error) { if (vivo) setLista([]); return; }
       const cli = Object.fromEntries((c.data || []).map((x) => [x.telefono, x]));
       const porTel = new Map();
+      // Por cliente se toma lo MEJOR que pasó con sus envíos (un recordatorio fallido no borra que la promoción sí le llegó)
+      const RANGO = { fallido: 0, enviado: 1, entregado: 2, leido: 3 };
       for (const x of e.data || []) {
-        const k = porTel.get(x.telefono) || { ...x, hizo: false };
+        const k = porTel.get(x.telefono) || { ...x, hizo: false, estado: "fallido", motivos: [] };
         if (x.abrio_en || x.respondio_en || x.pedido_en) k.hizo = true;
         if (x.leido_en) k.leido_en = k.leido_en || x.leido_en;
         if (x.entregado_en) k.entregado_en = k.entregado_en || x.entregado_en;
+        const est = x.leido_en ? "leido" : x.entregado_en ? "entregado" : x.estado;
+        if ((RANGO[est] ?? 0) > (RANGO[k.estado] ?? 0)) k.estado = est;
+        if (x.estado === "fallido" && x.tipo !== "recordatorio" && x.error_code) k.motivos.push(x.error_code);
         porTel.set(x.telefono, k);
       }
       const res = [...porTel.values()].filter((x) => !x.hizo && cli[x.telefono] && !cli[x.telefono].whatsapp_baja && sinAcentoMay(cli[x.telefono].dia_visita) === hoyDia)
-        .map((x) => ({ ...x, cli: cli[x.telefono], que: x.estado === "fallido" ? "No le llegó el WhatsApp" : x.leido_en ? "Lo leyó y no pidió" : x.entregado_en ? "Le llegó y no lo ha abierto" : "Enviado, sin confirmar que le llegó" }));
+        .map((x) => ({ ...x, cli: cli[x.telefono], que: x.estado === "fallido" ? (x.motivos.includes("131026") ? "No le llegó: el número no tiene WhatsApp (corrígelo)" : x.motivos.includes("131049") ? "No le llegó: Meta lo frenó por límite de mensajes" : "No le llegó el WhatsApp") : x.leido_en ? "Lo leyó y no pidió" : x.entregado_en ? "Le llegó y no lo ha abierto" : "Enviado, sin confirmar que le llegó" }));
       setLista(res);
     })();
     return () => { vivo = false; };
   }, [ruta]);
-  if (!lista || !lista.length) return null;
+  if (!lista) return siempre ? <div style={{ fontSize: 13, color: "#9AA7BD", padding: 12 }}>Cargando…</div> : null;
+  if (!lista.length) return siempre ? <div className="card" style={{ padding: 14, fontSize: 13, color: "#9AA7BD" }}>✅ Nadie pendiente: los clientes que visitas hoy ya usaron el catálogo o no recibieron promoción.</div> : null;
   return (
     <div className="card" style={{ padding: 12, marginBottom: 12, border: "1px solid #f59e0b66" }}>
       <div style={{ display: "flex", alignItems: "center", cursor: "pointer" }} onClick={() => setAbierto(!abierto)}>
@@ -647,10 +669,11 @@ export default function PedidosOtcView({ rol = "vendedor", rutaPropia, identidad
           {esStaff && <Pill activo={vista === "catalogo"} onClick={() => setVista("catalogo")} color="#22c55e">Catálogo</Pill>}
           <Pill activo={vista === "clientes"} onClick={() => setVista("clientes")} color="#a78bfa">Clientes</Pill>
           <Pill activo={vista === "mensajes"} onClick={() => setVista("mensajes")} color="#f59e0b">💬 Mensajes y bajas</Pill>
+          <Pill activo={vista === "recordar"} onClick={() => setVista("recordar")} color="#fb923c">🔔 Recuérdales</Pill>
         </div>
       )}
 
-      {vista === "catalogo" && esStaff ? <CatalogoOtcAdmin /> : vista === "mensajes" ? <MensajesOtc rutaFija={esStaff ? null : miRuta} /> : vista === "clientes" ? <ClientesOtc rutaFija={esStaff ? null : miRuta} puedeImportar={esStaff} /> : (
+      {vista === "catalogo" && esStaff ? <CatalogoOtcAdmin /> : vista === "recordar" ? <VistaRecordar esStaff={esStaff} miRuta={miRuta} /> : vista === "mensajes" ? <MensajesOtc rutaFija={esStaff ? null : miRuta} /> : vista === "clientes" ? <ClientesOtc rutaFija={esStaff ? null : miRuta} puedeImportar={esStaff} /> : (
         <>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
             {PERIODOS.map((p) => <Pill key={p.key} activo={periodo === p.key} onClick={() => setPeriodo(p.key)} color="#f59e0b">{p.label}</Pill>)}
@@ -675,7 +698,6 @@ export default function PedidosOtcView({ rol = "vendedor", rutaPropia, identidad
             </div>
           )}
 
-          <RecordarOtc ruta={esStaff ? (filtroRuta !== "todas" && filtroRuta !== "sin" ? filtroRuta : null) : miRuta} />
           {error && <div className="card" style={{ padding: 12, marginBottom: 12, color: "#f87171", fontSize: 13 }}>⚠️ {error}</div>}
 
           {totalProductos.length > 0 && (
