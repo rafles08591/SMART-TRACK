@@ -35,6 +35,26 @@ function pitar() {
   } catch { /* sin audio */ }
 }
 
+// 🚨 Alarma intensa: sirena más aguda y larga (vendedor con 1 hora sin salir a ruta)
+function pitarIntenso() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    for (let i = 0; i < 6; i++) {
+      const t = i * 0.5, o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(700, audioCtx.currentTime + t);
+      o.frequency.linearRampToValueAtTime(1400, audioCtx.currentTime + t + 0.45);
+      g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.35, audioCtx.currentTime + t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t + 0.48);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.5);
+    }
+    if (navigator.vibrate) navigator.vibrate([800, 200, 800, 200, 800, 200, 800]);
+  } catch { /* sin audio */ }
+}
+
 function pasoDe(a) {
   const liq = a.liquidacion || {}, alm = a.almacen || {};
   if (alm.entrada && !alm.salida) return { t: "📦 Almacén", desde: alm.entrada };
@@ -79,15 +99,27 @@ export default function ProtectorClo() {
     return () => ev.forEach((e) => window.removeEventListener(e, tocar));
   }, []);
 
-  const enClo = Object.entries(rutas)
+  // Regreso de ruta (cierre) y mañana (entró al CLO y no ha salido a ruta: aviso a los 45 min, alarma intensa a la hora)
+  const cierre = Object.entries(rutas)
     .filter(([, r]) => r?.areas?.ingreso_clo_fin?.ts && !r.areas.salida_clo_final?.ts)
     .map(([ruta, r]) => {
       const llegada = r.areas.ingreso_clo_fin.ts;
       const total = ahora - llegada;
-      return { ruta, llegada, total, paso: pasoDe(r.areas), pasado: total > META_MIN * 60000 };
-    })
-    .sort((a, b) => b.total - a.total);
-  const alarmas = enClo.filter((x) => x.pasado && !enterados[`${x.ruta}|${x.llegada}`]);
+      const pasado = total > META_MIN * 60000;
+      return { ruta, fase: "cierre", llegada, total, paso: pasoDe(r.areas), pasado, nivel: pasado ? 1 : 0 };
+    });
+  const manana = Object.entries(rutas)
+    .filter(([, r]) => r?.areas?.ingreso_clo?.ts && !r.areas.salida_ruta?.ts)
+    .map(([ruta, r]) => {
+      const llegada = r.areas.ingreso_clo.ts;
+      const total = ahora - llegada;
+      const nivel = total >= 60 * 60000 ? 2 : total >= META_MIN * 60000 ? 1 : 0;
+      return { ruta, fase: "manana", llegada, total, paso: { t: "🏁 Preparando · no ha salido a ruta", desde: null }, pasado: nivel > 0, nivel };
+    });
+  const enClo = [...cierre, ...manana].sort((a, b) => b.total - a.total);
+  const claveAl = (x) => `${x.ruta}|${x.llegada}|${x.nivel}`;
+  const alarmas = enClo.filter((x) => x.nivel > 0 && !enterados[claveAl(x)]);
+  const intensa = alarmas.some((x) => x.nivel >= 2);
 
   // Se prende solo tras 2 min sin tocar, si hay alguien en CLO
   useEffect(() => {
@@ -97,18 +129,21 @@ export default function ProtectorClo() {
   // Alarma: suena cada 20 s mientras haya alguien pasado de tiempo sin "Enterado"
   const ultimaAlarma = useRef(0);
   useEffect(() => {
-    if (alarmas.length && Date.now() - ultimaAlarma.current > 20000) { ultimaAlarma.current = Date.now(); pitar(); }
-  }, [ahora, alarmas.length]);
+    const cada = intensa ? 6000 : 20000;
+    if (alarmas.length && Date.now() - ultimaAlarma.current > cada) { ultimaAlarma.current = Date.now(); (intensa ? pitarIntenso : pitar)(); }
+  }, [ahora, alarmas.length, intensa]);
+  // La alarma intensa abre la pantalla completa de inmediato (sin esperar los 2 min sin tocar)
+  useEffect(() => { if (intensa && !visible) setVisible(true); }, [intensa, visible]);
 
   const guardarEnterados = (n) => {
     setEnterados(n);
     try { localStorage.setItem("clo_enterados", JSON.stringify(n)); } catch { /* */ }
   };
-  const enterado = (x) => guardarEnterados({ ...enterados, [`${x.ruta}|${x.llegada}`]: true });
+  const enterado = (x) => guardarEnterados({ ...enterados, [claveAl(x)]: true });
   // 🔇 Silenciar todo: marca "Enterado" a todas las rutas que están sonando
   const silenciarTodo = () => {
     const n = { ...enterados };
-    alarmas.forEach((x) => { n[`${x.ruta}|${x.llegada}`] = true; });
+    alarmas.forEach((x) => { n[claveAl(x)] = true; });
     guardarEnterados(n);
   };
 
@@ -136,23 +171,24 @@ export default function ProtectorClo() {
     }}>
       <style>{`@keyframes cloRojo{0%,100%{box-shadow:0 0 0 0 #ef4444aa}50%{box-shadow:0 0 28px 6px #ef4444}}`}</style>
       <div style={{ textAlign: "center", marginBottom: 18 }}>
-        <div style={{ fontSize: 13, letterSpacing: ".2em", color: "#9AA7BD", fontWeight: 800 }}>REGRESO A CLO · LIQUIDACIÓN Y ALMACÉN</div>
+        <div style={{ fontSize: 13, letterSpacing: ".2em", color: intensa ? "#fca5a5" : "#9AA7BD", fontWeight: 800 }}>{intensa ? "🚨 VENDEDOR SIN SALIR A RUTA" : manana.length && !cierre.length ? "CLO · PREPARANDO SALIDA A RUTA" : manana.length ? "VENDEDORES EN CLO" : "REGRESO A CLO · LIQUIDACIÓN Y ALMACÉN"}</div>
         <div style={{ fontSize: 40, fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>{new Date(ahora).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}</div>
         <div style={{ fontSize: 13, color: "#cbd5e1" }}>{enClo.length} vendedor{enClo.length > 1 ? "es" : ""} en CLO · meta {META_MIN} min{alarmas.length ? ` · 🚨 ${alarmas.length} pasado${alarmas.length > 1 ? "s" : ""} de tiempo` : ""}</div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 300px))", justifyContent: "center", gap: 14, maxWidth: 1300, margin: "0 auto" }}>
         {enClo.map((x) => {
-          const alarma = x.pasado && !enterados[`${x.ruta}|${x.llegada}`];
+          const alarma = x.nivel > 0 && !enterados[claveAl(x)];
+          const fuerte = alarma && x.nivel >= 2;
           const color = x.total <= META_MIN * 60000 ? "#3DDC97" : x.total <= META_MIN * 1.33 * 60000 ? "#F2B134" : "#FF6B6B";
           const p = Math.min(100, (x.total / (META_MIN * 60000)) * 100);
           return (
             <div key={x.ruta} onClick={(e) => e.stopPropagation()} style={{
               background: alarma ? "#3b0d0dee" : "#0f172add", border: `2px solid ${alarma ? "#ef4444" : color + "66"}`, borderRadius: 18, padding: 16,
-              animation: alarma ? "cloRojo 1s ease-in-out infinite" : undefined,
+              animation: alarma ? `cloRojo ${fuerte ? 0.45 : 1}s ease-in-out infinite` : undefined,
             }}>
               <div style={{ display: "flex", alignItems: "center" }}>
                 <b style={{ fontSize: 22, flex: 1 }}>{x.ruta}</b>
-                <span style={{ fontSize: 12, color: "#9AA7BD" }}>llegó {hora(x.llegada)}</span>
+                <span style={{ fontSize: 12, color: "#9AA7BD" }}>{x.fase === "manana" ? "entró" : "llegó"} {hora(x.llegada)}</span>
               </div>
               <div style={{ fontSize: 46, fontWeight: 900, color, fontVariantNumeric: "tabular-nums", lineHeight: 1.1, margin: "6px 0" }}>{fmt(x.total)}</div>
               <div style={{ height: 8, borderRadius: 6, background: "#1e293b", overflow: "hidden" }}>
@@ -163,7 +199,7 @@ export default function ProtectorClo() {
               </div>
               {alarma && (
                 <button onClick={() => enterado(x)} style={{ marginTop: 12, width: "100%", padding: "10px", borderRadius: 12, border: "none", background: "#ef4444", color: "#fff", fontWeight: 900, fontSize: 15 }}>
-                  🚨 Pasó la meta · Enterado
+                  {x.fase === "manana" ? (fuerte ? "🚨 1 HORA SIN SALIR A RUTA · Enterado" : `⏰ ${META_MIN} min sin salir a ruta · Enterado`) : "🚨 Pasó la meta · Enterado"}
                 </button>
               )}
             </div>
