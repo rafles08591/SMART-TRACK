@@ -3,9 +3,11 @@
 //   POST {accion:'desuscribir', endpoint}                          (sesión)
 //   POST {accion:'probar'}                                         (sesión: manda una de prueba a sus celulares)
 //   POST {accion:'aviso_vendedor', ruta}                           (sesión, al marcar Ingreso a CLO): aviso inmediato al vendedor
+//   POST {accion:'llegada_gps', token}                            (app Android, geocerca del CLO): marca Ingreso a CLO solo
 //   POST {accion:'revisar_clo'}                                    (robot, x-bot-token, cada 3 min): avisa al staff
 //        cuando un vendedor pasa la meta en CLO (desde "Ingreso a CLO (fin de ruta)") y luego cada 30 min.
 // Variables en Vercel: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (mailto:…), META_CLO_MIN (opcional, 45),
+//   CLO_LAT, CLO_LNG, CLO_RADIO_M (geocerca del CLO para marcar la llegada por GPS; radio por defecto 150 m),
 //   FIREBASE_SERVICE_ACCOUNT (JSON de la cuenta de servicio de Firebase: avisos a la app de Android).
 import webpush from 'web-push';
 import crypto from 'crypto';
@@ -161,6 +163,34 @@ async function avisarVendedores(lista, hoy, soloRuta) {
   return avisos;
 }
 
+// 📍 Llegada por GPS: el celular del vendedor entró a la geocerca del CLO → se marca "Ingreso a CLO (fin de ruta)"
+// solo si ya salió a ruta hace más de 60 min y todavía no tiene ingreso. Después se le prende su reloj al instante.
+async function llegadaGps(token) {
+  const [sub] = await sb(`push_suscripciones?endpoint=eq.${encodeURIComponent(`fcm:${token}`)}&select=ruta`);
+  const ruta = sub?.ruta;
+  if (!ruta) return { ok: false, motivo: 'celular sin ruta registrada' };
+  const h = { apikey: TIEMPOS_KEY, Authorization: `Bearer ${TIEMPOS_KEY}`, 'Content-Type': 'application/json' };
+  const r = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?key=eq.board-activo&select=value`, { headers: h });
+  const [fila] = r.ok ? await r.json() : [];
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+  const v = fila?.value;
+  if (!v || v.fecha !== hoy) return { ok: false, motivo: 'sin tablero de hoy', ruta };
+  const rr = v.rutas?.[ruta];
+  const salio = rr?.areas?.salida_ruta?.ts;
+  if (!salio) return { ok: false, motivo: 'todavía no sale a ruta', ruta };
+  if (Date.now() - salio < 60 * 60000) return { ok: false, motivo: 'salió hace menos de 1 hora', ruta };
+  if (rr.areas.ingreso_clo_fin?.ts) return { ok: false, motivo: 'ya tenía ingreso', ruta };
+  const ts = Date.now();
+  const nuevo = { ...v, rutas: { ...v.rutas, [ruta]: { ...rr, areas: { ...rr.areas, ingreso_clo_fin: { ts, usuario: '📍 GPS' } } } } };
+  const w = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?on_conflict=key`, {
+    method: 'POST', headers: { ...h, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ key: 'board-activo', value: nuevo, updated_at: new Date().toISOString() }]),
+  });
+  if (!w.ok) return { ok: false, motivo: `no se pudo guardar (${w.status})`, ruta };
+  const avisos = await avisarVendedores(enClo(nuevo.rutas, Date.now()), hoy, ruta);
+  return { ok: true, ruta, marcado: ts, avisos };
+}
+
 async function revisarClo() {
   const { hoy, rutas } = await leerTablero();
   if (!rutas) return { avisos: 0, nota: 'sin tablero de hoy' };
@@ -191,7 +221,19 @@ export default async function handler(req, res) {
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
     const accion = body.accion || req.query?.accion;
-    if (accion === 'clave') return res.json({ publicKey: process.env.VAPID_PUBLIC_KEY || null });
+    if (accion === 'clave') {
+      const lat = Number(process.env.CLO_LAT), lng = Number(process.env.CLO_LNG);
+      return res.json({
+        publicKey: process.env.VAPID_PUBLIC_KEY || null,
+        gps: Number.isFinite(lat) && Number.isFinite(lng) && lat && lng ? { lat, lng, radio: Number(process.env.CLO_RADIO_M || 150) } : null,
+      });
+    }
+    if (accion === 'llegada_gps') {
+      // Lo llama la app de Android desde la geocerca (sin sesión): se identifica con su token de avisos registrado
+      const token = String(body.token || '');
+      if (token.length < 20) return res.status(400).json({ error: 'token inválido' });
+      return res.json(await llegadaGps(token));
+    }
     if (accion === 'revisar_clo') {
       if (!esRobot(req)) return res.status(401).json({ error: 'No autorizado' });
       return res.json(await revisarClo());
