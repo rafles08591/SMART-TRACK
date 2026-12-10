@@ -4,6 +4,7 @@
 //   POST {accion:'probar'}                                         (sesión: manda una de prueba a sus celulares)
 //   POST {accion:'aviso_vendedor', ruta}                           (sesión, al marcar Ingreso a CLO): aviso inmediato al vendedor
 //   POST {accion:'llegada_gps', token}                            (app Android, geocerca del CLO): marca Ingreso a CLO solo
+//   POST {accion:'aviso_ruta', ruta, title, body, voz, clave?}     (robot / sin visita): aviso con voz a los vendedores de una ruta
 //   POST {accion:'revisar_clo'}                                    (robot, x-bot-token, cada 3 min): avisa al staff
 //        cuando un vendedor pasa la meta en CLO (desde "Ingreso a CLO (fin de ruta)") y luego cada 30 min.
 // Variables en Vercel: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (mailto:…), META_CLO_MIN (opcional, 45),
@@ -305,6 +306,17 @@ export default async function handler(req, res) {
       const token = String(body.token || '');
       if (token.length < 20) return res.status(400).json({ error: 'token inválido' });
       return res.json(await llegadaGps(token));
+    }
+    if (accion === 'aviso_ruta') {
+      // Aviso con voz de Robotina al celular de los vendedores de una ruta (lo usa Sin visita). Con "clave" no se repite.
+      if (!esRobot(req)) return res.status(401).json({ error: 'No autorizado' });
+      const ruta = String(body.ruta || '').toUpperCase();
+      const subs = await sb(`push_suscripciones?ruta=eq.${encodeURIComponent(ruta)}&select=endpoint,keys`);
+      if (!subs.length) return res.json({ ok: true, enviados: 0, nota: 'la ruta no tiene celular con avisos' });
+      if (body.clave && (await yaEnviado(String(body.clave), 1))) return res.json({ ok: true, enviados: 0, nota: 'ya se había mandado' });
+      const n = await enviar(subs, { title: String(body.title || 'SMART-TRACK'), body: String(body.body || ''), tag: String(body.tag || 'aviso-ruta'), url: '/', fcm: { tipo: 'aviso', voz: String(body.voz || '') } });
+      if (body.clave) await marcarEnviado(String(body.clave), ruta, 1);
+      return res.json({ ok: true, enviados: n });
     }
     if (accion === 'revisar_clo') {
       if (!esRobot(req)) return res.status(401).json({ error: 'No autorizado' });

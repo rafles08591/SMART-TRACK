@@ -61,6 +61,34 @@ function cliente(c) {
 // Cada mensaje lleva "imagen" (URL de /api/sin-visita-tabla) + "caption", y también "texto":
 // el robot manda la imagen y, solo si la imagen falla, manda el texto.
 // urlTabla(ruta) → URL firmada de la tabla, o null para mandar solo texto.
+const azar = (l) => l[Math.floor(Math.random() * l.length)];
+async function avisosConVoz({ base, tipo, hasta, rutas, vendedores }) {
+  const token = process.env.BOT_TOKEN || '';
+  if (!token) return;
+  const envios = [];
+  for (const [ruta, lista] of Object.entries(rutas)) {
+    const n = lista.length;
+    const quien = vendedores[ruta]?.nombre ? primerNombre(vendedores[ruta].nombre, ruta) : 'campeón';
+    let a = null;
+    if (tipo === 'objetivo' && n) {
+      a = { title: `🎯 Hoy tu ruta tiene ${n} clientes`, body: 'Tu lista te llegó por WhatsApp. ¡A visitarlos todos!', clave: `${hasta}|${ruta}|sv-objetivo`,
+        voz: azar([`Buenos días, ${quien}. Hoy tu ruta tiene ${n} clientes. ¡Vamos a visitarlos todos!`, `${quien}, hoy son ${n} clientes en tu ruta. ¡A darle con todo, campeón!`]) };
+    } else if (tipo === 'dia' && n) {
+      a = { title: `📍 Te faltan ${n} cliente${n === 1 ? '' : 's'} por visitar`, body: 'Revisa tu lista en WhatsApp o en SMART-TRACK → Sin visita.',
+        voz: azar([`${quien}, te faltan ${n} clientes por visitar hoy. ¡Todavía hay tiempo, vamos por ellos!`, `Quedan ${n} clientes de tu ruta de hoy. ¡Tú puedes con todos, campeón!`, `Ánimo, ${quien}. Solo faltan ${n} clientes. ¡Cada visita cuenta!`]) };
+    } else if (tipo === 'dia' && !n) {
+      a = { title: '✅ ¡Visitaste a todos tus clientes de hoy!', body: 'Excelente trabajo.', clave: `${hasta}|${ruta}|sv-completo`,
+        voz: `¡Excelente, ${quien}! Ya visitaste a todos tus clientes de hoy. ¡Eres un campeón!` };
+    } else if (tipo === 'semana' && n) {
+      a = { title: `📍 ${n} clientes sin visita esta semana`, body: 'Revisa tu lista en WhatsApp o en SMART-TRACK → Sin visita.',
+        voz: `${quien}, esta semana te quedan ${n} clientes sin ninguna visita. ¡Vamos a cerrar la semana completa!` };
+    }
+    if (!a) continue;
+    envios.push(fetch(`${base}/api/push`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-bot-token': token }, body: JSON.stringify({ accion: 'aviso_ruta', ruta, tag: 'sin-visita', ...a }) }).catch(() => null));
+  }
+  await Promise.all(envios);
+}
+
 async function armarMensajes({ tipo, desde, hasta, rutas, errores, vendedores, urlTabla, objetivos = {} }) {
   if (tipo === 'objetivo') return armarObjetivo({ hasta, rutas, vendedores, urlTabla });
   const codigos = [...new Set([...Object.keys(rutas), ...Object.keys(errores)])];
@@ -244,5 +272,7 @@ export default async function handler(req) {
   const objetivos = tipo === 'dia' ? await objetivosDe(hasta) : {};
   const mensajes = await armarMensajes({ tipo, desde, hasta, rutas, errores, vendedores, urlTabla, objetivos });
   await guardarEstado('sin_visita_envio', { marca, en: ahora });
+  // 🗣️ Además, aviso al celular del vendedor con la voz de Robotina (suena aunque tenga la app cerrada)
+  await avisosConVoz({ base, tipo, hasta, rutas, vendedores }).catch(() => {});
   return json({ ok: true, guardadas: filas.length, mensajes });
 }
