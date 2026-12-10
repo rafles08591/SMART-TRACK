@@ -25,6 +25,11 @@ export const PERMISOS_NATIVOS = [
   { k: "pantallaCompleta", nombre: "Pantalla completa con el celular bloqueado" },
   { k: "bateria", nombre: "Sin ahorro de batería (para que Android no la cierre)" },
 ];
+// 📍 Solo vendedores: la geocerca del CLO marca la llegada sola
+export const PERMISOS_GPS = [
+  { k: "ubicacion", nombre: "Ubicación (para marcar tu llegada al CLO)" },
+  { k: "ubicacionSiempre", nombre: "Ubicación \"Permitir todo el tiempo\" (en Permisos → Ubicación)" },
+];
 export async function pedirPermisoNativo(cual) { const N = appNativa(); if (N) await N.pedirPermiso({ cual }); }
 export function iniciarRelojNativo(llegada, ruta) { const N = appNativa(); if (N && llegada) N.iniciarReloj({ llegada, ruta }).catch(() => {}); }
 export function detenerRelojNativo() { const N = appNativa(); if (N) N.detenerReloj().catch(() => {}); }
@@ -44,15 +49,15 @@ async function api(body) {
   return j;
 }
 
-export async function estadoPush() {
+export async function estadoPush({ gps = false } = {}) {
   const N = appNativa();
   if (N) {
     const e = await N.estado();
-    const faltan = PERMISOS_NATIVOS.filter((p) => !e[p.k]);
+    const faltan = [...PERMISOS_NATIVOS, ...(gps ? PERMISOS_GPS : [])].filter((p) => !e[p.k]);
     let token = null;
     try { token = (await N.token()).token; } catch { /* sin Firebase */ }
     const registrado = !!token && localStorage.getItem("st_fcm_registrado") === token;
-    return { soportado: true, nativo: true, faltan, permiso: e.notificaciones ? "granted" : "default", activo: registrado && !faltan.length, endpoint: token ? `fcm:${token}` : null, registrado };
+    return { soportado: true, nativo: true, faltan, gpsActivo: !!e.gpsActivo, permiso: e.notificaciones ? "granted" : "default", activo: registrado && !faltan.length, endpoint: token ? `fcm:${token}` : null, registrado };
   }
   if (!pushSoportado()) return { soportado: false };
   const reg = await navigator.serviceWorker.getRegistration();
@@ -96,3 +101,15 @@ export async function desactivarPush() {
 
 // Al marcar "Ingreso a CLO" en Tiempos: avisa al celular del vendedor (no bloquea si falla)
 export function avisarVendedorClo(ruta) { return api({ accion: "aviso_vendedor", ruta }).catch(() => null); }
+
+// 📍 Registra la geocerca del CLO en el celular del vendedor (coordenadas desde Vercel: CLO_LAT / CLO_LNG / CLO_RADIO_M)
+export async function configurarGpsNativo() {
+  const N = appNativa();
+  if (!N) return null;
+  try {
+    const { token } = await N.token();
+    const r = await fetch("/api/push?accion=clave").then((x) => x.json());
+    if (!r.gps) return { ok: false, motivo: "falta configurar la ubicación del CLO" };
+    return await N.configurarGps({ ...r.gps, token, url: window.location.origin });
+  } catch (e) { return { ok: false, motivo: e.message }; }
+}
