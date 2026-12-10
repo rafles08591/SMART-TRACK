@@ -207,7 +207,7 @@ const FILTROS = [
 ];
 
 // 🟢 Tablero en vivo: una tarjeta por ruta con su avance, reloj y el botón de la SIGUIENTE acción
-function TableroVivo({ rutas, rutasHoy, now, accionesDisponibles, esRutaSuplente, registrar, registrando, kmSalida, setKmSalida, paquetesSalida, setPaquetesSalida, filtro, setFiltro, onMas }) {
+function TableroVivo({ rutas, rutasHoy, now, accionesDisponibles, esRutaSuplente, registrar, registrando, kmSalida, setKmSalida, paquetesSalida, setPaquetesSalida, filtro, setFiltro, onMas, erpKm = null, setErpKm = () => {}, mandarKmAlErp = () => {} }) {
   const [confirmar, setConfirmar] = useState(null);     // "ruta|accion" esperando el 2º toque
   const [capturaKm, setCapturaKm] = useState(null);     // ruta que está capturando km/paquetes
   useEffect(() => { if (!confirmar) return undefined; const t = setTimeout(() => setConfirmar(null), 3500); return () => clearTimeout(t); }, [confirmar]);
@@ -309,6 +309,27 @@ function TableroVivo({ rutas, rutasHoy, now, accionesDisponibles, esRutaSuplente
                 </div>
               )}
 
+              {erpKm?.ruta === ruta && (
+                <div style={{
+                  marginTop: 12, padding: "10px 12px", borderRadius: 12, fontSize: 12.5, lineHeight: 1.35,
+                  background: erpKm.estado === "ok" ? "#0f2a20" : erpKm.estado === "enviando" ? "#141b2c" : erpKm.estado === "aviso" ? "#2a2210" : "#3a1414",
+                  border: `1px solid ${erpKm.estado === "ok" ? "#3DDC97" : erpKm.estado === "enviando" ? "#334155" : erpKm.estado === "aviso" ? "#F5B841" : "#FF6B6B"}`,
+                  color: erpKm.estado === "ok" ? "#3DDC97" : erpKm.estado === "enviando" ? "#9AA7BD" : erpKm.estado === "aviso" ? "#F5B841" : "#FF8A8A",
+                }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                    <span style={{ flex: 1 }}>{erpKm.estado === "enviando" ? "⏳ " : erpKm.estado === "ok" ? "" : "⚠️ KM: "}{erpKm.texto}</span>
+                    {erpKm.estado !== "enviando" && <button onClick={() => setErpKm(null)} title="Cerrar" style={{ background: "transparent", border: "none", color: "inherit", fontSize: 15, cursor: "pointer", padding: 0 }}>✕</button>}
+                  </div>
+                  {erpKm.estado !== "ok" && erpKm.estado !== "enviando" && (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                      <button className="btn-ghost" style={{ fontSize: 12, padding: "5px 10px" }} onClick={() => onMas(ruta, "km|standalone")}>✏️ Corregir km</button>
+                      {erpKm.puedeForzar && <button className="btn-ghost" style={{ fontSize: 12, padding: "5px 10px" }} onClick={() => mandarKmAlErp(erpKm.ruta, erpKm.km, true)}>Sí, mandarlo al ERP</button>}
+                      {erpKm.reintentar && <button className="btn-ghost" style={{ fontSize: 12, padding: "5px 10px" }} onClick={() => mandarKmAlErp(erpKm.ruta, erpKm.km)}>Reintentar</button>}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
                 {sig ? (
                   <button onClick={() => tocar(ruta, sig)} disabled={registrando} style={{
@@ -372,10 +393,10 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
     if (!String(kmValor || "").trim()) return;
     const unidadId = data?.asignacionesUnidades?.[ruta];
     const placas = (data?.unidadesFlota || []).find((u) => u.id === unidadId)?.placas;
-    setErpKm({ estado: "enviando", texto: `Mandando el km de ${ruta} al ERP…` });
+    setErpKm({ estado: "enviando", texto: `Mandando el km de ${ruta} al ERP…`, ruta });
     const r = await enviarKmErp(placas || { ruta }, kmValor, forzar);
-    if (r?.ok && r.enviado) setErpKm({ estado: "ok", texto: `🏢 ${ruta}: ${Number(kmValor).toLocaleString("es-MX")} km también quedó en el ERP${r.placas ? ` (${r.placas})` : ""}.` });
-    else if (r?.ok) setErpKm({ estado: "ok", texto: `🏢 ${ruta}: ${r.mensaje || "el ERP ya tenía ese km."}` });
+    if (r?.ok && r.enviado) setErpKm({ estado: "ok", texto: `🏢 ${ruta}: ${Number(kmValor).toLocaleString("es-MX")} km también quedó en el ERP${r.placas ? ` (${r.placas})` : ""}.`, ruta });
+    else if (r?.ok) setErpKm({ estado: "ok", texto: `🏢 ${ruta}: ${r.mensaje || "el ERP ya tenía ese km."}`, ruta });
     else setErpKm({ estado: r?.motivo === "mayor_600" ? "aviso" : "error", texto: `${ruta}: ${r?.mensaje || "No se pudo mandar al ERP."}`, ruta, km: kmValor, puedeForzar: r?.motivo === "mayor_600", reintentar: r?.motivo === "error" });
   };
   const [paquetesSalida, setPaquetesSalida] = useState(""); // va al Kardex de rutas y equipamiento
@@ -818,7 +839,8 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
           esRutaSuplente={esRutaSuplente} registrar={registrarAccionSeleccionada} registrando={registrando}
           kmSalida={kmSalida} setKmSalida={setKmSalida} paquetesSalida={paquetesSalida} setPaquetesSalida={setPaquetesSalida}
           filtro={filtro} setFiltro={setFiltro}
-          onMas={(ruta) => { setSelectedRuta(ruta); setMasAcciones(true); setTimeout(() => document.getElementById("tiempos-mas")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }}
+          erpKm={erpKm} setErpKm={setErpKm} mandarKmAlErp={mandarKmAlErp}
+          onMas={(ruta, accion) => { setSelectedRuta(ruta); if (accion) setSelectedAccion(accion); setMasAcciones(true); setTimeout(() => document.getElementById("tiempos-mas")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }}
         />
       )}
 
