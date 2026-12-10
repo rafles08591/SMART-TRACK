@@ -33,6 +33,9 @@ public class SmartNativoPlugin extends Plugin {
         r.put("pantallaCompleta", fs);
         PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
         r.put("bateria", Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(c.getPackageName()));
+        r.put("ubicacion", ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_FINE_LOCATION) == 0);
+        r.put("ubicacionSiempre", GeoClo.tienePermisos(c));
+        r.put("gpsActivo", RelojEstado.prefs(c).getBoolean("gps_ok", false));
         r.put("ruta", RelojEstado.ruta(c));
         r.put("relojActivo", RelojEstado.activo(c));
         r.put("version", BuildConfig.VERSION_NAME);
@@ -76,6 +79,17 @@ public class SmartNativoPlugin extends Plugin {
                 case "pantallaCompleta":
                     if (Build.VERSION.SDK_INT >= 34) abrir(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + pkg)));
                     break;
+                case "ubicacion":
+                    ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, 4802);
+                    break;
+                case "ubicacionSiempre":
+                    if (Build.VERSION.SDK_INT == 29) {
+                        ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.ACCESS_BACKGROUND_LOCATION }, 4803);
+                    } else {
+                        // Android 11+: hay que elegir "Permitir todo el tiempo" en los ajustes de la app
+                        abrir(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
+                    }
+                    break;
                 case "bateria":
                     abrir(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg)));
                     break;
@@ -101,6 +115,27 @@ public class SmartNativoPlugin extends Plugin {
         String ruta = call.getString("ruta", "");
         RelojEstado.prefs(getContext()).edit().putString("ruta", ruta == null ? "" : ruta.toUpperCase()).apply();
         call.resolve();
+    }
+
+    /** 📍 Guarda la geocerca del CLO y el token, y la registra. */
+    @PluginMethod
+    public void configurarGps(PluginCall call) {
+        Double lat = call.getDouble("lat"), lng = call.getDouble("lng");
+        Float radio = call.getFloat("radio", 150f);
+        if (lat == null || lng == null) { call.reject("Faltan las coordenadas del CLO"); return; }
+        RelojEstado.prefs(getContext()).edit()
+            .putLong("gps_lat", Double.doubleToRawLongBits(lat))
+            .putLong("gps_lng", Double.doubleToRawLongBits(lng))
+            .putFloat("gps_radio", radio == null ? 150f : radio)
+            .putString("fcm_token", call.getString("token", ""))
+            .putString("api_url", call.getString("url", "https://smart-track-orpin.vercel.app"))
+            .apply();
+        String motivo = GeoClo.registrar(getContext());
+        RelojEstado.prefs(getContext()).edit().putBoolean("gps_ok", motivo == null).apply();
+        JSObject r = new JSObject();
+        r.put("ok", motivo == null);
+        if (motivo != null) r.put("motivo", motivo);
+        call.resolve(r);
     }
 
     /** Lo llama la web cuando ve que ya entró a CLO (por si el aviso de Firebase no llegó). */
