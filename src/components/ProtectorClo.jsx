@@ -47,7 +47,7 @@ export default function ProtectorClo() {
   const [rutas, setRutas] = useState({});
   const [ahora, setAhora] = useState(Date.now());
   const [visible, setVisible] = useState(false);
-  const [enterados, setEnterados] = useState(() => { try { return JSON.parse(sessionStorage.getItem("clo_enterados") || "{}"); } catch { return {}; } });
+  const [enterados, setEnterados] = useState(() => { try { return JSON.parse(localStorage.getItem("clo_enterados") || "{}"); } catch { return {}; } });
   const ultimoToque = useRef(Date.now());
 
   // Datos del tablero de Tiempos
@@ -99,29 +99,35 @@ export default function ProtectorClo() {
     if (alarmas.length && Date.now() - ultimaAlarma.current > 20000) { ultimaAlarma.current = Date.now(); pitar(); }
   }, [ahora, alarmas.length]);
 
-  const enterado = (x) => {
-    const n = { ...enterados, [`${x.ruta}|${x.llegada}`]: true };
+  const guardarEnterados = (n) => {
     setEnterados(n);
-    try { sessionStorage.setItem("clo_enterados", JSON.stringify(n)); } catch { /* */ }
+    try { localStorage.setItem("clo_enterados", JSON.stringify(n)); } catch { /* */ }
+  };
+  const enterado = (x) => guardarEnterados({ ...enterados, [`${x.ruta}|${x.llegada}`]: true });
+  // 🔇 Silenciar todo: marca "Enterado" a todas las rutas que están sonando
+  const silenciarTodo = () => {
+    const n = { ...enterados };
+    alarmas.forEach((x) => { n[`${x.ruta}|${x.llegada}`] = true; });
+    guardarEnterados(n);
   };
 
   if (!enClo.length) return null;
 
   if (!visible) {
     return (
-      <button onClick={() => setVisible(true)} title="Vendedores en CLO" style={{
+      <button onClick={() => { silenciarTodo(); setVisible(true); }} title="Vendedores en CLO (al tocar se silencia la alarma)" style={{
         position: "fixed", right: 14, bottom: 18, zIndex: 9000, borderRadius: 30, padding: "10px 16px", fontWeight: 800, fontSize: 14,
         background: alarmas.length ? "#7f1d1d" : "#0b1220", color: "#fff", border: `2px solid ${alarmas.length ? "#ef4444" : "#a78bfa"}`,
         boxShadow: `0 0 16px -4px ${alarmas.length ? "#ef4444" : "#a78bfa"}`, animation: alarmas.length ? "cloAlarma 0.8s ease-in-out infinite" : undefined,
       }}>
-        ⏱️ {enClo.length} en CLO{alarmas.length ? ` · 🚨 ${alarmas.length}` : ""}
+        ⏱️ {enClo.length} en CLO{alarmas.length ? ` · 🔇 Silenciar` : ""}
         <style>{`@keyframes cloAlarma{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}`}</style>
       </button>
     );
   }
 
   return (
-    <div onClick={() => setVisible(false)} style={{
+    <div onClick={() => { silenciarTodo(); setVisible(false); }} style={{
       position: "fixed", inset: 0, zIndex: 9500, overflowY: "auto", padding: "26px 18px", color: "#E8EDF5",
       background: alarmas.length
         ? "radial-gradient(circle at 50% 0%, #7f1d1d 0%, transparent 60%), linear-gradient(160deg, #0b1650 0%, #1e0b3b 60%, #0b1220 100%)"
@@ -163,7 +169,7 @@ export default function ProtectorClo() {
           );
         })}
       </div>
-      <div style={{ textAlign: "center", marginTop: 18, fontSize: 12.5, color: "#64748b" }}>Toca en cualquier parte para volver</div>
+      <div style={{ textAlign: "center", marginTop: 18, fontSize: 12.5, color: "#64748b" }}>Toca en cualquier parte para silenciar y volver</div>
     </div>
   );
 }

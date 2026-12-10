@@ -2,13 +2,15 @@
 // 🔔 Tarjeta para que el vendedor active los avisos de CLO en su celular (llegan aunque la app esté cerrada).
 // En la app de Android también pide los permisos de la burbuja y la pantalla completa. Desaparece al quedar todo listo.
 import React, { useEffect, useState } from "react";
-import { estadoPush, activarPush, probarPush } from "../push";
+import { estadoPush, activarPush, probarPush, configurarGpsNativo } from "../push";
 import PermisosNativos from "./PermisosNativos";
 
 export default function AvisosVendedor({ ruta, nombre }) {
   const [st, setSt] = useState(null);
   const [msg, setMsg] = useState("");
-  const leer = () => estadoPush().then(setSt).catch(() => setSt({ soportado: false }));
+  const leer = () => estadoPush({ gps: true }).then(setSt).catch(() => setSt({ soportado: false }));
+  // 📍 Con todo activado, cada vez que abre la app se (re)registra la geocerca del CLO
+  useEffect(() => { if (st?.nativo && st.activo) configurarGpsNativo(); }, [st?.nativo, st?.activo]);
   useEffect(() => {
     leer();
     // al regresar de los ajustes de Android se vuelve a revisar
@@ -22,6 +24,7 @@ export default function AvisosVendedor({ ruta, nombre }) {
     try {
       const endpoint = await activarPush({ quien: nombre, puesto: "vendedor", ruta });
       await probarPush(endpoint).catch(() => {});
+      await configurarGpsNativo();
       setMsg("✅ Listo. Te llegó una notificación de prueba.");
     } catch (e) { setMsg(`⚠️ ${e.message}`); }
     leer();
@@ -32,7 +35,7 @@ export default function AvisosVendedor({ ruta, nombre }) {
       <div style={{ fontWeight: 800, fontSize: 15 }}>⏱️ Activa tu reloj de CLO</div>
       <div style={{ fontSize: 13, opacity: 0.9, margin: "4px 0 10px" }}>
         {st.nativo
-          ? "Cuando te den ingreso al CLO se te prende el reloj en pantalla y una burbuja con tu tiempo, aunque tengas la app cerrada."
+          ? "Al llegar al CLO se marca tu ingreso solo (GPS) y se te prende el reloj en pantalla y una burbuja con tu tiempo, aunque tengas la app cerrada."
           : "Cuando te den ingreso al CLO te llega un aviso al celular con tu tiempo, aunque tengas la app cerrada."}
       </div>
       {st.nativo ? (
