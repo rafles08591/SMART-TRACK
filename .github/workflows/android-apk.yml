@@ -1,0 +1,88 @@
+# 📱 Compila el APK de SMART-TRACK para Android.
+# Corre solo cuando cambia algo en android-app/ o a mano (Actions → "APK Android" → Run workflow).
+# Deja el APK en Releases (liga fija para mandar a los vendedores) y como artefacto de la corrida.
+name: APK Android
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "android-app/**"
+      - ".github/workflows/android-apk.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Instalar Capacitor y preparar Android
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Firebase (google-services.json desde Secrets)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "Firebase configurado"
+          else
+            echo "::warning::Falta el Secret GOOGLE_SERVICES_JSON: el APK no recibirá avisos con la app cerrada."
+          fi
+
+      - name: Llave de firma (desde Secrets)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/app/smarttrack.jks
+          else
+            echo "::warning::Falta el Secret ANDROID_KEYSTORE_B64: se firma con llave de prueba (no se podrá actualizar encima después)."
+          fi
+
+      - name: Compilar APK
+        working-directory: android-app/android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: smarttrack
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          mkdir -p ../salida
+          cp app/build/outputs/apk/release/app-release.apk ../salida/SMART-TRACK.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SMART-TRACK-${{ github.run_number }}
+          path: android-app/salida/SMART-TRACK.apk
+
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: SMART-TRACK Android v1.${{ github.run_number }}
+          make_latest: true
+          files: android-app/salida/SMART-TRACK.apk
+          body: |
+            APK de SMART-TRACK para Android (versión 1.${{ github.run_number }}).
+            Liga fija a la última versión: https://github.com/${{ github.repository }}/releases/latest/download/SMART-TRACK.apk
