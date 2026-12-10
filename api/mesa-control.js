@@ -19,7 +19,8 @@
 //
 // Variables en Vercel: ERP_USUARIO / ERP_CONTRASENA (las mismas del km), EVOLUTION_URL / EVOLUTION_APIKEY / EVOLUTION_INSTANCE.
 
-import { autorizado, claveRuta, configBot, listaContactos, filasDeFecha, numeroEnvio, primerNombre, destino } from './_wa-lib.js';
+import { autorizado, claveRuta, configBot, listaContactos, filasDeFecha, numeroEnvio, primerNombre, destino, firmar } from './_wa-lib.js';
+import { aBase64Url } from './_tabla-lib.js';
 import { CLO, erp, loginErp, unidadesErp } from './_erp-lib.js';
 
 export const config = { runtime: 'edge' };
@@ -572,6 +573,37 @@ async function enviarTexto(numero, texto, reales = {}) {
   return { ok: r.ok, numero: num, error: r.ok ? undefined : (await r.text()).slice(0, 150) };
 }
 
+// 🖼️ Tarjeta (imagen) de la mesa de control: la calificación y los 11 puntos que se suben al ERP
+async function urlTarjeta({ ruta, fecha, empleado, cal }) {
+  const m = cal.metricas || {};
+  const estadoCal = cal.cumplidos >= 9 ? 'ok' : cal.cumplidos >= 7 ? 'medio' : 'mal';
+  const tabla = {
+    pildora: 'MESA CONTROL', titulo: `Mesa de control · ${ruta}`, subtitulo: `${empleado || ruta} · ${fechaLarga(fecha)}`,
+    kpis: [
+      { etiqueta: 'Calificación', valor: `${cal.cumplidos} de ${cal.total}`, nota: 'puntos cumplidos', estado: estadoCal },
+      { etiqueta: 'Volumen', valor: m.pct_volumen != null && Number.isFinite(m.pct_volumen) ? `${Math.round(m.pct_volumen)}%` : '—', nota: m.objetivo ? 'del objetivo del día' : 'sin objetivo', estado: m.pct_volumen == null || !Number.isFinite(m.pct_volumen) ? 'neutro' : m.pct_volumen >= 100 ? 'ok' : m.pct_volumen >= 90 ? 'medio' : 'mal' },
+    ],
+    encabezado: 'Indicadores que se suben al ERP', colIzq: 'Cumple', columna: 'Resultado',
+    filas: cal.criterios.map((x) => ({ ruta: x.ok ? 'SÍ' : 'NO', nombre: ETIQUETA[x.clave] || x.nombre, valor: x.valor || (x.ok ? 'ok' : '—'), estado: x.ok ? 'ok' : 'mal' })),
+    pie: 'Guardada en el ERP · detalle en SMART-TRACK → Mesa de control',
+  };
+  const d = aBase64Url(tabla);
+  const base = (process.env.PUBLIC_BASE_URL || 'https://smart-track-orpin.vercel.app').replace(/\/+$/, '');
+  return `${base}/api/robotina-tabla?d=${d}&s=${await firmar('TABLA', d)}`;
+}
+
+async function enviarImagen(numero, url, caption, reales = {}) {
+  const { base, key, inst } = evo();
+  if (!base || !key || !url) return { ok: false };
+  const esGrupo = String(numero).includes('@');
+  const d = String(numero).replace(/\D/g, '').slice(-10);
+  const num = esGrupo ? numero : reales[d];
+  if (!num) return { ok: false };
+  const r = await fetch(`${base}/message/sendMedia/${inst}`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ number: num, mediatype: 'image', mimetype: 'image/png', fileName: 'mesa_control.png', caption, media: url }) }).catch(() => null);
+  return { ok: !!r?.ok };
+}
+
 function mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor, nombreVendedor }) {
   const si = cal.criterios.filter((x) => x.ok);
   const no = cal.criterios.filter((x) => !x.ok);
@@ -616,15 +648,18 @@ async function mandarRetro({ ruta, fecha, empleado, cal, cfg, cfgBot }) {
   const ids = Array.isArray(cfg.destinatarios) ? cfg.destinatarios.map(String) : [];
   const equipo = lista.filter((c) => c.activo && c.tipo !== 'vendedor' && (ids.length ? ids.includes(String(c.id)) : c.tipo === 'equipo' && c.riesgo));
   const reales = await numerosReales([vend && numeroEnvio(vend.telefono), ...equipo.map(destino)]);
+  const img = await urlTarjeta({ ruta, fecha, empleado, cal }).catch(() => null);
   const envios = [];
   if (vend) {
     const r = await enviarTexto(numeroEnvio(vend.telefono), mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor: true, nombreVendedor: primerNombre(vend.nombre || empleado, ruta) }), reales);
+    if (r.ok && img) { await new Promise((res) => setTimeout(res, 1200)); await enviarImagen(numeroEnvio(vend.telefono), img, `🧭 Tu tarjeta de mesa de control · ${ruta}`, reales); }
     envios.push({ a: vend.nombre || ruta, tipo: 'vendedor', ok: r.ok, error: r.error });
   } else envios.push({ a: ruta, tipo: 'vendedor', ok: false, error: 'la ruta no tiene WhatsApp en Contactos' });
   const texto = mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor: false });
   for (const c of equipo) {
     await new Promise((res) => setTimeout(res, 1200));
     const r = await enviarTexto(destino(c), texto, reales);
+    if (r.ok && img) { await new Promise((res) => setTimeout(res, 1200)); await enviarImagen(destino(c), img, `🧭 Tarjeta de mesa de control · ${ruta}`, reales); }
     envios.push({ a: c.nombre || c.grupo, tipo: c.tipo, ok: r.ok, error: r.error });
   }
   return envios;

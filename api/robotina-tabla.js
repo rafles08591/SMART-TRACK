@@ -78,7 +78,7 @@ function tarjeta(t) {
     h('div', { flexDirection: 'column', marginTop: 26, padding: '24px 28px', borderRadius: 28, background: C.panel, border: `2px solid ${C.borde}` },
       h('div', { fontSize: 23, color: C.gris, letterSpacing: 3, height: 40, ...UNA_LINEA }, corta(t.encabezado || 'POR RUTA', 50).toUpperCase()),
       h('div', { height: 44, alignItems: 'center', fontSize: 20, color: C.gris, letterSpacing: 2, borderBottom: `2px solid ${C.borde}` },
-        h('div', { width: 280 }, 'RUTA'),
+        h('div', { width: 280 }, (t.colIzq || 'RUTA').toUpperCase()),
         h('div', { flex: 1 }, conPct ? (t.barra || '% META').toUpperCase() : ''),
         h('div', { width: 300, justifyContent: 'flex-end' }, corta(t.columna || 'VALOR', 18).toUpperCase()),
       ),
