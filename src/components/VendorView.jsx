@@ -19,6 +19,7 @@ import TopBar from "./TopBar";
 import DiaKpis from "./DiaKpis";
 import RelojClo from "./RelojClo";
 import AvisosVendedor from "./AvisosVendedor";
+import RobotinaMotiva from "./RobotinaMotiva";
 import MesaControlView from "./MesaControlView";
 import CuponeraView from "./CuponeraView";
 import RallyOtcView from "./RallyOtcView";
@@ -141,6 +142,7 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
     <div className="contenedor-app" style={{ maxWidth: 760, margin: "0 auto", padding: "24px 18px 60px", position: "relative", zIndex: 0 }}>
       <FondoDeFondo url={fondoUrl} />
       <RelojClo rutaCodigo={rutaCodigo} />
+      <RobotinaMotiva vendedor={vendedor} nombre={nombre} ruta={rutaCodigo} />
       <TopBar
         title={vendedor.name}
         subtitle={`${nombre ? nombre + " · " : ""}Periodo ${periodo.inicio} → ${periodo.fin} · ${restantes} días hábiles restantes (Lun-Sáb)`}
