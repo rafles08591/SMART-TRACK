@@ -17,6 +17,7 @@ import { usePedidosOtcNuevos } from "./avisoPedidosOtc";
 import SwipeBackScreen from "./SwipeBackScreen";
 import TopBar from "./TopBar";
 import DiaKpis from "./DiaKpis";
+import RelojClo from "./RelojClo";
 import MesaControlView from "./MesaControlView";
 import CuponeraView from "./CuponeraView";
 import RallyOtcView from "./RallyOtcView";
@@ -138,6 +139,7 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
   return (
     <div className="contenedor-app" style={{ maxWidth: 760, margin: "0 auto", padding: "24px 18px 60px", position: "relative", zIndex: 0 }}>
       <FondoDeFondo url={fondoUrl} />
+      <RelojClo rutaCodigo={rutaCodigo} />
       <TopBar
         title={vendedor.name}
         subtitle={`${nombre ? nombre + " · " : ""}Periodo ${periodo.inicio} → ${periodo.fin} · ${restantes} días hábiles restantes (Lun-Sáb)`}
