@@ -4,6 +4,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
 import android.os.Build;
 
 /** Estado compartido del reloj de CLO (lo guarda el servicio y lo leen la burbuja y la pantalla completa). */
@@ -11,6 +13,7 @@ public final class RelojEstado {
     public static final String PREFS = "smart_nativo";
     public static final String CANAL_RELOJ = "reloj_clo";
     public static final String CANAL_AVISOS = "avisos";
+    public static final String CANAL_ALARMA = "alarma_intensa";
     public static final int META_MIN_DEFAULT = 45;
 
     private RelojEstado() {}
@@ -48,5 +51,14 @@ public final class RelojEstado {
         avisos.enableVibration(true);
         avisos.setVibrationPattern(new long[] { 0, 300, 150, 300, 150, 300 });
         nm.createNotificationChannel(avisos);
+        // 🚨 Alarma intensa: suena con el tono de ALARMA del celular (aunque esté en vibrar no se silencia igual)
+        NotificationChannel alarma = new NotificationChannel(CANAL_ALARMA, "Alarmas urgentes de CLO", NotificationManager.IMPORTANCE_HIGH);
+        alarma.setDescription("Vendedor con 1 hora o más sin salir a ruta");
+        alarma.enableVibration(true);
+        alarma.setVibrationPattern(new long[] { 0, 800, 200, 800, 200, 800, 200, 800 });
+        alarma.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+            new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+        alarma.setBypassDnd(true);
+        nm.createNotificationChannel(alarma);
     }
 }

@@ -35,7 +35,8 @@ public class MensajesFcm extends FirebaseMessagingService {
         if (titulo == null || titulo.isEmpty()) return;
         Intent abrir = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 1, abrir, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        NotificationCompat.Builder b = new NotificationCompat.Builder(this, RelojEstado.CANAL_AVISOS)
+        boolean intensa = "1".equals(d.get("intensa"));
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, intensa ? RelojEstado.CANAL_ALARMA : RelojEstado.CANAL_AVISOS)
             .setSmallIcon(R.drawable.ic_stat_reloj)
             .setContentTitle(titulo)
             .setContentText(d.get("body"))
@@ -44,8 +45,11 @@ public class MensajesFcm extends FirebaseMessagingService {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setContentIntent(pi);
+        if (intensa) b.setFullScreenIntent(pi, true).setOngoing(false);
         String tag = d.get("tag");
-        try { NotificationManagerCompat.from(this).notify(tag != null ? tag : "aviso", 7, b.build()); } catch (SecurityException ignored) {}
+        android.app.Notification n = b.build();
+        if (intensa) n.flags |= android.app.Notification.FLAG_INSISTENT; // el sonido se repite hasta que la toquen
+        try { NotificationManagerCompat.from(this).notify(tag != null ? tag : "aviso", 7, n); } catch (SecurityException ignored) {}
     }
 
     @Override
