@@ -6,7 +6,7 @@ export default function TopBar({ title, subtitle, onLogout, onRefresh, refrescan
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8, gap: 8 }}>
       <div>
-        <h1 className="display" style={{ fontSize: 24, margin: 0 }}>{title}</h1>
+        <h1 className="display" style={{ fontSize: 24, margin: 0, color: "#F8FAFC", textShadow: "0 0 12px rgba(56,189,248,.35)" }}>{title}</h1>
         <div style={{ fontSize: 12, color: "#9AA7BD" }}>{subtitle}</div>
       </div>
       <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
