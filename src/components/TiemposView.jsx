@@ -173,6 +173,171 @@ function esRutaSuplente(ruta) {
   return ruta === "SUPLENTE-1" || ruta === "SUPLENTE-2";
 }
 
+function etiquetaAccion(v) {
+  const [k, modo] = String(v || "").split("|");
+  const a = AREAS.find((x) => x.key === k);
+  if (!a) return "registrado";
+  if (a.tipo === "instante") return a.nombre;
+  return `${modo === "entrada" ? "Entrada a" : "Salida de"} ${a.nombre}`;
+}
+
+// En qué va cada ruta (para el color, el reloj grande y el filtro)
+function etapaDe(r, now) {
+  const A = r.areas;
+  const desde = (ts) => (ts ? now - ts : null);
+  if (A.salida_clo_final.ts) return { k: "fin", txt: "Terminó", color: "#3DDC97", icon: "✅", ms: A.ingreso_clo_fin.ts ? A.salida_clo_final.ts - A.ingreso_clo_fin.ts : null, fijo: true, sub: "tiempo de cierre en CLO" };
+  if (A.almacen.entrada && !A.almacen.salida) return { k: "cierre", txt: "En almacén", color: "#22c55e", icon: "📦", ms: desde(A.almacen.entrada), clo: desde(A.ingreso_clo_fin.ts) };
+  if (A.liquidacion.entrada && !A.liquidacion.salida) return { k: "cierre", txt: "Liquidando", color: "#818cf8", icon: "🧾", ms: desde(A.liquidacion.entrada), clo: desde(A.ingreso_clo_fin.ts) };
+  if (A.liquidacion.salida) return { k: "cierre", txt: "Por salir de CLO", color: "#f87171", icon: "🚪", ms: desde(A.liquidacion.salida), clo: desde(A.ingreso_clo_fin.ts) };
+  if (A.ingreso_clo_fin.ts) return { k: "cierre", txt: "Esperando liquidación", color: "#a78bfa", icon: "🕐", ms: desde(A.ingreso_clo_fin.ts), clo: desde(A.ingreso_clo_fin.ts) };
+  if (A.salida_ruta.ts) return { k: "ruta", txt: "En ruta", color: "#38bdf8", icon: "🚚", ms: desde(A.salida_ruta.ts), sub: "en ruta" };
+  if (A.ingreso_clo.ts) return { k: "manana", txt: "En CLO (preparando)", color: "#f59e0b", icon: "🏁", ms: desde(A.ingreso_clo.ts), sub: "en CLO antes de salir" };
+  return { k: "nada", txt: "Sin registrar hoy", color: "#64748b", icon: "⏸️", ms: null };
+}
+
+const META_CLO_MIN = 45;
+const FILTROS = [
+  { k: "todas", txt: "Todas" },
+  { k: "manana", txt: "🏁 Preparando" },
+  { k: "ruta", txt: "🚚 En ruta" },
+  { k: "cierre", txt: "🧾 Cerrando en CLO" },
+  { k: "fin", txt: "✅ Terminaron" },
+  { k: "nada", txt: "⏸️ Sin registrar" },
+];
+
+// 🟢 Tablero en vivo: una tarjeta por ruta con su avance, reloj y el botón de la SIGUIENTE acción
+function TableroVivo({ rutas, rutasHoy, now, accionesDisponibles, esRutaSuplente, registrar, registrando, kmSalida, setKmSalida, paquetesSalida, setPaquetesSalida, filtro, setFiltro, onMas }) {
+  const [confirmar, setConfirmar] = useState(null);     // "ruta|accion" esperando el 2º toque
+  const [capturaKm, setCapturaKm] = useState(null);     // ruta que está capturando km/paquetes
+  useEffect(() => { if (!confirmar) return undefined; const t = setTimeout(() => setConfirmar(null), 3500); return () => clearTimeout(t); }, [confirmar]);
+
+  const filas = rutas.map((ruta) => {
+    const r = normalizarRuta(rutasHoy[ruta], ruta);
+    return { ruta, r, etapa: etapaDe(r, now), sig: accionesDisponibles(ruta)[0] || null };
+  });
+  const cuenta = (k) => (k === "todas" ? filas.length : filas.filter((f) => f.etapa.k === k).length);
+  const visibles = filas.filter((f) => filtro === "todas" || f.etapa.k === filtro);
+
+  const tocar = async (ruta, sig) => {
+    const id = `${ruta}|${sig.value}`;
+    if (sig.value === "salida_ruta|instante" && capturaKm !== ruta) { setCapturaKm(ruta); setKmSalida(""); setPaquetesSalida(""); return; }
+    if (capturaKm !== ruta && confirmar !== id) { setConfirmar(id); try { navigator.vibrate?.(15); } catch { /* */ } return; }
+    setConfirmar(null);
+    const ok = await registrar(ruta, sig.value);
+    if (ok) setCapturaKm(null);
+  };
+
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div className="tv-chips" style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4, marginBottom: 10, scrollbarWidth: "none" }}>
+        {FILTROS.map((f) => {
+          const n = cuenta(f.k), act = filtro === f.k;
+          return (
+            <button key={f.k} onClick={() => setFiltro(f.k)} style={{
+              flex: "0 0 auto", borderRadius: 999, padding: "7px 12px", fontSize: 12.5, fontWeight: 700, whiteSpace: "nowrap",
+              background: act ? "#F2B134" : "#141b2c", color: act ? "#111" : n ? "#E8EDF5" : "#5b6478", border: `1px solid ${act ? "#F2B134" : "#1E2A42"}`,
+            }}>{f.txt} <span style={{ opacity: 0.75 }}>{n}</span></button>
+          );
+        })}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))", gap: 12 }}>
+        {visibles.map(({ ruta, r, etapa, sig }) => {
+          const enCierre = etapa.k === "cierre";
+          const pasado = enCierre && etapa.clo > META_CLO_MIN * 60000;
+          const borde = pasado ? "#ef4444" : etapa.color;
+          const gps = String(r.areas.ingreso_clo_fin.usuario || "").includes("GPS");
+          const esperando = sig && confirmar === `${ruta}|${sig.value}`;
+          const capturando = capturaKm === ruta;
+          return (
+            <div key={ruta} className="card" style={{
+              padding: 14, borderRadius: 16, border: `1px solid ${borde}66`, position: "relative", overflow: "hidden",
+              background: `linear-gradient(160deg, ${borde}1f 0%, #0b1220 55%)`,
+              boxShadow: pasado ? "0 0 22px -6px #ef4444" : `0 0 18px -12px ${borde}`,
+              animation: pasado ? "tvLatido 1.6s ease-in-out infinite" : undefined,
+            }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span className="mono" style={{ fontSize: 20, fontWeight: 900 }}>{ruta}</span>
+                {esRutaSuplente(ruta) && <span style={{ fontSize: 9.5, fontWeight: 800, color: "#a78bfa", border: "1px solid #a78bfa", borderRadius: 6, padding: "1px 6px" }}>SUPLENTE</span>}
+                <span style={{ marginLeft: "auto", fontSize: 11.5, fontWeight: 800, color: etapa.color, background: `${etapa.color}1f`, border: `1px solid ${etapa.color}66`, borderRadius: 999, padding: "3px 10px" }}>
+                  {etapa.icon} {etapa.txt}
+                </span>
+              </div>
+
+              {etapa.ms != null && (
+                <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginTop: 8 }}>
+                  <span className="mono" style={{ fontSize: 34, fontWeight: 900, color: pasado ? "#ef4444" : "#E8EDF5", fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>{formatDuration(etapa.ms)}</span>
+                  <span style={{ fontSize: 11.5, color: "#9AA7BD" }}>
+                    {enCierre ? <>en CLO: <b style={{ color: pasado ? "#ef4444" : "#E8EDF5" }}>{formatDuration(etapa.clo)}</b> / meta {META_CLO_MIN} min</> : etapa.sub}
+                    {gps && <span title="Llegada marcada por GPS" style={{ marginLeft: 6 }}>📍GPS</span>}
+                  </span>
+                </div>
+              )}
+              {enCierre && (
+                <div style={{ height: 5, background: "#1E2A42", borderRadius: 9, marginTop: 8, overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${Math.min(100, (etapa.clo / (META_CLO_MIN * 60000)) * 100)}%`, background: pasado ? "#ef4444" : etapa.clo > 30 * 60000 ? "#F2B134" : "#3DDC97", transition: "width 1s linear" }} />
+                </div>
+              )}
+
+              {/* avance del día: 6 pasos */}
+              <div style={{ display: "flex", alignItems: "flex-start", marginTop: 12 }}>
+                {AREAS.map((a, i) => {
+                  const ar = r.areas[a.key];
+                  const hecho = a.tipo === "instante" ? !!ar.ts : !!ar.salida;
+                  const enCurso = a.tipo === "duracion" && ar.entrada && !ar.salida;
+                  const ts = a.tipo === "instante" ? ar.ts : ar.salida || ar.entrada;
+                  const c = hecho ? "#3DDC97" : enCurso ? "#F2B134" : "#334155";
+                  return (
+                    <React.Fragment key={a.key}>
+                      {i > 0 && <div style={{ flex: 1, height: 2, marginTop: 13, background: hecho || enCurso ? "#3DDC9788" : "#1E2A42" }} />}
+                      <div title={a.nombre} style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 40, flexShrink: 0 }}>
+                        <div style={{ width: 28, height: 28, borderRadius: 99, display: "flex", alignItems: "center", justifyContent: "center", background: hecho ? "#0f2a20" : enCurso ? "#2a2210" : "#0f172a", border: `2px solid ${c}`, color: c, animation: enCurso ? "tvLatido 1.6s ease-in-out infinite" : undefined }}>
+                          {hecho ? <Check size={13} /> : <a.Icon size={13} />}
+                        </div>
+                        <span className="mono" style={{ fontSize: 9, color: ts ? "#9AA7BD" : "#3b4459", marginTop: 3 }}>{ts ? new Date(ts).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: false }) : "--:--"}</span>
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+
+              {capturando && (
+                <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                  <input type="number" inputMode="numeric" autoFocus placeholder="Kilometraje" value={kmSalida} onChange={(e) => setKmSalida(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
+                  <input type="number" inputMode="numeric" placeholder={esRutaSuplente(ruta) ? "Paquetes (opcional)" : "Paquetes"} value={paquetesSalida} onChange={(e) => setPaquetesSalida(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
+                </div>
+              )}
+
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                {sig ? (
+                  <button onClick={() => tocar(ruta, sig)} disabled={registrando} style={{
+                    flex: 1, padding: "13px 12px", borderRadius: 12, fontWeight: 900, fontSize: 15, border: "none", cursor: "pointer",
+                    background: esperando ? "#3DDC97" : "#F2B134", color: "#111", transition: "background .2s, transform .1s",
+                    transform: esperando ? "scale(1.02)" : "none",
+                  }}>
+                    {registrando ? "Registrando…" : esperando ? "👆 Toca otra vez para confirmar" : capturando ? "✓ Guardar salida a ruta" : `▶ ${etiquetaAccion(sig.value).replace("Ingreso a CLO (fin de ruta)", "Llegó al CLO")}`}
+                  </button>
+                ) : (
+                  <div style={{ flex: 1, padding: "12px", borderRadius: 12, textAlign: "center", fontSize: 13, color: "#9AA7BD", background: "#0f172a", border: "1px dashed #1E2A42" }}>
+                    {etapa.k === "fin" ? "Día completo 🎉" : "Sin acciones para tu puesto"}
+                  </div>
+                )}
+                {capturando ? (
+                  <button onClick={() => setCapturaKm(null)} style={{ padding: "0 14px", borderRadius: 12, background: "#141b2c", color: "#E8EDF5", border: "1px solid #1E2A42", fontSize: 16 }}>✕</button>
+                ) : (
+                  <button onClick={() => onMas(ruta)} title="Más acciones" style={{ padding: "0 14px", borderRadius: 12, background: "#141b2c", color: "#E8EDF5", border: "1px solid #1E2A42", fontSize: 20, lineHeight: 1 }}>⋯</button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {!visibles.length && <div style={{ fontSize: 13, color: "#9AA7BD", padding: 10 }}>No hay rutas en este estado.</div>}
+      <style>{`@keyframes tvLatido{0%,100%{opacity:1}50%{opacity:.6}} .tv-chips::-webkit-scrollbar{display:none}`}</style>
+    </div>
+  );
+}
+
 export default function TiemposView({ identidad, misAreas = [], onLogout, data = null, persistFresco = null }) {
   const [activo, setActivo] = useState(EMPTY_ACTIVO);
   const [historial, setHistorial] = useState([]);
@@ -186,6 +351,16 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
   const [error, setError] = useState(null);
   const [selectedRuta, setSelectedRuta] = useState(RUTAS_TIEMPOS[0]);
   const [selectedAccion, setSelectedAccion] = useState("");
+  const selectedRutaEstado = selectedRuta, selectedAccionEstado = selectedAccion;
+  const [masAcciones, setMasAcciones] = useState(false);
+  const [verDetalle, setVerDetalle] = useState(false);   // panel clásico (KM, suplentes, correcciones)
+  const [filtro, setFiltro] = useState("todas");
+  const [toast, setToast] = useState(null);
+  const avisoOk = (texto) => {
+    setToast({ texto, id: Date.now() });
+    try { navigator.vibrate?.(40); } catch { /* */ }
+  };
+  useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
   const [registrando, setRegistrando] = useState(false);
   const [kmSalida, setKmSalida] = useState("");
   const [erpKm, setErpKm] = useState(null); // resultado de mandar el km al ERP
@@ -451,21 +626,26 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [esActividadStandalone, selectedRuta]);
 
-  const registrarAccionSeleccionada = async () => {
-    if (!selectedAccion) return;
+  const registrarAccionSeleccionada = async (rutaParam, accionParam) => {
+    const selectedRuta = typeof rutaParam === "string" ? rutaParam : selectedRutaEstado;
+    const selectedAccion = typeof accionParam === "string" ? accionParam : selectedAccionEstado;
+    const esSalidaARuta = selectedAccion === "salida_ruta|instante";
+    const esKmStandalone = selectedAccion === "km|standalone";
+    const esActividadStandalone = selectedAccion === "actividad|standalone";
+    if (!selectedAccion) return false;
     // paquetes obligatorios al marcar la salida de una ruta de venta (no suplentes)
     const pidePaquetes = esSalidaARuta && !esRutaSuplente(selectedRuta);
     if (esSalidaARuta && !String(kmSalida).trim()) {
       alert("Captura el kilometraje.");
-      return;
+      return false;
     }
     if (pidePaquetes && !String(paquetesSalida).trim()) {
       alert("Captura la cantidad de paquetes.");
-      return;
+      return false;
     }
     if (esKmStandalone && !String(kmSalida).trim() && !String(paquetesSalida).trim()) {
       alert("Captura el kilometraje o los paquetes.");
-      return;
+      return false;
     }
     if (esKmStandalone) {
       setRegistrando(true);
@@ -477,7 +657,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
       } finally {
         setRegistrando(false);
       }
-      return;
+      return true;
     }
     if (esActividadStandalone) {
       setRegistrando(true);
@@ -486,11 +666,11 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
       } finally {
         setRegistrando(false);
       }
-      return;
+      return true;
     }
     const [areaKey, modo] = selectedAccion.split("|");
     const area = AREAS.find((a) => a.key === areaKey);
-    if (!area) return;
+    if (!area) return false;
     setRegistrando(true);
     try {
       if (modo === "instante") {
@@ -504,6 +684,11 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
       }
       else if (modo === "entrada") await marcarEntrada(selectedRuta, area.key, area.nombre);
       else if (modo === "salida") await marcarSalida(selectedRuta, area.key, area.nombre);
+      avisoOk(`${selectedRuta} · ${etiquetaAccion(selectedAccion)} · ${new Date().toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}`);
+      return true;
+    } catch (e) {
+      setError("No se pudo registrar. Revisa tu internet e intenta de nuevo.");
+      return false;
     } finally {
       setRegistrando(false);
     }
@@ -627,7 +812,23 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
       </div>
 
       {misAreas.length > 0 && (
-        <div className="card" style={{ padding: 16, marginBottom: 16 }}>
+        <TableroVivo
+          rutas={rutasEfectivas} rutasHoy={rutasHoy} now={now} accionesDisponibles={accionesDisponibles}
+          esRutaSuplente={esRutaSuplente} registrar={registrarAccionSeleccionada} registrando={registrando}
+          kmSalida={kmSalida} setKmSalida={setKmSalida} paquetesSalida={paquetesSalida} setPaquetesSalida={setPaquetesSalida}
+          filtro={filtro} setFiltro={setFiltro}
+          onMas={(ruta) => { setSelectedRuta(ruta); setMasAcciones(true); setTimeout(() => document.getElementById("tiempos-mas")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }}
+        />
+      )}
+
+      {misAreas.length > 0 && (
+        <button className="btn-ghost" onClick={() => setMasAcciones((v) => !v)} style={{ marginBottom: 12, fontSize: 12.5 }}>
+          {masAcciones ? "▾" : "▸"} Más acciones: corregir KM y paquetes, suplentes, acción específica
+        </button>
+      )}
+
+      {misAreas.length > 0 && masAcciones && (
+        <div id="tiempos-mas" className="card" style={{ padding: 16, marginBottom: 16 }}>
           <div className="display" style={{ fontSize: 13, color: "#9AA7BD", marginBottom: 10 }}>REPORTAR ACCIÓN</div>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
             <select
@@ -658,7 +859,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
             </select>
             <button
               className="btn"
-              onClick={registrarAccionSeleccionada}
+              onClick={() => registrarAccionSeleccionada()}
               disabled={!selectedAccion || registrando}
               style={{ flex: "0 0 auto" }}
             >
@@ -728,7 +929,9 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
       )}
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-        <div className="display" style={{ fontSize: 14, color: "#9AA7BD" }}>RUTAS DE HOY</div>
+        <button className="btn-ghost" onClick={() => setVerDetalle((v) => !v)} style={{ fontSize: 12.5 }}>
+          {verDetalle ? "▾" : "▸"} Detalle por ruta (todas las horas y usuarios)
+        </button>
         {misAreas.length > 0 && (
           <button className="btn-ghost" onClick={() => setConfirmReset(true)}>
             <RotateCcw size={13} style={{ verticalAlign: "-2px" }} /> Reiniciar rutas de hoy
@@ -738,7 +941,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
 
       {loading ? (
         <p style={{ fontSize: 13, color: "#9AA7BD" }}>Cargando panel...</p>
-      ) : (
+      ) : !verDetalle ? null : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 24 }}>
           {rutasEfectivas.map((ruta) => {
             const r = normalizarRuta(rutasHoy[ruta], ruta);
@@ -873,6 +1076,14 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
 
       {timelineFull && (
         <TimelineFullscreen now={now} rutasHoy={rutasHoy} calcularPistas={calcularPistas} onClose={() => setTimelineFull(false)} hoy={hoy} rutas={rutasEfectivas} />
+      )}
+
+      {toast && (
+        <div key={toast.id} style={{
+          position: "fixed", left: "50%", bottom: 22, transform: "translateX(-50%)", zIndex: 9990, background: "#0f2a20", color: "#3DDC97",
+          border: "1px solid #3DDC97", borderRadius: 14, padding: "12px 18px", fontWeight: 800, fontSize: 14, boxShadow: "0 10px 30px -10px #3DDC97",
+          animation: "tvToast .35s ease-out", maxWidth: "92vw", textAlign: "center",
+        }}>✅ {toast.texto}<style>{`@keyframes tvToast{from{opacity:0;transform:translate(-50%,14px)}to{opacity:1;transform:translate(-50%,0)}}`}</style></div>
       )}
 
       {confirmReset && (
@@ -1094,3 +1305,4 @@ function TimelineBloque({ now, rutasHoy, calcularPistas, rutas = RUTAS_TIEMPOS }
     </div>
   );
 }
+export { TableroVivo };
