@@ -138,6 +138,22 @@ public class SmartNativoPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** 🗣️ Robotina dice una frase (y se puede apagar/prender la voz). */
+    @PluginMethod
+    public void hablar(PluginCall call) {
+        Voz.decir(getContext(), call.getString("texto", ""));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void vozActiva(PluginCall call) {
+        Boolean on = call.getBoolean("activa");
+        if (on != null) RelojEstado.prefs(getContext()).edit().putBoolean("voz_activa", on).apply();
+        JSObject r = new JSObject();
+        r.put("activa", RelojEstado.prefs(getContext()).getBoolean("voz_activa", true));
+        call.resolve(r);
+    }
+
     /** Lo llama la web cuando ve que ya entró a CLO (por si el aviso de Firebase no llegó). */
     @PluginMethod
     public void iniciarReloj(PluginCall call) {

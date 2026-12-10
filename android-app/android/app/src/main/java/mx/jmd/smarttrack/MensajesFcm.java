@@ -16,6 +16,7 @@ public class MensajesFcm extends FirebaseMessagingService {
         Map<String, String> d = m.getData();
         String tipo = d.get("tipo");
         RelojEstado.crearCanales(this);
+        Voz.decir(this, d.get("voz")); // 🗣️ Robotina (si el aviso trae frase)
         if ("clo_inicio".equals(tipo)) {
             long llegada = parseLong(d.get("llegada"));
             int meta = (int) parseLong(d.get("meta"));
