@@ -1,6 +1,7 @@
 package mx.jmd.smarttrack;
 
 import android.annotation.SuppressLint;
+import android.app.ActivityOptions;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.Service;
@@ -21,6 +22,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
@@ -80,6 +82,8 @@ public class RelojService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         RelojEstado.crearCanales(this);
+        if (intent != null && "OCULTAR".equals(intent.getAction())) { quitarBurbuja(); return START_STICKY; }
+        if (intent != null && "MOSTRAR".equals(intent.getAction())) { mostrarBurbuja(); return START_STICKY; }
         if (!RelojEstado.activo(this)) { stopSelf(); return START_NOT_STICKY; }
         if (Build.VERSION.SDK_INT >= 34) {
             ServiceCompat.startForeground(this, NOTIF_ID, notificacion(true), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
@@ -116,6 +120,11 @@ public class RelojService extends Service {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pi);
         if (conPantallaCompleta) b.setFullScreenIntent(pi, true);
+        b.addAction(0, "Ver reloj", pi);
+        PendingIntent ocultar = PendingIntent.getService(this, 5,
+            new Intent(this, RelojService.class).setAction(burbuja != null ? "OCULTAR" : "MOSTRAR"),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        b.addAction(0, burbuja != null ? "Ocultar burbuja" : "Mostrar burbuja", ocultar);
         return b.build();
     }
 
@@ -213,6 +222,9 @@ public class RelojService extends Service {
         burbuja.setOrientation(LinearLayout.VERTICAL);
         burbuja.setGravity(Gravity.CENTER);
         burbuja.setPadding(dp(14), dp(8), dp(14), dp(8));
+        burbuja.setMinimumWidth(dp(88));
+        burbuja.setMinimumHeight(dp(56));
+        burbuja.setClickable(true);
         txtRuta = new TextView(this);
         txtRuta.setText(rutaReloj());
         txtRuta.setTextColor(0xFFCBD5E1);
@@ -228,7 +240,7 @@ public class RelojService extends Service {
         int tipo = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
         final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, tipo,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.x = RelojEstado.prefs(this).getInt("burbuja_x", dp(12));
@@ -250,13 +262,41 @@ public class RelojService extends Service {
                         return true;
                     case MotionEvent.ACTION_UP:
                         RelojEstado.prefs(RelojService.this).edit().putInt("burbuja_x", lp.x).putInt("burbuja_y", lp.y).apply();
-                        if (!movio) abrirPantallaCompleta(RelojService.this);
+                        if (!movio) {
+                            Toast.makeText(RelojService.this, "⏱️ Abriendo reloj…", Toast.LENGTH_SHORT).show();
+                            abrirDesdeBurbuja();
+                        }
                         return true;
                 }
                 return false;
             }
         });
         try { wm.addView(burbuja, lp); } catch (Exception e) { burbuja = null; }
+    }
+
+    /** Abre la pantalla completa desde la burbuja (Android 14+ pide permiso explícito para abrir desde segundo plano). */
+    private void abrirDesdeBurbuja() {
+        Intent i = new Intent(this, RelojActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 3, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                ActivityOptions o = ActivityOptions.makeBasic();
+                o.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                pi.send(this, 0, null, null, null, null, o.toBundle());
+            } else {
+                pi.send();
+            }
+        } catch (Exception e) {
+            abrirPantallaCompleta(this);
+        }
+    }
+
+    private void quitarBurbuja() {
+        if (burbuja != null && wm != null) { try { wm.removeView(burbuja); } catch (Exception ignored) {} }
+        burbuja = null;
+        txtTiempo = null;
+        ultimoColor = 0;
+        try { androidx.core.app.NotificationManagerCompat.from(this).notify(NOTIF_ID, notificacion(false)); } catch (SecurityException ignored) {}
     }
 
     public static void abrirPantallaCompleta(Context c) {
