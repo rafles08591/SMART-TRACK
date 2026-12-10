@@ -152,6 +152,14 @@ async function enviarPdfWhatsApp(facturaId, telefono, nombre) {
   if (!e.ok) throw new Error(`WhatsApp (Evolution) respondió ${e.status}`);
 }
 
+// Errores del kiosko en texto entendible (a veces regresa una página HTML de nginx)
+function textoError(m) {
+  const t = String(m || '');
+  const cod = (t.match(/\b(50[0-9])\b/) || [])[1];
+  if (/<html|<title/i.test(t)) return cod === '504' ? 'el kiosko tardó demasiado en responder (504)' : `el kiosko no respondió bien${cod ? ` (${cod})` : ''}`;
+  return t;
+}
+
 // Factura UN ticket (lo usan el botón de SMART-TRACK y la facturación automática)
 async function facturarTicket(cliente, ticket, quien, opciones = {}) {
   const f = await datosFiscales(cliente);
@@ -160,7 +168,12 @@ async function facturarTicket(cliente, ticket, quien, opciones = {}) {
   if (falta.length) return { error: `Faltan datos fiscales del cliente: ${falta.join(', ')}.`, status: 400 };
   const o = await traerOrden(cliente, ticket);
   const res = resumenOrden(o);
-  if (res.ya_facturada) return { ok: true, ya_estaba: true, factura_id: res.factura_id, orden: res };
+  if (res.ya_facturada) {
+    // Ya estaba hecha en el kiosko (p. ej. el kiosko tardó y marcó error, pero sí la generó): se registra como creada
+    const [ya] = await sb(`facturas_kiosko?ticket=eq.${encodeURIComponent(String(res.ticket))}&estado=eq.creada&select=id&limit=1`).catch(() => []);
+    if (!ya) await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_factura, factura_id: res.factura_id, estado: 'creada', creado_por: quien });
+    return { ok: true, ya_estaba: true, factura_id: res.factura_id, orden: res };
+  }
   if (res.fuera_de_mes) return { error: 'El kiosko no deja facturar compras de otro mes.', orden: res, status: 400 };
   if (res.metodo_pago === 'PUE' && String(f.payment_form || '') === '99') return { error: 'Este ticket es de contado y el cliente tiene forma de pago 99 (Por definir); el SAT la rechaza. Cámbiala en "Clientes con factura" (ej. 03 Transferencia).', status: 400 };
 
@@ -168,8 +181,19 @@ async function facturarTicket(cliente, ticket, quien, opciones = {}) {
   try {
     creada = await kiosko('api/invoice_not_registered/create', { method: 'POST', body: JSON.stringify(armarFactura(f, o)) });
   } catch (e) {
-    await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_factura, estado: 'error', error: String(e.message).slice(0, 500), creado_por: quien });
-    return { error: `El kiosko no generó la factura: ${e.message}`, detalle: e.datos || null, status: 502 };
+    // El kiosko a veces tarda (504) pero SÍ genera la factura: se espera un poco y se vuelve a revisar el ticket
+    let hecha = null;
+    for (const espera of [4000, 8000]) {
+      await new Promise((r) => setTimeout(r, espera));
+      try { const r2 = resumenOrden(await traerOrden(cliente, ticket)); if (r2.ya_facturada) { hecha = r2; break; } } catch { /* sigue */ }
+    }
+    if (hecha) {
+      creada = { factura_id: hecha.factura_id };
+    } else {
+      const msg = textoError(e.message);
+      await registrar({ codigo_cliente: f.codigo_cliente, ticket: String(res.ticket), fecha_ticket: res.fecha, total: res.total_factura, estado: 'error', error: msg.slice(0, 500), creado_por: quien });
+      return { error: `El kiosko no generó la factura: ${msg}`, detalle: e.datos || null, status: 502 };
+    }
   }
   // El id viene en la respuesta; si no, se vuelve a leer el ticket (ya trae factura_id)
   let facturaId = creada?.id || creada?.data?.id || creada?.factura_id || creada?.data?.factura_id || null;
@@ -239,7 +263,7 @@ async function ticketsPendientes() {
     else if (h.some((x) => x.estado === 'creada')) saltados.push({ ...t, motivo: 'ya facturado' });
     else if (h.some((x) => x.estado === 'error' && new Date(x.creado_en).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === hoy)) {
       const ult = h.filter((x) => x.estado === 'error').sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)))[0];
-      saltados.push({ ...t, motivo: 'falló hoy; se reintenta mañana', fallo: true, error: ult?.error || '' });
+      saltados.push({ ...t, motivo: 'falló hoy; se reintenta mañana', fallo: true, error: textoError(ult?.error || '') });
     }
     else pendientes.push(t);
   }
