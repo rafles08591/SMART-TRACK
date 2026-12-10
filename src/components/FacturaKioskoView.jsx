@@ -371,7 +371,19 @@ function Automatica({ onHecho }) {
       await revisar();
     } catch (e) { setMsg({ tipo: "error", t: e.message }); } finally { setMoviendo(""); }
   };
+  // 🔁 Reintentar a mano un ticket que falló hoy (no esperar a mañana)
+  const reintentar = async (t) => {
+    setMoviendo(`${t.cliente}-${t.ticket}`); setMsg(null);
+    try {
+      const r = await api({ accion: "facturar", cliente: t.cliente, ticket: t.ticket, enviar_email: true, enviar_whatsapp: true }, true);
+      setMsg({ tipo: "ok", t: r?.ya_estaba ? `Ticket ${t.ticket}: ya estaba facturado.` : `✅ Ticket ${t.ticket} facturado y enviado al cliente.` });
+      onHecho?.();
+    } catch (e) {
+      setMsg({ tipo: "error", t: `Ticket ${t.ticket}: ${e.message}` });
+    } finally { setMoviendo(""); await revisar(); }
+  };
   const pend = prev?.pendientes || [];
+  const fallidos = (prev?.saltados || []).filter((t) => t.fallo);
   return (
     <div className="card" style={card}>
       <div style={{ fontWeight: 800, marginBottom: 6 }}>🤖 Facturación automática</div>
@@ -399,12 +411,32 @@ function Automatica({ onHecho }) {
               </label>
             );
           })}
+          {fallidos.length > 0 && (
+            <div style={{ marginTop: 10, padding: 10, borderRadius: 10, border: "1px solid #f8717155", background: "#3a141433" }}>
+              <div style={{ fontWeight: 700, color: "#f87171", marginBottom: 4 }}>⚠️ Fallaron hoy ({fallidos.length})</div>
+              {fallidos.map((t) => {
+                const k = `${t.cliente}-${t.ticket}`;
+                return (
+                  <div key={k} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "5px 0", borderTop: "1px solid #1E2A42", fontSize: 12.5, opacity: moviendo === k ? 0.5 : 1 }}>
+                    <span style={{ flex: 1, minWidth: 200 }}>
+                      <b>{t.nombre}</b> #{t.cliente} · ticket <b>{t.ticket}</b>
+                      {t.error && <span style={{ display: "block", color: "#fca5a5", fontSize: 11.5 }}>{t.error}</span>}
+                    </span>
+                    <button className="btn" style={{ fontSize: 12, padding: "5px 12px" }} disabled={!!moviendo || corriendo} onClick={() => reintentar(t)}>
+                      {moviendo === k ? "Facturando…" : "🔁 Intentar otra vez"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {(prev.saltados || []).length > 0 && (
             <details style={{ marginTop: 6 }}><summary style={{ color: "#9AA7BD", cursor: "pointer" }}>Ya hechos / en espera</summary>
               {prev.saltados.map((t) => (
                 <div key={`${t.cliente}-${t.ticket}`} style={{ fontSize: 12, color: "#9AA7BD", display: "flex", gap: 8, alignItems: "center", padding: "3px 0" }}>
                   <span>#{t.cliente} · ticket {t.ticket} · {t.motivo}</span>
                   {t.excluido && <button className="btn-ghost" style={{ fontSize: 11.5, padding: "2px 8px" }} disabled={!!moviendo} onClick={() => mover(t, "incluir")}>↩ Volver a incluir</button>}
+                  {t.fallo && <button className="btn-ghost" style={{ fontSize: 11.5, padding: "2px 8px" }} disabled={!!moviendo || corriendo} onClick={() => reintentar(t)}>🔁 Intentar otra vez</button>}
                 </div>
               ))}
             </details>
