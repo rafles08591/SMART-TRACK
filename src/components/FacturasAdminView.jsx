@@ -810,7 +810,8 @@ function MensajesPanel({ mensajes, cargando, nuevosIds, onMarcarVistos }) {
   );
 }
 
-export default function FacturasAdminView({ onLogout, asignarFoliosTickets, ocultarSalir }) {
+export default function FacturasAdminView({ onLogout, asignarFoliosTickets, ocultarSalir, modo = null, registrados = null }) {
+  const soloClientes = modo === "clientes"; // dentro de STAFF → Facturas → "Clientes facturación"
   const [vistaPrincipal, setVistaPrincipal] = useState("facturacion"); // "facturacion" | "checador" | "kiosko"
   const [vista, setVista] = useState("clientes"); // "clientes" | "mensajes" | "catalogo" (dentro de FACTURACIÓN)
   const [tab, setTab] = useState("prioritario");
@@ -1349,6 +1350,7 @@ export default function FacturasAdminView({ onLogout, asignarFoliosTickets, ocul
 
       {/* Indicador reutilizable de selección — se usa junto a cada botón de pestaña. */}
 
+      {!soloClientes && (
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 18, gap: 8, flexWrap: "wrap" }}>
         <div style={{ minWidth: 0 }}>
           <h1 className="display" style={{ fontSize: 24, margin: 0 }}>FACTURAS</h1>
@@ -1363,7 +1365,9 @@ export default function FacturasAdminView({ onLogout, asignarFoliosTickets, ocul
           )}
         </div>
       </div>
+      )}
 
+      {!soloClientes && (
       <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
         <button
           className={vistaPrincipal === "facturacion" ? "btn" : "btn-ghost"}
@@ -1395,15 +1399,40 @@ export default function FacturasAdminView({ onLogout, asignarFoliosTickets, ocul
           {vistaPrincipal === "kiosko" && <span className="tab-indicador-seleccionada" />}
         </button>
       </div>
+      )}
 
-      {vistaPrincipal === "kiosko" && <FacturaKioskoView />}
+      {!soloClientes && vistaPrincipal === "kiosko" && <FacturaKioskoView />}
 
-      {vistaPrincipal === "checador" && (
+      {!soloClientes && vistaPrincipal === "checador" && (
         <RelojChecadorView puedeSubir={true} rutaPropia={null} puedeVerBono={true} />
       )}
 
-      {vistaPrincipal === "facturacion" && (
+      {(soloClientes || vistaPrincipal === "facturacion") && (
       <>
+      {soloClientes ? (
+        // Pastillas: Prioritario · Normal · Mensajes · Catálogo · Registrados por ruta (con su contador de nuevos)
+        <div style={{ display: "flex", gap: 8, marginBottom: 14, overflowX: "auto", paddingBottom: 4, alignItems: "center" }}>
+          {[
+            { k: "prioritario", t: "⭐ Prioritario", n: hayNuevasPrioritarias ? nuevosPrioritarioClaves.size : 0, c: "#FFD700", act: vista === "clientes" && tab === "prioritario", ir: () => { setVista("clientes"); setTab("prioritario"); } },
+            { k: "normal", t: "🧾 Normal", n: hayNuevasNormal ? nuevosNormalClaves.size : 0, c: "#5AA9E6", act: vista === "clientes" && tab === "normal", ir: () => { setVista("clientes"); setTab("normal"); } },
+            { k: "mensajes", t: "💬 Mensajes", n: nuevosMensajesIds.size, c: "#FF8C00", act: vista === "mensajes", ir: () => setVista("mensajes") },
+            { k: "catalogo", t: "📒 Catálogo", n: 0, c: "#a78bfa", act: vista === "catalogo", ir: () => setVista("catalogo") },
+            ...(registrados ? [{ k: "registrados", t: "🗂️ Registrados por ruta", n: 0, c: "#3DDC97", act: vista === "registrados", ir: () => setVista("registrados") }] : []),
+          ].map((x) => (
+            <button key={x.k} onClick={x.ir} style={{
+              flex: "0 0 auto", borderRadius: 999, padding: "8px 14px", fontSize: 13, fontWeight: 800, whiteSpace: "nowrap", cursor: "pointer",
+              background: x.act ? x.c : "#141b2c", color: x.act ? "#0B1220" : "#E8EDF5", border: `1px solid ${x.act ? x.c : x.n ? x.c : "#1E2A42"}`,
+              boxShadow: x.n && !x.act ? `0 0 12px -4px ${x.c}` : "none",
+            }}>
+              {x.t}
+              {x.n > 0 && <span style={{ marginLeft: 6, background: x.act ? "#0B1220" : x.c, color: x.act ? x.c : "#0B1220", borderRadius: 10, fontSize: 10.5, fontWeight: 900, padding: "1px 7px" }}>{x.n}</span>}
+            </button>
+          ))}
+          <button className="btn-ghost" onClick={cargar} disabled={cargando} title="Refrescar" style={{ marginLeft: "auto", flex: "0 0 auto", padding: "7px 12px" }}>
+            <RefreshCw size={14} style={{ verticalAlign: "-2px", animation: cargando ? "spin 1s linear infinite" : "none" }} />
+          </button>
+        </div>
+      ) : (
       <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
         <button
           className={`${vista === "clientes" && tab === "prioritario" ? "btn" : "btn-ghost"} ${hayNuevasPrioritarias ? "tab-parpadeo-prioritario" : ""}`}
@@ -1453,6 +1482,9 @@ export default function FacturasAdminView({ onLogout, asignarFoliosTickets, ocul
           {vista === "catalogo" && <span className="tab-indicador-seleccionada" />}
         </button>
       </div>
+      )}
+
+      {vista === "registrados" && registrados}
 
       {vista === "mensajes" && (
         <MensajesPanel
