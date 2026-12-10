@@ -39,6 +39,7 @@ import AvisosView, { hayAvisoNuevoPara } from "./AvisosView";
 import CargasView from "./CargasView";
 import FacturasView from "./FacturasView";
 import FacturasAdminView from "./FacturasAdminView";
+import FacturaKioskoView from "./FacturaKioskoView";
 import NominaView from "./NominaView";
 import SinVisitaView from "./SinVisitaView";
 import SinVisitaPwstView from "./SinVisitaPwstView";
@@ -815,26 +816,36 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
           ) : objTab === "facturas" ? (
             (puesto === "gerente" || esSupervisor1) ? (
               <div>
-                <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
-                  <button
-                    className={facturasSubTab === "clientes" ? "btn" : "btn-ghost"}
-                    style={{ flex: "1 1 45%", minWidth: 0 }}
-                    onClick={() => setFacturasSubTab("clientes")}
-                  >
-                    CLIENTES REGISTRADOS
-                  </button>
-                  <button
-                    className={facturasSubTab === "avance" ? "btn" : "btn-ghost"}
-                    style={{ flex: "1 1 45%", minWidth: 0 }}
-                    onClick={() => setFacturasSubTab("avance")}
-                  >
-                    AVANCE Y PENDIENTES
-                  </button>
+                {/* 🧾 Facturas: solo 2 secciones, con tarjetas como las del inicio */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10, marginBottom: 16 }}>
+                  {[
+                    { k: "clientes", icon: "👥", t: "Clientes facturación", d: "Prioritario, normal, mensajes y catálogo", c: "#F2B134" },
+                    { k: "ticket", icon: "🧾", t: "Facturar un ticket", d: "Kiosko, automática e historial", c: "#3DDC97" },
+                  ].map((x) => {
+                    const act = facturasSubTab === x.k || (x.k === "clientes" && facturasSubTab !== "ticket");
+                    return (
+                      <button key={x.k} onClick={() => setFacturasSubTab(x.k)} style={{
+                        textAlign: "left", cursor: "pointer", borderRadius: 16, padding: "14px 16px", color: "#E8EDF5",
+                        background: act ? `linear-gradient(150deg, ${x.c}33 0%, #0b1220 70%)` : "#0f172a",
+                        border: `1.5px solid ${act ? x.c : "#1E2A42"}`, boxShadow: act ? `0 0 22px -10px ${x.c}` : "none",
+                        display: "flex", alignItems: "center", gap: 12, minWidth: 0,
+                      }}>
+                        <span style={{ fontSize: 26, flexShrink: 0 }}>{x.icon}</span>
+                        <span style={{ minWidth: 0 }}>
+                          <span style={{ display: "block", fontWeight: 900, fontSize: 15, color: act ? x.c : "#E8EDF5" }}>{x.t}</span>
+                          <span style={{ display: "block", fontSize: 11.5, color: "#9AA7BD", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{x.d}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                {facturasSubTab === "clientes" ? (
-                  <FacturasView rol="staff" puesto={puesto} rutaActual={null} identidad={revisorNombre} nombres={NOMBRES} vendedores={data.vendedores} />
+                {facturasSubTab === "ticket" ? (
+                  <FacturaKioskoView />
                 ) : (
-                  <FacturasAdminView onLogout={onLogout} asignarFoliosTickets={asignarFoliosTickets} ocultarSalir />
+                  <FacturasAdminView
+                    modo="clientes" onLogout={onLogout} asignarFoliosTickets={asignarFoliosTickets} ocultarSalir
+                    registrados={<FacturasView rol="staff" puesto={puesto} rutaActual={null} identidad={revisorNombre} nombres={NOMBRES} vendedores={data.vendedores} />}
+                  />
                 )}
               </div>
             ) : (
