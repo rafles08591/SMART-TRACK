@@ -17,6 +17,69 @@ const fmt = (ms) => {
 const hora = (ts) => (ts ? new Date(ts).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" }) : "");
 const META_MIN = Number(import.meta.env?.VITE_META_CLO_MIN || 45); // meta de minutos para cerrar todo en CLO
 
+function RelojManana({ inicio, ahora, ruta }) {
+  const total = ahora - inicio;
+  const nivel = total >= 60 * 60000 ? 2 : total >= META_MIN * 60000 ? 1 : 0;
+  const [abierto, setAbierto] = useState(false);
+  const [visto, setVisto] = useState(-1); // último nivel en que ya se abrió solo
+  // Se abre sola en pantalla completa al llegar a los 45 min y otra vez a la hora
+  useEffect(() => {
+    if (nivel > 0 && nivel > visto) {
+      setAbierto(true); setVisto(nivel);
+      try { navigator.vibrate?.(nivel === 2 ? [800, 200, 800, 200, 800] : [300, 150, 300]); } catch { /* */ }
+    }
+  }, [nivel, visto]);
+  const color = nivel === 2 ? "#ef4444" : nivel === 1 ? "#F2B134" : total >= 30 * 60000 ? "#F2B134" : "#3DDC97";
+  const faltan = Math.max(0, META_MIN - Math.floor(total / 60000));
+  const pct = Math.min(100, (total / (META_MIN * 60000)) * 100);
+
+  if (!abierto) {
+    return (
+      <button onClick={() => setAbierto(true)} style={{
+        position: "fixed", left: "50%", transform: "translateX(-50%)", top: 10, zIndex: 9999, background: nivel ? `${color}` : "#0b1220",
+        color: nivel ? "#111" : "#fff", border: `2px solid ${color}`, borderRadius: 30, padding: "8px 16px", fontWeight: 800, fontSize: 14,
+        boxShadow: `0 0 18px -4px ${color}`, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap",
+        animation: nivel === 2 ? "rmLatido .7s ease-in-out infinite" : undefined,
+      }}>
+        🏁 En CLO {fmt(total)} · {nivel === 2 ? "¡sal a ruta ya!" : nivel ? "ya pasaste la meta" : `sal en ${faltan} min`}
+        <style>{`@keyframes rmLatido{0%,100%{transform:translateX(-50%) scale(1)}50%{transform:translateX(-50%) scale(1.07)}}`}</style>
+      </button>
+    );
+  }
+
+  return (
+    <div style={{
+      position: "fixed", inset: 0, zIndex: 9999, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+      padding: 22, color: "#E8EDF5", textAlign: "center",
+      background: nivel === 2
+        ? "radial-gradient(circle at 50% 35%, #ef444466 0%, transparent 60%), linear-gradient(160deg, #450a0a 0%, #1e0b3b 60%, #0b1220 100%)"
+        : `radial-gradient(circle at 50% 30%, ${color}33 0%, transparent 55%), linear-gradient(160deg, #0b1650 0%, #1e0b3b 55%, #0b1220 100%)`,
+      animation: nivel === 2 ? "rmFondo 1s ease-in-out infinite" : undefined,
+    }}>
+      <style>{`@keyframes rmFondo{0%,100%{filter:brightness(1)}50%{filter:brightness(1.35)}}`}</style>
+      <div style={{ fontSize: 13, letterSpacing: ".18em", color: "#9AA7BD", fontWeight: 800 }}>{ruta} · PREPARANDO SALIDA</div>
+      <div style={{ fontSize: 14, color: "#cbd5e1", marginTop: 4 }}>Entraste al CLO a las {hora(inicio)}</div>
+      <div style={{ position: "relative", width: 250, height: 250, margin: "22px 0 10px" }}>
+        <svg viewBox="0 0 100 100" width="250" height="250" style={{ transform: "rotate(-90deg)" }}>
+          <circle cx="50" cy="50" r="44" fill="none" stroke="#1e293b" strokeWidth="7" />
+          <circle cx="50" cy="50" r="44" fill="none" stroke={color} strokeWidth="7" strokeLinecap="round"
+            strokeDasharray={`${(pct / 100) * 276.5} 276.5`} style={{ transition: "stroke-dasharray 1s linear" }} />
+        </svg>
+        <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ fontSize: total >= 3600000 ? 40 : 50, fontWeight: 900, fontVariantNumeric: "tabular-nums", color: nivel ? color : "#fff", textShadow: `0 0 18px ${color}88`, lineHeight: 1.1 }}>{fmt(total)}</div>
+          <div style={{ fontSize: 12.5, color: "#9AA7BD" }}>meta: salir antes de {META_MIN} min</div>
+        </div>
+      </div>
+      <div style={{ fontSize: nivel === 2 ? 24 : 17, fontWeight: 900, color: nivel ? color : "#cbd5e1", maxWidth: 340 }}>
+        {nivel === 2 ? "🚨 Ya pasó 1 hora. ¡Sal a ruta ya, tus clientes te esperan!" : nivel ? `⏰ Ya pasaste los ${META_MIN} min. Termina de cargar y sal a ruta.` : `Te quedan ${faltan} min para salir a tiempo 💪`}
+      </div>
+      <button onClick={() => setAbierto(false)} style={{ marginTop: 22, background: nivel ? color : "transparent", color: nivel ? "#111" : "#94a3b8", border: nivel ? "none" : "1px solid #334155", borderRadius: 20, padding: "10px 22px", fontSize: 14, fontWeight: nivel ? 900 : 500 }}>
+        {nivel ? "Ya voy saliendo" : "Minimizar"}
+      </button>
+    </div>
+  );
+}
+
 export default function RelojClo({ rutaCodigo }) {
   const [areas, setAreas] = useState(null);
   const [ahora, setAhora] = useState(ahoraServidor());
@@ -63,7 +126,9 @@ export default function RelojClo({ rutaCodigo }) {
   }, [llegada, salida, rutaCodigo]);
   // Al terminar se deja ver el resumen 2 minutos y se quita
   useEffect(() => { if (salida && !cerradoEn) setCerradoEn(ahoraServidor()); }, [salida, cerradoEn]);
-  if (!llegada) return null;
+  // 🌅 Mañana: entró al CLO y no ha salido a ruta → reloj de preparación (con aviso a los 45 min y alarma a la hora)
+  const inicioManana = areas?.ingreso_clo?.ts || null;
+  if (!llegada) return inicioManana && !areas?.salida_ruta?.ts ? <RelojManana inicio={inicioManana} ahora={ahora} ruta={rutaCodigo} /> : null;
   if (salida && cerradoEn && ahora - cerradoEn > 2 * 60 * 1000) return null;
 
   const liq = areas.liquidacion || {};
@@ -105,7 +170,7 @@ export default function RelojClo({ rutaCodigo }) {
             strokeDasharray={`${(pct / 100) * 276.5} 276.5`} style={{ transition: "stroke-dasharray 1s linear" }} />
         </svg>
         <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
-          <div style={{ fontSize: 50, fontWeight: 900, fontVariantNumeric: "tabular-nums", textShadow: `0 0 18px ${color}88` }}>{fmt(total)}</div>
+          <div style={{ fontSize: total >= 3600000 ? 40 : 50, fontWeight: 900, fontVariantNumeric: "tabular-nums", textShadow: `0 0 18px ${color}88`, lineHeight: 1.1 }}>{fmt(total)}</div>
           <div style={{ fontSize: 12.5, color: "#9AA7BD" }}>{salida ? "tiempo total en CLO" : `meta: ${META_MIN} min`}</div>
         </div>
       </div>
@@ -141,3 +206,4 @@ export default function RelojClo({ rutaCodigo }) {
     </div>
   );
 }
+export { RelojManana };
