@@ -1,0 +1,169 @@
+// @ts-nocheck
+// 🖥️ Protector de pantalla del staff: si nadie toca la app por 2 minutos y hay vendedores de regreso en CLO,
+// se pone una pantalla completa con el cronómetro de cada uno (desde "Ingreso a CLO (fin de ruta)") y en qué
+// paso va (esperando liquidación, liquidación, almacén). Si alguno pasa la meta, suena una ALARMA y su tarjeta
+// parpadea en rojo hasta que alguien toque "Enterado". También se abre con el botón flotante ⏱️.
+import React, { useEffect, useRef, useState } from "react";
+import { supabaseTiempos } from "./TiemposView";
+
+const META_MIN = Number(import.meta.env?.VITE_META_CLO_MIN || 45);
+const INACTIVO_MS = 2 * 60 * 1000;
+const fmt = (ms) => {
+  if (ms == null || ms < 0) return "--:--";
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`;
+};
+const hora = (ts) => (ts ? new Date(ts).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" }) : "");
+
+// Alarma con el propio navegador (sin archivos): tres pitidos que se repiten
+let audioCtx = null;
+function pitar() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    [0, 0.35, 0.7].forEach((t) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = "square"; o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.25, audioCtx.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t + 0.25);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.27);
+    });
+    if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
+  } catch { /* sin audio */ }
+}
+
+function pasoDe(a) {
+  const liq = a.liquidacion || {}, alm = a.almacen || {};
+  if (alm.entrada && !alm.salida) return { t: "📦 Almacén", desde: alm.entrada };
+  if (liq.entrada && !liq.salida) return { t: "🧾 Liquidación", desde: liq.entrada };
+  if (liq.salida && !alm.entrada) return { t: "📦 Pasando a almacén", desde: liq.salida };
+  if (!liq.entrada) return { t: "🕐 Esperando liquidación", desde: a.ingreso_clo_fin?.ts };
+  return { t: "🚪 Por salir", desde: alm.salida || liq.salida };
+}
+
+export default function ProtectorClo() {
+  const [rutas, setRutas] = useState({});
+  const [ahora, setAhora] = useState(Date.now());
+  const [visible, setVisible] = useState(false);
+  const [enterados, setEnterados] = useState(() => { try { return JSON.parse(sessionStorage.getItem("clo_enterados") || "{}"); } catch { return {}; } });
+  const ultimoToque = useRef(Date.now());
+
+  // Datos del tablero de Tiempos
+  useEffect(() => {
+    let vivo = true;
+    const cargar = async () => {
+      try {
+        const hoy = new Date().toLocaleDateString("en-CA");
+        const { data: row } = await supabaseTiempos.from("panel_kv").select("value").eq("key", "board-activo").maybeSingle();
+        if (vivo) setRutas(row?.value?.fecha === hoy ? row.value.rutas || {} : {});
+      } catch { /* reintenta */ }
+    };
+    cargar();
+    const t = setInterval(cargar, 15000);
+    return () => { vivo = false; clearInterval(t); };
+  }, []);
+
+  useEffect(() => { const t = setInterval(() => setAhora(Date.now()), 1000); return () => clearInterval(t); }, []);
+
+  // Inactividad: cualquier toque reinicia el contador (y "despierta" el audio para que la alarma pueda sonar)
+  useEffect(() => {
+    const tocar = () => {
+      ultimoToque.current = Date.now();
+      try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === "suspended") audioCtx.resume(); } catch { /* */ }
+    };
+    const ev = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"];
+    ev.forEach((e) => window.addEventListener(e, tocar, { passive: true }));
+    return () => ev.forEach((e) => window.removeEventListener(e, tocar));
+  }, []);
+
+  const enClo = Object.entries(rutas)
+    .filter(([, r]) => r?.areas?.ingreso_clo_fin?.ts && !r.areas.salida_clo_final?.ts)
+    .map(([ruta, r]) => {
+      const llegada = r.areas.ingreso_clo_fin.ts;
+      const total = ahora - llegada;
+      return { ruta, llegada, total, paso: pasoDe(r.areas), pasado: total > META_MIN * 60000 };
+    })
+    .sort((a, b) => b.total - a.total);
+  const alarmas = enClo.filter((x) => x.pasado && !enterados[`${x.ruta}|${x.llegada}`]);
+
+  // Se prende solo tras 2 min sin tocar, si hay alguien en CLO
+  useEffect(() => {
+    if (!visible && enClo.length && Date.now() - ultimoToque.current > INACTIVO_MS) setVisible(true);
+  }, [ahora, enClo.length, visible]);
+
+  // Alarma: suena cada 20 s mientras haya alguien pasado de tiempo sin "Enterado"
+  const ultimaAlarma = useRef(0);
+  useEffect(() => {
+    if (alarmas.length && Date.now() - ultimaAlarma.current > 20000) { ultimaAlarma.current = Date.now(); pitar(); }
+  }, [ahora, alarmas.length]);
+
+  const enterado = (x) => {
+    const n = { ...enterados, [`${x.ruta}|${x.llegada}`]: true };
+    setEnterados(n);
+    try { sessionStorage.setItem("clo_enterados", JSON.stringify(n)); } catch { /* */ }
+  };
+
+  if (!enClo.length) return null;
+
+  if (!visible) {
+    return (
+      <button onClick={() => setVisible(true)} title="Vendedores en CLO" style={{
+        position: "fixed", right: 14, bottom: 18, zIndex: 9000, borderRadius: 30, padding: "10px 16px", fontWeight: 800, fontSize: 14,
+        background: alarmas.length ? "#7f1d1d" : "#0b1220", color: "#fff", border: `2px solid ${alarmas.length ? "#ef4444" : "#a78bfa"}`,
+        boxShadow: `0 0 16px -4px ${alarmas.length ? "#ef4444" : "#a78bfa"}`, animation: alarmas.length ? "cloAlarma 0.8s ease-in-out infinite" : undefined,
+      }}>
+        ⏱️ {enClo.length} en CLO{alarmas.length ? ` · 🚨 ${alarmas.length}` : ""}
+        <style>{`@keyframes cloAlarma{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}`}</style>
+      </button>
+    );
+  }
+
+  return (
+    <div onClick={() => setVisible(false)} style={{
+      position: "fixed", inset: 0, zIndex: 9500, overflowY: "auto", padding: "26px 18px", color: "#E8EDF5",
+      background: alarmas.length
+        ? "radial-gradient(circle at 50% 0%, #7f1d1d 0%, transparent 60%), linear-gradient(160deg, #0b1650 0%, #1e0b3b 60%, #0b1220 100%)"
+        : "linear-gradient(160deg, #0b1650 0%, #1e0b3b 60%, #0b1220 100%)",
+    }}>
+      <style>{`@keyframes cloRojo{0%,100%{box-shadow:0 0 0 0 #ef4444aa}50%{box-shadow:0 0 28px 6px #ef4444}}`}</style>
+      <div style={{ textAlign: "center", marginBottom: 18 }}>
+        <div style={{ fontSize: 13, letterSpacing: ".2em", color: "#9AA7BD", fontWeight: 800 }}>REGRESO A CLO · LIQUIDACIÓN Y ALMACÉN</div>
+        <div style={{ fontSize: 40, fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>{new Date(ahora).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}</div>
+        <div style={{ fontSize: 13, color: "#cbd5e1" }}>{enClo.length} vendedor{enClo.length > 1 ? "es" : ""} en CLO · meta {META_MIN} min{alarmas.length ? ` · 🚨 ${alarmas.length} pasado${alarmas.length > 1 ? "s" : ""} de tiempo` : ""}</div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 300px))", justifyContent: "center", gap: 14, maxWidth: 1300, margin: "0 auto" }}>
+        {enClo.map((x) => {
+          const alarma = x.pasado && !enterados[`${x.ruta}|${x.llegada}`];
+          const color = x.total <= META_MIN * 60000 ? "#3DDC97" : x.total <= META_MIN * 1.33 * 60000 ? "#F2B134" : "#FF6B6B";
+          const p = Math.min(100, (x.total / (META_MIN * 60000)) * 100);
+          return (
+            <div key={x.ruta} onClick={(e) => e.stopPropagation()} style={{
+              background: alarma ? "#3b0d0dee" : "#0f172add", border: `2px solid ${alarma ? "#ef4444" : color + "66"}`, borderRadius: 18, padding: 16,
+              animation: alarma ? "cloRojo 1s ease-in-out infinite" : undefined,
+            }}>
+              <div style={{ display: "flex", alignItems: "center" }}>
+                <b style={{ fontSize: 22, flex: 1 }}>{x.ruta}</b>
+                <span style={{ fontSize: 12, color: "#9AA7BD" }}>llegó {hora(x.llegada)}</span>
+              </div>
+              <div style={{ fontSize: 46, fontWeight: 900, color, fontVariantNumeric: "tabular-nums", lineHeight: 1.1, margin: "6px 0" }}>{fmt(x.total)}</div>
+              <div style={{ height: 8, borderRadius: 6, background: "#1e293b", overflow: "hidden" }}>
+                <div style={{ width: `${p}%`, height: "100%", background: color }} />
+              </div>
+              <div style={{ marginTop: 10, fontSize: 14, fontWeight: 700 }}>
+                {x.paso.t}{x.paso.desde ? <span style={{ color: "#9AA7BD", fontWeight: 500 }}> · {fmt(ahora - x.paso.desde)}</span> : null}
+              </div>
+              {alarma && (
+                <button onClick={() => enterado(x)} style={{ marginTop: 12, width: "100%", padding: "10px", borderRadius: 12, border: "none", background: "#ef4444", color: "#fff", fontWeight: 900, fontSize: 15 }}>
+                  🚨 Pasó la meta · Enterado
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ textAlign: "center", marginTop: 18, fontSize: 12.5, color: "#64748b" }}>Toca en cualquier parte para volver</div>
+    </div>
+  );
+}
