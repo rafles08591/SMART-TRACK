@@ -36,6 +36,11 @@ jobs:
           npm ci
           npx cap sync android
 
+      - name: Íconos de la app (desde logo_st.png)
+        run: |
+          python3 -c "import PIL" 2>/dev/null || pip install --quiet --break-system-packages pillow
+          python3 iconos.py
+
       - name: Firebase (google-services.json desde Secrets)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
