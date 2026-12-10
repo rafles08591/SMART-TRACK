@@ -7,6 +7,7 @@ import { ahora as ahoraServidor } from "../relojServidor";
 import React, { useEffect, useState } from "react";
 import { supabaseTiempos } from "./TiemposView";
 import { appNativa, iniciarRelojNativo, detenerRelojNativo } from "../push";
+import { decirUnaVez, vozActiva, cambiarVoz } from "../robotinaVoz";
 
 const fmt = (ms) => {
   if (ms == null || ms < 0) return "--:--";
@@ -17,12 +18,23 @@ const fmt = (ms) => {
 const hora = (ts) => (ts ? new Date(ts).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" }) : "");
 const META_MIN = Number(import.meta.env?.VITE_META_CLO_MIN || 45); // meta de minutos para cerrar todo en CLO
 
+function BotonVoz() {
+  const [on, setOn] = useState(vozActiva());
+  return (
+    <button onClick={() => { cambiarVoz(!on); setOn(!on); }} style={{ position: "absolute", top: 14, right: 14, background: "#0f172acc", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 20, padding: "6px 12px", fontSize: 12.5 }}>
+      {on ? "🔊 Robotina" : "🔇 Robotina"}
+    </button>
+  );
+}
+
 function RelojManana({ inicio, ahora, ruta }) {
   const total = ahora - inicio;
   const nivel = total >= 60 * 60000 ? 2 : total >= META_MIN * 60000 ? 1 : 0;
   const [abierto, setAbierto] = useState(false);
   const [visto, setVisto] = useState(-1); // último nivel en que ya se abrió solo
   // Se abre sola en pantalla completa al llegar a los 45 min y otra vez a la hora
+  // 🗣️ Robotina: buenos días al entrar, ánimo a los 45 min y más fuerte a la hora
+  useEffect(() => { decirUnaVez(`${ruta}|${inicio}|m${nivel}`, ["buenosDias", "manana45", "manana60"][nivel]); }, [ruta, inicio, nivel]);
   useEffect(() => {
     if (nivel > 0 && nivel > visto) {
       setAbierto(true); setVisto(nivel);
@@ -73,6 +85,7 @@ function RelojManana({ inicio, ahora, ruta }) {
       <div style={{ fontSize: nivel === 2 ? 24 : 17, fontWeight: 900, color: nivel ? color : "#cbd5e1", maxWidth: 340 }}>
         {nivel === 2 ? "🚨 Ya pasó 1 hora. ¡Sal a ruta ya, tus clientes te esperan!" : nivel ? `⏰ Ya pasaste los ${META_MIN} min. Termina de cargar y sal a ruta.` : `Te quedan ${faltan} min para salir a tiempo 💪`}
       </div>
+      <BotonVoz />
       <button onClick={() => setAbierto(false)} style={{ marginTop: 22, background: nivel ? color : "transparent", color: nivel ? "#111" : "#94a3b8", border: nivel ? "none" : "1px solid #334155", borderRadius: 20, padding: "10px 22px", fontSize: 14, fontWeight: nivel ? 900 : 500 }}>
         {nivel ? "Ya voy saliendo" : "Minimizar"}
       </button>
@@ -124,6 +137,12 @@ export default function RelojClo({ rutaCodigo }) {
     if (llegada && !salida) iniciarRelojNativo(llegada, rutaCodigo);
     else if (salida) detenerRelojNativo();
   }, [llegada, salida, rutaCodigo]);
+  // 🗣️ Robotina en el regreso: bienvenida, aviso a los 45 min y felicitación al terminar
+  const nivelCierre = !llegada ? -1 : salida ? 3 : ahora - llegada >= META_MIN * 60000 ? 2 : 1;
+  useEffect(() => {
+    if (nivelCierre < 1) return;
+    decirUnaVez(`${rutaCodigo}|${llegada}|c${nivelCierre}`, { 1: "regreso", 2: "regreso45", 3: "terminaste" }[nivelCierre]);
+  }, [nivelCierre, llegada, rutaCodigo]);
   // Al terminar se deja ver el resumen 2 minutos y se quita
   useEffect(() => { if (salida && !cerradoEn) setCerradoEn(ahoraServidor()); }, [salida, cerradoEn]);
   // 🌅 Mañana: entró al CLO y no ha salido a ruta → reloj de preparación (con aviso a los 45 min y alarma a la hora)
@@ -200,6 +219,7 @@ export default function RelojClo({ rutaCodigo }) {
       <div style={{ fontSize: 13, marginTop: 14, color: salida ? "#3DDC97" : "#cbd5e1" }}>
         {salida ? `¡Listo! Terminaste en ${Math.round(total / 60000)} min. Buen descanso 🙌` : actual === "espera" ? "Pasa a liquidación cuando te llamen." : actual === "liq" ? "Estás en liquidación." : "Termina en almacén para tu salida."}
       </div>
+      <BotonVoz />
       <button onClick={() => setMini(true)} style={{ marginTop: 16, background: "transparent", color: "#94a3b8", border: "1px solid #334155", borderRadius: 20, padding: "8px 18px", fontSize: 13 }}>
         Minimizar
       </button>
