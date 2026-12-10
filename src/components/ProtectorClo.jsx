@@ -3,6 +3,7 @@
 // se pone una pantalla completa con el cronómetro de cada uno (desde "Ingreso a CLO (fin de ruta)") y en qué
 // paso va (esperando liquidación, liquidación, almacén). Si alguno pasa la meta, suena una ALARMA y su tarjeta
 // parpadea en rojo hasta que alguien toque "Enterado". También se abre con el botón flotante ⏱️.
+import { ahora as ahoraServidor } from "../relojServidor";
 import React, { useEffect, useRef, useState } from "react";
 import { supabaseTiempos } from "./TiemposView";
 
@@ -45,7 +46,7 @@ function pasoDe(a) {
 
 export default function ProtectorClo() {
   const [rutas, setRutas] = useState({});
-  const [ahora, setAhora] = useState(Date.now());
+  const [ahora, setAhora] = useState(ahoraServidor());
   const [visible, setVisible] = useState(false);
   const [enterados, setEnterados] = useState(() => { try { return JSON.parse(localStorage.getItem("clo_enterados") || "{}"); } catch { return {}; } });
   const ultimoToque = useRef(Date.now());
@@ -65,7 +66,7 @@ export default function ProtectorClo() {
     return () => { vivo = false; clearInterval(t); };
   }, []);
 
-  useEffect(() => { const t = setInterval(() => setAhora(Date.now()), 1000); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => setAhora(ahoraServidor()), 1000); return () => clearInterval(t); }, []);
 
   // Inactividad: cualquier toque reinicia el contador (y "despierta" el audio para que la alarma pueda sonar)
   useEffect(() => {

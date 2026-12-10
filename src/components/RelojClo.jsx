@@ -3,6 +3,7 @@
 // vendedor se le pone solo una pantalla completa con un cronómetro de cuánto lleva desde que llegó, y el
 // avance de Liquidación → Almacén → Salida de CLO (con el tiempo de cada uno). Se puede minimizar a una
 // burbuja. Al marcarse la "Salida de CLO final" muestra el resumen y se quita solo.
+import { ahora as ahoraServidor } from "../relojServidor";
 import React, { useEffect, useState } from "react";
 import { supabaseTiempos } from "./TiemposView";
 import { appNativa, iniciarRelojNativo, detenerRelojNativo } from "../push";
@@ -18,7 +19,7 @@ const META_MIN = Number(import.meta.env?.VITE_META_CLO_MIN || 45); // meta de mi
 
 export default function RelojClo({ rutaCodigo }) {
   const [areas, setAreas] = useState(null);
-  const [ahora, setAhora] = useState(Date.now());
+  const [ahora, setAhora] = useState(ahoraServidor());
   const [mini, setMini] = useState(false);
   const [cerradoEn, setCerradoEn] = useState(null);
 
@@ -38,7 +39,7 @@ export default function RelojClo({ rutaCodigo }) {
   }, [rutaCodigo]);
 
   useEffect(() => {
-    const t = setInterval(() => setAhora(Date.now()), 1000);
+    const t = setInterval(() => setAhora(ahoraServidor()), 1000);
     return () => clearInterval(t);
   }, []);
 
@@ -61,7 +62,7 @@ export default function RelojClo({ rutaCodigo }) {
     else if (salida) detenerRelojNativo();
   }, [llegada, salida, rutaCodigo]);
   // Al terminar se deja ver el resumen 2 minutos y se quita
-  useEffect(() => { if (salida && !cerradoEn) setCerradoEn(Date.now()); }, [salida, cerradoEn]);
+  useEffect(() => { if (salida && !cerradoEn) setCerradoEn(ahoraServidor()); }, [salida, cerradoEn]);
   if (!llegada) return null;
   if (salida && cerradoEn && ahora - cerradoEn > 2 * 60 * 1000) return null;
 

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { ahora } from "../relojServidor";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Truck,
@@ -341,7 +342,7 @@ function TableroVivo({ rutas, rutasHoy, now, accionesDisponibles, esRutaSuplente
 export default function TiemposView({ identidad, misAreas = [], onLogout, data = null, persistFresco = null }) {
   const [activo, setActivo] = useState(EMPTY_ACTIVO);
   const [historial, setHistorial] = useState([]);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(ahora());
   const [loading, setLoading] = useState(true);
   const [lastSync, setLastSync] = useState(null);
   const [showHistorial, setShowHistorial] = useState(false);
@@ -426,7 +427,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
   }, [fetchTodo]);
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => setNow(ahora()), 1000);
     return () => clearInterval(t);
   }, []);
 
@@ -467,7 +468,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
     if (fresh.fecha !== hoy) fresh = { fecha: hoy, rutas: {} };
     const r = normalizarRuta(fresh.rutas[ruta], ruta);
     if (r.areas[areaKey].ts) return;
-    const ts = Date.now();
+    const ts = ahora();
     let areasNuevas = { ...r.areas, [areaKey]: { ts, usuario: identidad, ...extra } };
     let rutaActualizada = { ...r, areas: areasNuevas };
 
@@ -497,7 +498,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
     if (fresh.fecha !== hoy) fresh = { fecha: hoy, rutas: {} };
     const r = normalizarRuta(fresh.rutas[ruta], ruta);
     if (r.areas[areaKey].entrada) return;
-    const ts = Date.now();
+    const ts = ahora();
     const nuevaRuta = { ...r, areas: { ...r.areas, [areaKey]: { entrada: ts, salida: null, usuario: identidad } } };
     await guardarActivo({ fecha: hoy, rutas: { ...fresh.rutas, [ruta]: nuevaRuta } });
   };
@@ -509,7 +510,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
     if (fresh.fecha !== hoy) return;
     const r = fresh.rutas[ruta];
     if (!r || !r.areas[areaKey].entrada || r.areas[areaKey].salida) return;
-    const ts = Date.now();
+    const ts = ahora();
 
     let areasNuevas = { ...r.areas, [areaKey]: { ...r.areas[areaKey], salida: ts } };
     let rutaActualizada = { ...r, areas: areasNuevas };
