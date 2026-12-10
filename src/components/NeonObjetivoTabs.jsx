@@ -170,13 +170,13 @@ const Tile = memo(function Tile({ tKey, label, icon, img, color, active, pulse, 
       onMouseUp={() => setPressed(false)}
       onMouseLeave={() => setPressed(false)}
       style={{
-        position: "relative", width: 104, minHeight: 96, boxSizing: "border-box",
-        display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-        gap: 7, padding: "14px 6px", borderRadius: 14, cursor: "pointer", textAlign: "center",
+        position: "relative", width: "100%", minHeight: 74, boxSizing: "border-box",
+        display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "flex-start",
+        gap: 12, padding: "12px 14px", borderRadius: 14, cursor: "pointer", textAlign: "left",
         border: `1px solid ${active ? color : color + "38"}`,
         background: flash
-          ? `radial-gradient(120% 140% at 50% -10%, ${color}66, transparent 70%), linear-gradient(155deg, #0b2a1a 0%, #0a1a12 100%)`
-          : `radial-gradient(120% 140% at 50% -10%, ${color}22, transparent 60%), linear-gradient(155deg, #0e1626 0%, #0a1220 100%)`,
+          ? `radial-gradient(120% 140% at 0% 50%, ${color}55, transparent 70%), linear-gradient(155deg, #0b2a1a 0%, #0a1a12 100%)`
+          : `linear-gradient(155deg, #111a2c 0%, #0b1322 100%)`,
         boxShadow: active ? `0 0 16px -3px ${color}` : "none",
         transform: pressed ? "scale(0.93)" : "scale(1)",
         transition: "transform .12s ease, border-color .2s ease",
@@ -222,25 +222,34 @@ const Tile = memo(function Tile({ tKey, label, icon, img, color, active, pulse, 
       )}
 
       <span style={{
-        width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center",
-        color, borderRadius: 8, boxShadow: `0 0 8px -1px ${color}90`,
+        width: 46, height: 46, flex: "none", display: "flex", alignItems: "center", justifyContent: "center",
+        color, borderRadius: 12, background: `${color}1f`, border: `1px solid ${color}55`, boxShadow: `0 0 12px -4px ${color}`,
       }}>
         {img ? (
-          <img src={img} alt={label} style={{ width: 24, height: "auto", borderRadius: 4 }} />
+          <img src={img} alt={label} style={{ width: 28, height: "auto", borderRadius: 4 }} />
         ) : (
-          <TileIcon name={icon} width={22} height={22} />
+          <TileIcon name={icon} width={24} height={24} />
         )}
       </span>
 
-      <span style={{
-        fontSize: 10.5, fontWeight: 700, lineHeight: 1.15, color,
-        textShadow: `0 0 4px ${color}90`,
-      }}>
-        {label}
+      <span style={{ fontSize: 14, fontWeight: 650, lineHeight: 1.2, color: "#E8EDF5", minWidth: 0 }}>
+        {etiqueta(label)}
       </span>
     </button>
   );
 });
+
+// Etiqueta de la tarjeta en formato título ("CARTERA VENCIDA" → "Cartera Vencida"); siglas se quedan
+const SIGLAS = new Set(["OTC", "MAX", "OPEN", "KM", "PWST", "CLO", "PIN", "ERP", "DÍA"]);
+const MENORES = new Set(["de", "del", "la", "el", "y", "a", "para", "por", "en"]);
+function etiqueta(t) {
+  return String(t || "").split(/\s+/).map((w, i) => {
+    if (SIGLAS.has(w.toUpperCase()) && w.toUpperCase() !== "DÍA") return w.toUpperCase();
+    const l = w.toLowerCase();
+    if (i > 0 && MENORES.has(l)) return l;
+    return l.charAt(0).toUpperCase() + l.slice(1);
+  }).join(" ");
+}
 
 // Sin acentos y en minúsculas, para buscar "almacen" y encontrar "ALMACÉN"
 const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
@@ -303,11 +312,65 @@ export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, c
         count={conteos[t.key] || 0} onSelect={elegir} />
     );
   };
-  const rejilla = { display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10 };
+  const rejilla = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(46%, 190px), 1fr))", gap: 10 };
+  const [menu, setMenu] = useState(false);
+  const ancho = typeof window !== "undefined" ? window.innerWidth : 400;
+  const [escritorio, setEscritorio] = useState(ancho >= 1100);
+  useEffect(() => {
+    const f = () => setEscritorio(window.innerWidth >= 1100);
+    window.addEventListener("resize", f);
+    return () => window.removeEventListener("resize", f);
+  }, []);
+  const irA = (fam) => {
+    setMenu(false);
+    const el = document.getElementById(`fam-${fam}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const navFamilias = (
+    <nav style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      {grouped.map((g) => {
+        const [emoji, ...resto] = g.fam.split(" ");
+        return (
+          <button key={g.fam} type="button" onClick={() => irA(g.fam)} style={{
+            display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10, border: "1px solid transparent",
+            background: "transparent", color: "#cbd5e1", fontSize: 14, fontWeight: 600, textAlign: "left", cursor: "pointer",
+          }}
+            onMouseEnter={(e) => { e.currentTarget.style.background = "#141d31"; }} onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}>
+            <span style={{ width: 22, textAlign: "center" }}>{emoji}</span>{resto.join(" ")}
+            <span style={{ marginLeft: "auto", fontSize: 11, color: "#64748b" }}>{g.items.length}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
 
   return (
-    <div style={{ marginBottom: 6 }}>
-      <div style={{ position: "relative", marginBottom: 16 }}>
+    <div style={{ marginBottom: 6, display: escritorio ? "grid" : "block", gridTemplateColumns: escritorio ? "220px 1fr" : undefined, gap: 20, alignItems: "start" }}>
+      {escritorio && (
+        <aside style={{ position: "sticky", top: 12, background: "#0b1220", border: "1px solid #1e2a42", borderRadius: 16, padding: "14px 10px" }}>
+          <div style={{ fontSize: 11, letterSpacing: ".12em", color: "#64748b", fontWeight: 800, padding: "0 12px 8px" }}>MÓDULOS</div>
+          {navFamilias}
+        </aside>
+      )}
+      {!escritorio && menu && (
+        <div onClick={() => setMenu(false)} style={{ position: "fixed", inset: 0, background: "#000a", zIndex: 9000 }}>
+          <aside onClick={(e) => e.stopPropagation()} style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 260, background: "#0b1220", borderRight: "1px solid #1e2a42", padding: "18px 10px", overflowY: "auto" }}>
+            <div style={{ display: "flex", alignItems: "center", padding: "0 12px 12px" }}>
+              <b style={{ flex: 1, color: "#E8EDF5" }}>Módulos</b>
+              <button type="button" onClick={() => setMenu(false)} style={{ background: "transparent", border: "none", color: "#94a3b8", fontSize: 22, cursor: "pointer" }}>×</button>
+            </div>
+            {navFamilias}
+          </aside>
+        </div>
+      )}
+      <div style={{ minWidth: 0 }}>
+      <div style={{ position: "relative", marginBottom: 16, display: "flex", gap: 8 }}>
+        {!escritorio && (
+          <button type="button" aria-label="Menú de módulos" onClick={() => setMenu(true)} style={{
+            flex: "none", width: 44, borderRadius: 12, border: "1px solid #1e2a42", background: "#0b1220", color: "#cbd5e1", fontSize: 20, cursor: "pointer",
+          }}>☰</button>
+        )}
+        <div style={{ position: "relative", flex: 1 }}>
         <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#64748b", display: "flex" }}>
           <TileIcon name="search" width={18} height={18} />
         </span>
@@ -331,6 +394,7 @@ export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, c
             ×
           </button>
         )}
+        </div>
       </div>
       {q && visibles.length === 0 && (
         <div style={{ textAlign: "center", color: "#94a3b8", fontSize: 13, padding: "14px 0 20px" }}>
@@ -339,18 +403,19 @@ export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, c
       )}
       {!q && favoritos.length >= 3 && (
         <div style={{ marginBottom: 18 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 800, letterSpacing: ".04em", textTransform: "uppercase", color: "#fde047", marginBottom: 8 }}>⭐ Tus más usados</div>
+          <div style={{ fontSize: 12.5, fontWeight: 800, letterSpacing: ".06em", textTransform: "uppercase", color: "#fde047", marginBottom: 10, textAlign: "left" }}>⭐ Tus más usados</div>
           <div style={rejilla}>{favoritos.map(renderTile)}</div>
         </div>
       )}
       {grouped.map((g) => (
-        <div key={g.fam} style={{ marginBottom: 14 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 800, letterSpacing: ".04em", textTransform: "uppercase", color: "#cbd5e1", marginBottom: 8 }}>
+        <div key={g.fam} id={`fam-${g.fam}`} style={{ marginBottom: 18, scrollMarginTop: 12 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 800, letterSpacing: ".06em", textTransform: "uppercase", color: "#94a3b8", marginBottom: 10, textAlign: "left" }}>
             {g.fam}
           </div>
           <div style={rejilla}>{g.items.map(renderTile)}</div>
         </div>
       ))}
+      </div>
       <style>{`
         @keyframes neonPulse {
           0%, 100% { opacity: 0.25; }
