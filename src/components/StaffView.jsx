@@ -26,6 +26,7 @@ import RepartidorAhogadoView from "./RepartidorAhogadoView";
 import MesaControlView from "./MesaControlView";
 import MesaControlErp from "./MesaControlErp";
 import PanelHoy from "./PanelHoy";
+import ProtectorClo from "./ProtectorClo";
 import CuponeraView from "./CuponeraView";
 import TiemposView from "./TiemposView";
 import UnidadesView, { unidadYaRegistradaHoy, CLO_PVR, CLO_TEPIC } from "./UnidadesView";
@@ -475,6 +476,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
   return (
     <div className="contenedor-app" style={{ maxWidth: 820, margin: "0 auto", padding: "24px 18px 60px", position: "relative", zIndex: 0 }}>
       <FondoDeFondo url={fondoUrl} />
+      <ProtectorClo />
       <TopBar title="Panel Staff" subtitle={`Periodo ${data.periodo.inicio} → ${data.periodo.fin} · ${stats.restantes} días hábiles restantes (Lun-Sáb)`} onLogout={onLogout} onRefresh={onRefresh} refrescando={refrescando} />
 
       {!pantallaAbierta && !esUsuarioApp && (
@@ -522,6 +524,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
               estadoTabs={estadoTabsActividades}
               conteos={{ pedidos_otc: pedidosOtcNuevos, cartera_vencida: (puesto === "supervisor" || puesto === "gerente") ? conteoCarteraVencida : 0 }}
               usuarioFavoritos={staffUsername || puesto}
+              conMenu
             />
           )}
 
