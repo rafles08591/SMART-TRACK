@@ -3,6 +3,8 @@
 // facturación, OTC) y las alertas. Cada cuadrito abre su módulo. Se refresca cada 10 minutos.
 import React, { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient";
+import { estadoPush, activarPush, probarPush, desactivarPush, esIphone, instaladaComoApp } from "../push";
+import PermisosNativos from "./PermisosNativos";
 
 const hoyMX = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
 const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "numeric", minute: "2-digit" }) : "—");
@@ -20,7 +22,46 @@ function Chip({ icon, titulo, children, color = "#94a3b8", onClick }) {
   );
 }
 
-export default function PanelHoy({ data, pedidosOtcNuevos = 0, onAbrir }) {
+// Botón para activar las notificaciones en este celular (alarma de CLO aunque la app esté cerrada)
+function AvisosCelular({ quien, puesto }) {
+  const [st, setSt] = useState(null);
+  const [msg, setMsg] = useState("");
+  const leer = () => estadoPush().then(setSt).catch(() => setSt({ soportado: false }));
+  useEffect(() => {
+    leer();
+    const v = () => { if (document.visibilityState === "visible") leer(); };
+    document.addEventListener("visibilitychange", v);
+    return () => document.removeEventListener("visibilitychange", v);
+  }, []);
+  if (!st) return null;
+  const correr = async (fn, ok) => { setMsg("…"); try { await fn(); setMsg(ok); } catch (e) { setMsg(`⚠️ ${e.message}`); } leer(); };
+  const iphoneSinInstalar = esIphone() && !instaladaComoApp();
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8, fontSize: 12.5 }}>
+      {st.activo ? (
+        <>
+          <span style={{ color: "#3DDC97" }}>🔔 Avisos activados en este dispositivo</span>
+          <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => correr(() => probarPush(st.endpoint), "Te mandé una notificación de prueba.")}>Probar</button>
+          <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => correr(desactivarPush, "Avisos desactivados.")}>Desactivar</button>
+        </>
+      ) : st.nativo ? (
+        <div style={{ flex: 1, minWidth: 240 }}>
+          <div style={{ marginBottom: 6, color: "#F2B134" }}>🔔 Activa la alarma de CLO en este celular:</div>
+          <PermisosNativos st={st} onActivar={() => correr(() => activarPush({ quien, puesto }), "✅ Listo: te llegará la alarma aunque cierres la app.")} />
+        </div>
+      ) : iphoneSinInstalar ? (
+        <span style={{ color: "#F2B134" }}>📲 Para recibir la alarma en iPhone: Compartir → <b>Agregar a inicio</b> y abre SMART-TRACK desde ese ícono.</span>
+      ) : st.soportado ? (
+        <button className="btn" style={{ fontSize: 12.5, padding: "6px 12px" }} onClick={() => correr(() => activarPush({ quien, puesto }), "✅ Listo: te llegará la alarma aunque cierres la app.")}>🔔 Activar alarma de CLO en este celular</button>
+      ) : (
+        <span style={{ color: "#94a3b8" }}>Este navegador no permite notificaciones.</span>
+      )}
+      {msg && <span style={{ color: msg.startsWith("⚠️") ? "#FF6B6B" : "#9AA7BD" }}>{msg}</span>}
+    </div>
+  );
+}
+
+export default function PanelHoy({ data, pedidosOtcNuevos = 0, onAbrir, quien, puesto }) {
   const [mesa, setMesa] = useState(null);
   const [fact, setFact] = useState(null);
   const [envios, setEnvios] = useState(null);
@@ -90,6 +131,7 @@ export default function PanelHoy({ data, pedidosOtcNuevos = 0, onAbrir }) {
           {envios && promo.length ? <> · {entregados}/{promo.length} WhatsApp entregados{fallPromo ? ` · ${fallPromo} fallidos` : ""}</> : ""}
         </Chip>
       </div>
+      <AvisosCelular quien={quien} puesto={puesto} />
       {alertas.length > 0 && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
           {alertas.map((a, i) => (

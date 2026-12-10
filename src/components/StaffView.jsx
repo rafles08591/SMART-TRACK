@@ -489,7 +489,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
         />
       )}
       {!pantallaAbierta && !esUsuarioApp && (puesto === "gerente" || puesto === "supervisor" || puesto === "supervisor2") && (
-        <PanelHoy data={data} pedidosOtcNuevos={pedidosOtcNuevos} onAbrir={(k) => { setTab("resumen"); setObjTab(k); setPantallaAbierta(true); }} />
+        <PanelHoy data={data} pedidosOtcNuevos={pedidosOtcNuevos} quien={staffUsername || puesto} puesto={puesto} onAbrir={(k) => { setTab("resumen"); setObjTab(k); setPantallaAbierta(true); }} />
       )}
 
 

@@ -1,0 +1,11 @@
+{
+  "appId": "mx.jmd.smarttrack",
+  "appName": "SMART-TRACK",
+  "webDir": "www",
+  "server": {
+    "url": "https://smart-track-orpin.vercel.app",
+    "cleartext": false,
+    "allowNavigation": ["smart-track-orpin.vercel.app", "*.supabase.co"]
+  },
+  "android": { "allowMixedContent": false, "backgroundColor": "#070b14" }
+}

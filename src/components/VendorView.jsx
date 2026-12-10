@@ -18,6 +18,7 @@ import SwipeBackScreen from "./SwipeBackScreen";
 import TopBar from "./TopBar";
 import DiaKpis from "./DiaKpis";
 import RelojClo from "./RelojClo";
+import AvisosVendedor from "./AvisosVendedor";
 import MesaControlView from "./MesaControlView";
 import CuponeraView from "./CuponeraView";
 import RallyOtcView from "./RallyOtcView";
@@ -147,6 +148,7 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
         onRefresh={onRefresh}
         refrescando={refrescando}
       />
+      <AvisosVendedor ruta={rutaCodigo} nombre={nombre || vendedor.name} />
 
       {!pantallaAbierta && !coachAbierto && (
         <div style={{ display: "flex", justifyContent: "flex-end", margin: "10px 0 0" }}>

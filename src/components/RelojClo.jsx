@@ -5,6 +5,7 @@
 // burbuja. Al marcarse la "Salida de CLO final" muestra el resumen y se quita solo.
 import React, { useEffect, useState } from "react";
 import { supabaseTiempos } from "./TiemposView";
+import { appNativa, iniciarRelojNativo, detenerRelojNativo } from "../push";
 
 const fmt = (ms) => {
   if (ms == null || ms < 0) return "--:--";
@@ -41,8 +42,24 @@ export default function RelojClo({ rutaCodigo }) {
     return () => clearInterval(t);
   }, []);
 
+  // Si tocó la notificación o regresó a la app, el reloj vuelve a pantalla completa
+  useEffect(() => {
+    const abrir = () => setMini(false);
+    const alVolver = () => { if (document.visibilityState === "visible") abrir(); };
+    const msg = (e) => { if (e.data?.tipo === "abrir") abrir(); };
+    document.addEventListener("visibilitychange", alVolver);
+    navigator.serviceWorker?.addEventListener?.("message", msg);
+    return () => { document.removeEventListener("visibilitychange", alVolver); navigator.serviceWorker?.removeEventListener?.("message", msg); };
+  }, []);
+
   const llegada = areas?.ingreso_clo_fin?.ts || null;
   const salida = areas?.salida_clo_final?.ts || null;
+  // 📱 En la app de Android: prende/apaga el reloj nativo (burbuja sobre otras apps) por si no llegó el aviso
+  useEffect(() => {
+    if (!appNativa()) return;
+    if (llegada && !salida) iniciarRelojNativo(llegada, rutaCodigo);
+    else if (salida) detenerRelojNativo();
+  }, [llegada, salida, rutaCodigo]);
   // Al terminar se deja ver el resumen 2 minutos y se quita
   useEffect(() => { if (salida && !cerradoEn) setCerradoEn(Date.now()); }, [salida, cerradoEn]);
   if (!llegada) return null;

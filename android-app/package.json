@@ -1,0 +1,13 @@
+{
+  "name": "smart-track-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "SMART-TRACK para Android (Capacitor): abre la app web y agrega el reloj de CLO nativo",
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11"
+  }
+}

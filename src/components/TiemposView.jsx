@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { enviarKmErp } from "../kmErp";
+import { avisarVendedorClo } from "../push";
 import { createClient } from "@supabase/supabase-js";
 
 // Este panel de tiempos vive en su PROPIO proyecto de Supabase (independiente
@@ -306,6 +307,7 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
     rutaActualizada = { ...rutaActualizada, finalizado: completas, finalizadoTs: completas ? ts : rutaActualizada.finalizadoTs };
 
     await guardarActivo({ fecha: hoy, rutas: { ...fresh.rutas, [ruta]: rutaActualizada } });
+    if (areaKey === "ingreso_clo_fin") avisarVendedorClo(ruta); // ⏱️ al vendedor le llega su reloj al celular
 
     if (completas) {
       const freshHist = await fetchLatestHistorial();

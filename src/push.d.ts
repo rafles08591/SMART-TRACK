@@ -1,0 +1,14 @@
+export function registrarServiceWorker(): void;
+export function pushSoportado(): boolean;
+export function esIphone(): boolean;
+export function instaladaComoApp(): boolean;
+export function estadoPush(): Promise<{ soportado: boolean; nativo?: boolean; faltan?: { k: string; nombre: string }[]; registrado?: boolean; permiso?: string; activo?: boolean; endpoint?: string | null }>;
+export function activarPush(o?: { quien?: string; puesto?: string; ruta?: string }): Promise<string>;
+export function probarPush(endpoint: string): Promise<unknown>;
+export function desactivarPush(): Promise<void>;
+export function avisarVendedorClo(ruta: string): Promise<unknown>;
+export function appNativa(): any;
+export const PERMISOS_NATIVOS: { k: string; nombre: string }[];
+export function pedirPermisoNativo(cual: string): Promise<void>;
+export function iniciarRelojNativo(llegada: number, ruta: string): void;
+export function detenerRelojNativo(): void;
