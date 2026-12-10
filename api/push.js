@@ -138,10 +138,21 @@ async function marcarEnviado(clave, ruta, nivel) {
   await sb('push_avisos?on_conflict=clave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ clave, ruta, nivel, enviado_en: new Date().toISOString() }]) });
 }
 
+// 🗣️ Frases de Robotina (las dice el celular en voz alta)
+const azar = (l) => l[Math.floor(Math.random() * l.length)];
+const VOZ = {
+  buenosDias: ['¡Buenos días, campeón! Hoy va a ser un gran día. Carga rápido y a ruta.', '¡Buen día! Llegaste al CLO. A darle con todo, tú puedes.', '¡Arriba, campeón! Hoy rompemos la meta. Vámonos rápido a ruta.'],
+  manana45: ['Ánimo, campeón. ¡A ruta, tú puedes!', 'Ya pasaron cuarenta y cinco minutos. Tus clientes te esperan, ¡vámonos!', 'Vamos, campeón, termina de cargar y sal a ruta. ¡Hoy es tu día!'],
+  manana60: ['Ya pasó una hora, campeón. ¡Sal a ruta ya, tus clientes te esperan!', 'Una hora en el CLO. ¡Arranca ya, tú puedes con todo!'],
+  regreso: ['¡Bien hecho, campeón! Ya estás de regreso. A liquidar rápido.', 'Llegaste al CLO. Excelente trabajo hoy, vamos a cerrar el día rápido.'],
+  regreso30: ['Vas bien, campeón. Treinta minutos, ya casi terminas.', 'Ánimo, ya casi cierras el día.'],
+  regreso45: ['Ya pasaron cuarenta y cinco minutos. Apúrale a cerrar, campeón.', 'Se nos fue la meta, ¡vamos a cerrar ya!'],
+};
+
 // ⏱️ Avisos al celular del VENDEDOR: 1 = al entrar a CLO, 2 = a los 30 min, 3 = pasó la meta
 function avisoVendedor(x, nivel) {
   // fcm: datos para la app de Android (arranca el reloj nativo con burbuja y pantalla completa)
-  const base = { tag: 'clo-mio', url: '/?reloj=1', fcm: { tipo: nivel === 1 ? 'clo_inicio' : 'aviso', llegada: x.llegada, ruta: x.ruta, meta: META_MIN } };
+  const base = { tag: 'clo-mio', url: '/?reloj=1', fcm: { tipo: nivel === 1 ? 'clo_inicio' : 'aviso', llegada: x.llegada, ruta: x.ruta, meta: META_MIN, voz: azar(nivel === 1 ? VOZ.regreso : nivel === 2 ? VOZ.regreso30 : VOZ.regreso45) } };
   if (nivel === 1) return { ...base, title: `⏱️ Entraste al CLO a las ${horaMx(x.llegada)}`, body: `Tu reloj ya está corriendo · meta ${META_MIN} min. Toca para verlo.` };
   if (nivel === 2) return { ...base, title: `⏱️ Llevas ${fmtMin(x.total)} en CLO`, body: `Vas ${x.paso}. Te quedan ${Math.max(0, META_MIN - Math.floor(x.total / 60000))} min para la meta.` };
   return { ...base, title: `🚨 Pasaste la meta: ${fmtMin(x.total)} en CLO`, body: `Vas ${x.paso}. Apúrale para cerrar liquidación y almacén.` };
@@ -198,7 +209,13 @@ async function llegadaGps(token) {
     body: JSON.stringify([{ key: 'board-activo', value: nuevo, updated_at: new Date().toISOString() }]),
   });
   if (!w.ok) return { ok: false, motivo: `no se pudo guardar (${w.status})`, ruta };
-  const avisos = areaKey === 'ingreso_clo_fin' ? await avisarVendedores(enClo(nuevo.rutas, Date.now()), hoy, ruta) : 0;
+  let avisos = 0;
+  if (areaKey === 'ingreso_clo_fin') avisos = await avisarVendedores(enClo(nuevo.rutas, Date.now()), hoy, ruta);
+  else {
+    // 🌅 Buenos días de Robotina
+    const subsV = await sb(`push_suscripciones?ruta=eq.${encodeURIComponent(ruta)}&select=endpoint,keys`);
+    if (subsV.length) avisos = await enviar(subsV, { title: `🌅 ¡Buenos días! Entraste al CLO a las ${horaMx(ts)}`, body: `Meta: salir a ruta antes de ${META_MIN} min. ¡Tú puedes!`, tag: 'manana-mio', url: '/', fcm: { tipo: 'aviso', voz: azar(VOZ.buenosDias) } });
+  }
   return { ok: true, ruta, marcado: areaKey, ts, avisos };
 }
 
@@ -211,6 +228,7 @@ async function revisarManana(rutas, hoy, ahora) {
   if (!sinSalir.length) return 0;
   const staff = await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys');
   let avisos = 0;
+  revisarManana.detalle = [];
   for (const x of sinSalir) {
     const nivel = x.total < 60 * 60000 ? 1 : 2 + Math.floor((x.total - 60 * 60000) / (15 * 60000));
     const intensa = nivel >= 2;
@@ -229,11 +247,12 @@ async function revisarManana(rutas, hoy, ahora) {
     // vendedor
     const claveV = `${clave}|vendedor`;
     const subsV = await sb(`push_suscripciones?ruta=eq.${encodeURIComponent(x.ruta)}&select=endpoint,keys`);
+    revisarManana.detalle.push(`${x.ruta} ${Math.floor(x.total / 60000)} min · staff ${staff.length} cel · vendedor ${subsV.length} cel`);
     if (subsV.length && !(await yaEnviado(claveV, nivel))) {
       await enviar(subsV, {
         title: intensa ? `🚨 Llevas ${min} min en CLO: ¡sal a ruta ya!` : `⏰ Llevas ${min} min en CLO`,
         body: intensa ? 'Ya pasó la hora desde que entraste. Tus clientes te esperan.' : `La meta es salir a ruta antes de ${META_MIN} min.`,
-        tag: 'manana-mio', url: '/', fcm: { tipo: 'aviso', intensa: intensa ? '1' : '0' },
+        tag: 'manana-mio', url: '/', fcm: { tipo: 'aviso', intensa: intensa ? '1' : '0', voz: azar(intensa ? VOZ.manana60 : VOZ.manana45) },
       });
       await marcarEnviado(claveV, x.ruta, nivel);
     }
@@ -245,9 +264,11 @@ async function revisarClo() {
   const { hoy, rutas } = await leerTablero();
   if (!rutas) return { avisos: 0, nota: 'sin tablero de hoy' };
   const ahora = Date.now();
+  revisarManana.detalle = [];
   const avisosManana = await revisarManana(rutas, hoy, ahora);
+  const sinSalir = revisarManana.detalle;
   const dentro = enClo(rutas, ahora);
-  if (!dentro.length) return { avisos: 0, avisosManana };
+  if (!dentro.length) return { avisos: 0, avisosManana, sinSalir };
   const avisosVendedor = await avisarVendedores(dentro, hoy);
   // 🚨 Alarma al STAFF: al pasar la meta y luego cada 30 min mientras siga en CLO
   let avisos = 0;
@@ -265,7 +286,7 @@ async function revisarClo() {
     await marcarEnviado(clave, x.ruta, nivel);
     avisos += 1;
   }
-  return { avisos, avisosVendedor, avisosManana };
+  return { avisos, avisosVendedor, avisosManana, sinSalir };
 }
 
 export default async function handler(req, res) {
