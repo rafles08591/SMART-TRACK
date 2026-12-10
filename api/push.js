@@ -173,22 +173,33 @@ async function llegadaGps(token) {
   const r = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?key=eq.board-activo&select=value`, { headers: h });
   const [fila] = r.ok ? await r.json() : [];
   const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
-  const v = fila?.value;
-  if (!v || v.fecha !== hoy) return { ok: false, motivo: 'sin tablero de hoy', ruta };
-  const rr = v.rutas?.[ruta];
-  const salio = rr?.areas?.salida_ruta?.ts;
-  if (!salio) return { ok: false, motivo: 'todavía no sale a ruta', ruta };
-  if (Date.now() - salio < 60 * 60000) return { ok: false, motivo: 'salió hace menos de 1 hora', ruta };
-  if (rr.areas.ingreso_clo_fin?.ts) return { ok: false, motivo: 'ya tenía ingreso', ruta };
+  const hora = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hour12: false }));
+  // Día nuevo: si todavía nadie marca nada hoy, se arranca el tablero del día (igual que hace Tiempos)
+  const v = fila?.value && fila.value.fecha === hoy ? fila.value : { fecha: hoy, rutas: {} };
+  const rr = v.rutas?.[ruta] || { ruta, areas: {} };
+  const A = rr.areas || {};
+  const salio = A.salida_ruta?.ts;
+  let areaKey;
+  if (!salio) {
+    // 🌅 Mañana: llegada al CLO para empezar el día (de 4 am a 1 pm, si no tiene ingreso todavía)
+    if (A.ingreso_clo?.ts) return { ok: false, motivo: 'ya tenía ingreso de la mañana', ruta };
+    if (hora < 4 || hora >= 13) return { ok: false, motivo: 'fuera del horario de entrada de la mañana', ruta };
+    areaKey = 'ingreso_clo';
+  } else {
+    // 🌆 Regreso de ruta: fin de ruta (solo si salió hace más de 1 hora)
+    if (Date.now() - salio < 60 * 60000) return { ok: false, motivo: 'salió hace menos de 1 hora', ruta };
+    if (A.ingreso_clo_fin?.ts) return { ok: false, motivo: 'ya tenía ingreso', ruta };
+    areaKey = 'ingreso_clo_fin';
+  }
   const ts = Date.now();
-  const nuevo = { ...v, rutas: { ...v.rutas, [ruta]: { ...rr, areas: { ...rr.areas, ingreso_clo_fin: { ts, usuario: '📍 GPS' } } } } };
+  const nuevo = { ...v, rutas: { ...v.rutas, [ruta]: { ...rr, ruta, areas: { ...A, [areaKey]: { ts, usuario: '📍 GPS' } } } } };
   const w = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?on_conflict=key`, {
     method: 'POST', headers: { ...h, Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify([{ key: 'board-activo', value: nuevo, updated_at: new Date().toISOString() }]),
   });
   if (!w.ok) return { ok: false, motivo: `no se pudo guardar (${w.status})`, ruta };
-  const avisos = await avisarVendedores(enClo(nuevo.rutas, Date.now()), hoy, ruta);
-  return { ok: true, ruta, marcado: ts, avisos };
+  const avisos = areaKey === 'ingreso_clo_fin' ? await avisarVendedores(enClo(nuevo.rutas, Date.now()), hoy, ruta) : 0;
+  return { ok: true, ruta, marcado: areaKey, ts, avisos };
 }
 
 async function revisarClo() {
