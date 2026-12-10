@@ -25,6 +25,7 @@ import TablaPorRutaHoy from "./TablaPorRutaHoy";
 import RepartidorAhogadoView from "./RepartidorAhogadoView";
 import MesaControlView from "./MesaControlView";
 import MesaControlErp from "./MesaControlErp";
+import PanelHoy from "./PanelHoy";
 import CuponeraView from "./CuponeraView";
 import TiemposView from "./TiemposView";
 import UnidadesView, { unidadYaRegistradaHoy, CLO_PVR, CLO_TEPIC } from "./UnidadesView";
@@ -45,7 +46,7 @@ import RelojChecadorView from "./RelojChecadorView";
 import PanelFondoPersonalizado, { useFondoPersonalizado, FondoDeFondo } from "./FondoPersonalizado";
 import EscaleraStaffView from "./EscaleraStaffView";
 import CarteraVencidaView from "./CarteraVencidaView";
-import { hayCarteraVencidaGlobal } from "../carteraVencidaParser";
+import { hayCarteraVencidaGlobal, esVencido, esDeEsteAno } from "../carteraVencidaParser";
 import AltasClienteStaffView from "./AltasClienteStaffView";
 import OtcVentasView from "./OtcVentasView";
 import ResetPinView from "./ResetPinView";
@@ -309,6 +310,10 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
   // Estado de cada checklist de actividades, para pintar la pestaña
   // parpadeando en rojo (hay pendientes) o en verde (todo completo).
   const rutaPropiaStaff = puesto === "supervisor" ? "SUPERVISOR-1" : puesto === "supervisor2" ? "SUPERVISOR-2" : puesto === "gerente" ? "GERENTE" : null;
+  // Documentos vencidos de este año (número en el ícono de Cartera vencida)
+  const conteoCarteraVencida = React.useMemo(() => {
+    return (data?.carteraVencida?.registros || []).filter((r) => esDeEsteAno(r) && esVencido(r)).length;
+  }, [data?.carteraVencida]);
   const estadoTabsActividades = {
     pedidos_otc: pedidosOtcNuevos > 0 ? "pedido_nuevo" : undefined,
     actividades_dia: (data.actividades?.dia?.items || []).length === 0 ? undefined : (data.actividades.dia.items.every((it) => it.hecha) ? "completo" : "pendiente"),
@@ -481,12 +486,17 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
           onAbrir={() => { setTab("resumen"); setObjTab("scorecard"); setPantallaAbierta(true); }}
         />
       )}
+      {!pantallaAbierta && !esUsuarioApp && (puesto === "gerente" || puesto === "supervisor" || puesto === "supervisor2") && (
+        <PanelHoy data={data} pedidosOtcNuevos={pedidosOtcNuevos} onAbrir={(k) => { setTab("resumen"); setObjTab(k); setPantallaAbierta(true); }} />
+      )}
 
 
-      <div style={{ display: "flex", gap: 8, margin: "18px 0" }}>
+      <div style={{ display: "flex", gap: 4, margin: "18px 0", borderBottom: "1px solid #1e2a42", overflowX: "auto" }}>
         {(esSupervisor2 || esUsuarioApp ? [["resumen","Resumen"]] : [["resumen","Resumen"],["proyectado","Proyectado"],["objetivos","Objetivos"],["cargar","Cargar datos"]]).map(([k,l]) => (
-          <button key={k} onClick={() => setTab(k)}
-            className={tab===k ? "btn" : "btn-ghost"} style={{ fontSize: 13 }}>{l}</button>
+          <button key={k} onClick={() => setTab(k)} style={{
+            background: "transparent", border: "none", borderBottom: `3px solid ${tab === k ? "#a78bfa" : "transparent"}`,
+            color: tab === k ? "#F8FAFC" : "#94a3b8", fontWeight: tab === k ? 800 : 600, fontSize: 14.5, padding: "10px 16px", cursor: "pointer", whiteSpace: "nowrap",
+          }}>{l}</button>
         ))}
       </div>
 
@@ -510,7 +520,8 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
                   : OBJETIVO_TABS.filter((t) => (t.key !== "km" || puesto === "gerente") && t.key !== "alta_cliente")
               }
               estadoTabs={estadoTabsActividades}
-              conteos={{ pedidos_otc: pedidosOtcNuevos }}
+              conteos={{ pedidos_otc: pedidosOtcNuevos, cartera_vencida: (puesto === "supervisor" || puesto === "gerente") ? conteoCarteraVencida : 0 }}
+              usuarioFavoritos={staffUsername || puesto}
             />
           )}
 
