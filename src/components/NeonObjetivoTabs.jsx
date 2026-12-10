@@ -170,7 +170,7 @@ const Tile = memo(function Tile({ tKey, label, icon, img, color, active, pulse, 
       onMouseUp={() => setPressed(false)}
       onMouseLeave={() => setPressed(false)}
       style={{
-        position: "relative",
+        position: "relative", width: 104, minHeight: 96, boxSizing: "border-box",
         display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
         gap: 7, padding: "14px 6px", borderRadius: 14, cursor: "pointer", textAlign: "center",
         border: `1px solid ${active ? color : color + "38"}`,
@@ -245,8 +245,20 @@ const Tile = memo(function Tile({ tKey, label, icon, img, color, active, pulse, 
 // Sin acentos y en minúsculas, para buscar "almacen" y encontrar "ALMACÉN"
 const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 
-export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, conteos = {} }) {
+// ⭐ Más usados: se cuenta cada vez que abres un módulo (en este dispositivo, por usuario)
+const claveFav = (u) => `st_favoritos_${u || "staff"}`;
+function leerFav(u) { try { return JSON.parse(localStorage.getItem(claveFav(u)) || "{}") || {}; } catch { return {}; } }
+function sumarFav(u, key) {
+  try {
+    const m = leerFav(u);
+    m[key] = (m[key] || 0) + 1;
+    localStorage.setItem(claveFav(u), JSON.stringify(m));
+  } catch { /* sin almacenamiento */ }
+}
+
+export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, conteos = {}, usuarioFavoritos = null }) {
   const [busqueda, setBusqueda] = useState("");
+  const [favs, setFavs] = useState(() => (usuarioFavoritos ? leerFav(usuarioFavoritos) : {}));
   const inputRef = useRef(null);
   const q = norm(busqueda);
 
@@ -274,7 +286,24 @@ export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, c
     items: visibles.filter((t) => (META[t.key]?.fam || "📋 Operación") === fam),
   })).filter((g) => g.items.length > 0);
 
-  const elegir = (key) => { setTab(key); setBusqueda(""); };
+  const elegir = (key) => {
+    if (usuarioFavoritos) { sumarFav(usuarioFavoritos, key); setFavs(leerFav(usuarioFavoritos)); }
+    setTab(key); setBusqueda("");
+  };
+  const favoritos = usuarioFavoritos
+    ? (tabs || []).filter((t) => (favs[t.key] || 0) >= 2).sort((a, b) => (favs[b.key] || 0) - (favs[a.key] || 0)).slice(0, 6)
+    : [];
+  const renderTile = (t) => {
+    const meta = META[t.key] || { icon: "box", color: "#94a3b8" };
+    const status = statusOverride(estadoTabs[t.key]);
+    const color = status ? status.color : meta.color;
+    return (
+      <Tile key={t.key} tKey={t.key} label={t.label} icon={meta.icon} img={meta.img} color={color} active={tab === t.key}
+        pulse={!!status?.pulse || !!meta.alwaysPulse} badge={!!status?.badge} intense={!!meta.alwaysPulse} flash={!!status?.flash}
+        count={conteos[t.key] || 0} onSelect={elegir} />
+    );
+  };
+  const rejilla = { display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10 };
 
   return (
     <div style={{ marginBottom: 6 }}>
@@ -308,36 +337,18 @@ export default function NeonObjetivoTabs({ tab, setTab, tabs, estadoTabs = {}, c
           No hay ningún módulo que coincida con “{busqueda}”.
         </div>
       )}
+      {!q && favoritos.length >= 3 && (
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 800, letterSpacing: ".04em", textTransform: "uppercase", color: "#fde047", marginBottom: 8 }}>⭐ Tus más usados</div>
+          <div style={rejilla}>{favoritos.map(renderTile)}</div>
+        </div>
+      )}
       {grouped.map((g) => (
-        <div key={g.fam} style={{ marginBottom: 18 }}>
+        <div key={g.fam} style={{ marginBottom: 14 }}>
           <div style={{ fontSize: 12.5, fontWeight: 800, letterSpacing: ".04em", textTransform: "uppercase", color: "#cbd5e1", marginBottom: 8 }}>
             {g.fam}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(84px, 1fr))", gap: 10 }}>
-            {g.items.map((t) => {
-              const meta = META[t.key] || { icon: "box", color: "#94a3b8" };
-              const status = statusOverride(estadoTabs[t.key]);
-              const color = status ? status.color : meta.color;
-
-              return (
-                <Tile
-                  key={t.key}
-                  tKey={t.key}
-                  label={t.label}
-                  icon={meta.icon}
-                  img={meta.img}
-                  color={color}
-                  active={tab === t.key}
-                  pulse={!!status?.pulse || !!meta.alwaysPulse}
-                  badge={!!status?.badge}
-                  intense={!!meta.alwaysPulse}
-                  flash={!!status?.flash}
-                  count={conteos[t.key] || 0}
-                  onSelect={elegir}
-                />
-              );
-            })}
-          </div>
+          <div style={rejilla}>{g.items.map(renderTile)}</div>
         </div>
       ))}
       <style>{`
