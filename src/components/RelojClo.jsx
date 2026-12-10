@@ -1,0 +1,125 @@
+// @ts-nocheck
+// ⏱️ Reloj de regreso a CLO: en cuanto se marca "Ingreso a CLO (fin de ruta)" en Tiempos, al celular del
+// vendedor se le pone solo una pantalla completa con un cronómetro de cuánto lleva desde que llegó, y el
+// avance de Liquidación → Almacén → Salida de CLO (con el tiempo de cada uno). Se puede minimizar a una
+// burbuja. Al marcarse la "Salida de CLO final" muestra el resumen y se quita solo.
+import React, { useEffect, useState } from "react";
+import { supabaseTiempos } from "./TiemposView";
+
+const fmt = (ms) => {
+  if (ms == null || ms < 0) return "--:--";
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`;
+};
+const hora = (ts) => (ts ? new Date(ts).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" }) : "");
+const META_MIN = Number(import.meta.env?.VITE_META_CLO_MIN || 45); // meta de minutos para cerrar todo en CLO
+
+export default function RelojClo({ rutaCodigo }) {
+  const [areas, setAreas] = useState(null);
+  const [ahora, setAhora] = useState(Date.now());
+  const [mini, setMini] = useState(false);
+  const [cerradoEn, setCerradoEn] = useState(null);
+
+  useEffect(() => {
+    if (!rutaCodigo) return undefined;
+    let vivo = true;
+    const cargar = async () => {
+      try {
+        const hoy = new Date().toLocaleDateString("en-CA");
+        const { data: row } = await supabaseTiempos.from("panel_kv").select("value").eq("key", "board-activo").maybeSingle();
+        if (vivo) setAreas(row?.value?.fecha === hoy ? row.value.rutas?.[rutaCodigo]?.areas || null : null);
+      } catch { /* se vuelve a intentar */ }
+    };
+    cargar();
+    const t = setInterval(cargar, 15000);
+    return () => { vivo = false; clearInterval(t); };
+  }, [rutaCodigo]);
+
+  useEffect(() => {
+    const t = setInterval(() => setAhora(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const llegada = areas?.ingreso_clo_fin?.ts || null;
+  const salida = areas?.salida_clo_final?.ts || null;
+  // Al terminar se deja ver el resumen 2 minutos y se quita
+  useEffect(() => { if (salida && !cerradoEn) setCerradoEn(Date.now()); }, [salida, cerradoEn]);
+  if (!llegada) return null;
+  if (salida && cerradoEn && ahora - cerradoEn > 2 * 60 * 1000) return null;
+
+  const liq = areas.liquidacion || {};
+  const alm = areas.almacen || {};
+  const fin = salida || ahora;
+  const total = fin - llegada;
+  const pasos = [
+    { k: "espera", nombre: "Esperando liquidación", ini: llegada, fin: liq.entrada || null, icon: "🕐" },
+    { k: "liq", nombre: "Liquidación", ini: liq.entrada || null, fin: liq.salida || null, icon: "🧾" },
+    { k: "alm", nombre: "Almacén", ini: alm.entrada || null, fin: alm.salida || null, icon: "📦" },
+    { k: "sal", nombre: "Salida de CLO", ini: salida, fin: salida, icon: "🚪" },
+  ];
+  const actual = salida ? "sal" : alm.entrada && !alm.salida ? "alm" : liq.entrada && !liq.salida ? "liq" : !liq.entrada ? "espera" : "alm";
+  const pct = Math.min(100, (total / (META_MIN * 60000)) * 100);
+  const color = total <= META_MIN * 60000 ? "#3DDC97" : total <= META_MIN * 1.33 * 60000 ? "#F2B134" : "#FF6B6B";
+
+  if (mini) {
+    return (
+      <button onClick={() => setMini(false)} style={{
+        position: "fixed", right: 14, bottom: 18, zIndex: 9999, background: "#0b1220", color: "#fff", border: `2px solid ${color}`,
+        borderRadius: 30, padding: "10px 16px", fontWeight: 800, fontSize: 16, boxShadow: `0 0 18px -4px ${color}`, fontVariantNumeric: "tabular-nums",
+      }}>⏱️ {fmt(total)}</button>
+    );
+  }
+
+  return (
+    <div style={{
+      position: "fixed", inset: 0, zIndex: 9999, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+      padding: 22, color: "#E8EDF5", textAlign: "center",
+      background: `radial-gradient(circle at 50% 30%, ${color}33 0%, transparent 55%), linear-gradient(160deg, #0b1650 0%, #1e0b3b 55%, #0b1220 100%)`,
+    }}>
+      <div style={{ fontSize: 13, letterSpacing: ".18em", color: "#9AA7BD", fontWeight: 800 }}>{rutaCodigo} · EN CLO</div>
+      <div style={{ fontSize: 14, color: "#cbd5e1", marginTop: 4 }}>Llegaste a las {hora(llegada)}</div>
+
+      <div style={{ position: "relative", width: 250, height: 250, margin: "22px 0 10px" }}>
+        <svg viewBox="0 0 100 100" width="250" height="250" style={{ transform: "rotate(-90deg)" }}>
+          <circle cx="50" cy="50" r="44" fill="none" stroke="#1e293b" strokeWidth="7" />
+          <circle cx="50" cy="50" r="44" fill="none" stroke={color} strokeWidth="7" strokeLinecap="round"
+            strokeDasharray={`${(pct / 100) * 276.5} 276.5`} style={{ transition: "stroke-dasharray 1s linear" }} />
+        </svg>
+        <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ fontSize: 50, fontWeight: 900, fontVariantNumeric: "tabular-nums", textShadow: `0 0 18px ${color}88` }}>{fmt(total)}</div>
+          <div style={{ fontSize: 12.5, color: "#9AA7BD" }}>{salida ? "tiempo total en CLO" : `meta: ${META_MIN} min`}</div>
+        </div>
+      </div>
+
+      <div style={{ width: "100%", maxWidth: 380, display: "flex", flexDirection: "column", gap: 8 }}>
+        {pasos.map((p) => {
+          const hecho = p.k === "sal" ? !!salida : !!p.fin;
+          const enCurso = p.k === actual && !salida;
+          const dur = p.k === "sal" ? null : p.ini ? (p.fin || (enCurso ? ahora : null)) - p.ini : null;
+          return (
+            <div key={p.k} style={{
+              display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderRadius: 14, textAlign: "left",
+              background: enCurso ? `${color}22` : "#0f172acc", border: `1px solid ${enCurso ? color : hecho ? "#3DDC9755" : "#1e293b"}`,
+            }}>
+              <span style={{ fontSize: 20 }}>{hecho ? "✅" : p.icon}</span>
+              <span style={{ flex: 1, fontWeight: 700, fontSize: 14, color: hecho || enCurso ? "#fff" : "#64748b" }}>
+                {p.nombre}
+                {p.ini && p.k !== "sal" && <span style={{ display: "block", fontSize: 11, color: "#9AA7BD", fontWeight: 500 }}>{hora(p.ini)}{p.fin && p.k !== "espera" ? ` → ${hora(p.fin)}` : ""}</span>}
+                {p.k === "sal" && salida && <span style={{ display: "block", fontSize: 11, color: "#9AA7BD", fontWeight: 500 }}>{hora(salida)}</span>}
+              </span>
+              <span style={{ fontWeight: 800, fontVariantNumeric: "tabular-nums", color: enCurso ? color : "#cbd5e1" }}>{dur != null && dur >= 0 ? fmt(dur) : enCurso ? "…" : ""}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ fontSize: 13, marginTop: 14, color: salida ? "#3DDC97" : "#cbd5e1" }}>
+        {salida ? `¡Listo! Terminaste en ${Math.round(total / 60000)} min. Buen descanso 🙌` : actual === "espera" ? "Pasa a liquidación cuando te llamen." : actual === "liq" ? "Estás en liquidación." : "Termina en almacén para tu salida."}
+      </div>
+      <button onClick={() => setMini(true)} style={{ marginTop: 16, background: "transparent", color: "#94a3b8", border: "1px solid #334155", borderRadius: 20, padding: "8px 18px", fontSize: 13 }}>
+        Minimizar
+      </button>
+    </div>
+  );
+}
