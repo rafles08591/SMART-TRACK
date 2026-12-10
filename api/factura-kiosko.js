@@ -231,13 +231,16 @@ async function ticketsPendientes() {
   } catch { /* falta correr tickets_ruta.sql: se sigue solo con la cartera */ }
   const lista = [...candidatos.values()];
   if (!lista.length) return { clientes, pendientes: [], saltados: [], carteraEn };
-  const hechos = await sb(`facturas_kiosko?ticket=in.(${[...new Set(lista.map((x) => `"${x.ticket}"`))].join(',')})&select=codigo_cliente,ticket,estado,creado_en`);
+  const hechos = await sb(`facturas_kiosko?ticket=in.(${[...new Set(lista.map((x) => `"${x.ticket}"`))].join(',')})&select=codigo_cliente,ticket,estado,creado_en,error`);
   const pendientes = [], saltados = [];
   for (const t of lista) {
     const h = hechos.filter((x) => normCod(x.codigo_cliente) === normCod(t.cliente) && String(x.ticket) === t.ticket);
     if (h.some((x) => x.estado === 'excluida')) saltados.push({ ...t, motivo: 'quitado a mano (facturado por otro medio)', excluido: true });
     else if (h.some((x) => x.estado === 'creada')) saltados.push({ ...t, motivo: 'ya facturado' });
-    else if (h.some((x) => x.estado === 'error' && new Date(x.creado_en).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === hoy)) saltados.push({ ...t, motivo: 'falló hoy; se reintenta mañana' });
+    else if (h.some((x) => x.estado === 'error' && new Date(x.creado_en).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === hoy)) {
+      const ult = h.filter((x) => x.estado === 'error').sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)))[0];
+      saltados.push({ ...t, motivo: 'falló hoy; se reintenta mañana', fallo: true, error: ult?.error || '' });
+    }
     else pendientes.push(t);
   }
   return { clientes, pendientes, saltados, carteraEn };
