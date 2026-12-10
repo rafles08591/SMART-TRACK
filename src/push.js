@@ -110,6 +110,7 @@ export async function configurarGpsNativo() {
     const { token } = await N.token();
     const r = await fetch("/api/push?accion=clave").then((x) => x.json());
     if (!r.gps) return { ok: false, motivo: "falta configurar la ubicación del CLO" };
-    return await N.configurarGps({ ...r.gps, token, url: window.location.origin });
+        const res = await N.configurarGps({ ...r.gps, token, url: window.location.origin });
+    return { ...res, gps: r.gps };
   } catch (e) { return { ok: false, motivo: e.message }; }
 }
