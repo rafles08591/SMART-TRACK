@@ -42,11 +42,12 @@ import org.json.JSONObject;
  *  - notificación fija con el cronómetro corriendo,
  *  - burbuja flotante encima de cualquier app (permiso "Mostrar sobre otras apps"),
  *  - pantalla completa al iniciar (también con el celular bloqueado).
- * Cada 30 s revisa el tablero de Tiempos: cambia el paso (Liquidación/Almacén) y se apaga solo con la "Salida de CLO".
+ * Cada 60 s revisa el tablero de Tiempos (solo su ruta): cambia el paso (Liquidación/Almacén) y se apaga solo con la "Salida de CLO".
  */
 public class RelojService extends Service {
     private static final int NOTIF_ID = 4501;
-    private static final String TIEMPOS_URL = "https://nzbsmkscvzttekkwgkqz.supabase.co/rest/v1/panel_kv?key=eq.board-activo&select=value";
+    // Ahorro de datos: solo se baja la fecha y los tiempos de ESTA ruta (no el tablero completo)
+    private static final String TIEMPOS_URL = "https://nzbsmkscvzttekkwgkqz.supabase.co/rest/v1/panel_kv?key=eq.board-activo&select=fecha:value-%3E%3Efecha,r:value-%3Erutas-%3E";
     private static final String TIEMPOS_KEY = "sb_publishable_Px5yEBkZfC8-zty4LPYnNg_INLvGZXU";
     private static final long MAX_MS = 5L * 60 * 60 * 1000; // por seguridad se apaga a las 5 h
 
@@ -148,7 +149,7 @@ public class RelojService extends Service {
                     txtTiempo.setTextColor(color);
                 }
             }
-            if (System.currentTimeMillis() - ultimaRevision > 30000) {
+            if (System.currentTimeMillis() - ultimaRevision > 60000) {
                 ultimaRevision = System.currentTimeMillis();
                 new Thread(RelojService.this::revisarTablero).start();
             }
@@ -159,7 +160,9 @@ public class RelojService extends Service {
     /** Lee el tablero de Tiempos: paso actual y si ya salió de CLO. */
     private void revisarTablero() {
         try {
-            HttpURLConnection con = (HttpURLConnection) new URL(TIEMPOS_URL).openConnection();
+            String rutaSegura = rutaReloj().replaceAll("[^A-Za-z0-9]", "");
+            if (rutaSegura.isEmpty()) return;
+            HttpURLConnection con = (HttpURLConnection) new URL(TIEMPOS_URL + rutaSegura).openConnection();
             con.setConnectTimeout(10000);
             con.setReadTimeout(10000);
             con.setRequestProperty("apikey", TIEMPOS_KEY);
@@ -172,15 +175,13 @@ public class RelojService extends Service {
             }
             JSONArray arr = new JSONArray(sb.toString());
             if (arr.length() == 0) return;
-            JSONObject v = arr.getJSONObject(0).optJSONObject("value");
-            if (v == null) return;
+            JSONObject fila = arr.getJSONObject(0);
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
             f.setTimeZone(TimeZone.getTimeZone("America/Mexico_City"));
             String hoy = f.format(new Date());
-            JSONObject rutas = v.optJSONObject("rutas");
-            JSONObject r = rutas == null ? null : rutas.optJSONObject(rutaReloj());
+            JSONObject r = fila.optJSONObject("r");
             JSONObject areas = r == null ? null : r.optJSONObject("areas");
-            if (!hoy.equals(v.optString("fecha")) || areas == null) return;
+            if (!hoy.equals(fila.optString("fecha")) || areas == null) return;
             if (ts(areas.optJSONObject("salida_clo_final"), "ts") > 0) {
                 handler.post(() -> detener(RelojService.this));
                 return;
