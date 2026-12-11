@@ -27,21 +27,27 @@ const OBS_FALTA = "Falta de inventario";
 const DIAS_ALERTA = 3; // ⚠ días seguidos sin vender un artículo → retro al vendedor
 
 // 🔄 Pide al robot bajar YA el inventario (Toma de Stock) de las 7 rutas
+async function pedirInventario() {
+  const { data: ses } = await supabase.auth.getSession();
+  const r = await fetch("/api/mesa-control", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${ses?.session?.access_token || ""}` }, body: JSON.stringify({ accion: "pedir", mesa: false, stock: true }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) return { ok: false, texto: `❌ ${j.error || "No se pudo pedir"}` };
+  if (!j.nota) return { ok: false, texto: "⚠️ El servidor todavía tiene la versión vieja de api/mesa-control.js (no conoce el pedido de inventario). Súbela a GitHub → api." };
+  return { ok: true, texto: "🔄 Pedido al robot: en 1–3 min llega el inventario (si no hay ciclo corriendo te llega el captcha por WhatsApp). Esta pantalla se actualiza sola." };
+}
 function BotonActualizar({ onListo, onPedido }) {
   const [enviando, setEnviando] = useState(false);
   const pedir = async () => {
     setEnviando(true);
-    try {
-      const { data: ses } = await supabase.auth.getSession();
-      const r = await fetch("/api/mesa-control", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${ses?.session?.access_token || ""}` }, body: JSON.stringify({ accion: "pedir", mesa: false, stock: true }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) onListo(`❌ ${j.error || "No se pudo pedir"}`);
-      else if (!j.nota) onListo("⚠️ El servidor todavía tiene la versión vieja de api/mesa-control.js (no conoce el pedido de inventario). Súbela a GitHub → api.");
-      else { onListo("🔄 Pedido al robot: en 1–3 min llega el inventario (si no hay ciclo corriendo te llega el captcha por WhatsApp). Esta pantalla se actualiza sola."); onPedido?.(); }
-    } catch (e) { onListo("❌ No se pudo pedir: " + e.message); } finally { setEnviando(false); }
+    try { const r = await pedirInventario(); onListo(r.texto); if (r.ok) onPedido?.(); }
+    catch (e) { onListo("❌ No se pudo pedir: " + e.message); } finally { setEnviando(false); }
   };
   return <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} disabled={enviando} onClick={pedir}>{enviando ? "Pidiendo…" : "🔄 Actualizar inventario ahora"}</button>;
 }
+
+// Inventario "fresco": no más de 30 min
+const FRESCO_MIN = 30;
+const minutosDe = (iso) => (iso ? Math.round((Date.now() - new Date(iso).getTime()) / 60000) : null);
 
 // Lee el Excel de carga básica (bloques "Ruta: J201 …" con No./Familia/Código/Artículo/Carga básica/…/Monto)
 function leerExcelBase(wb) {
@@ -112,6 +118,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [panelMachote, setPanelMachote] = useState(false);
   const [resumen, setResumen] = useState(false);
   const [verRetro, setVerRetro] = useState(false);
+  const [avisoResumen, setAvisoResumen] = useState({ tiempo: "", inventario: "" });
+  const pedidoReciente = useRef(0);
   const [selMachote, setSelMachote] = useState([]);
   const fileRef = useRef(null);
   const machoteRef = useRef(null);
@@ -119,6 +127,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [stock, setStock] = useState({});
   const [errStock, setErrStock] = useState("");
   const [esperando, setEsperando] = useState(0);
+  const [aplicarNuevo, setAplicarNuevo] = useState(false);
   const cargarStock = useCallback(() => supabase.from("stock_rutas").select("ruta,deposito,articulos,actualizado_en").then(({ data: d, error }) => {
     if (error) { setErrStock(/does not exist|relation|schema cache/i.test(error.message) ? "Falta crear la tabla stock_rutas en Supabase (corre stock_rutas.sql)." : error.message); return null; }
     setErrStock("");
@@ -131,9 +140,12 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     const t0 = Date.now();
     const antes = Math.max(0, ...Object.values(stock).map((x) => new Date(x.actualizado_en).getTime() || 0));
     const id = setInterval(async () => {
-      const d = await cargarStock();
-      const nuevo = Array.isArray(d) && d.some((x) => new Date(x.actualizado_en).getTime() > antes);
-      if (nuevo) { setEsperando(0); setEstado("✅ Llegó el inventario de PowerStreet."); }
+      // Ahorro de datos: cada 15 s solo se pregunta la hora del último inventario; el inventario completo se baja una vez
+      const { data: horas } = await supabase.from("stock_rutas").select("actualizado_en");
+      const hay = Array.isArray(horas) && horas.some((x) => new Date(x.actualizado_en).getTime() > antes);
+      const d = hay ? await cargarStock() : null;
+      const nuevo = hay && Array.isArray(d);
+      if (nuevo) { setEsperando(0); setAplicarNuevo(true); setEstado("✅ Llegó el inventario de PowerStreet."); }
       else if (Date.now() - t0 > 8 * 60000) { setEsperando(0); setEstado("⚠️ El robot no mandó el inventario en 8 min. Revisa en Easypanel que esté la versión 89 y su log (\"inventario de rutas\")."); }
     }, 15000);
     return () => clearInterval(id);
@@ -157,6 +169,13 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     });
     setSucio(true); setEstado("Carga actual llenada con el inventario de PowerStreet. Revisa y guarda.");
   };
+  // Llegó inventario nuevo (lo pidió esta pantalla): si la ruta aún no se guarda, la Carga actual se actualiza sola
+  useEffect(() => {
+    if (!aplicarNuevo || !stockRuta) return;
+    setAplicarNuevo(false);
+    if (puedeEditar && !guardado) usarStock();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aplicarNuevo, stockRuta]);
   useEffect(() => {
     if (!puedeEditar || !stockRuta || guardado || Object.values(filas).some((x) => x?.actual !== undefined && x?.actual !== "")) return;
     usarStock();
@@ -356,6 +375,33 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const th = { padding: "8px 6px", color: "#94a3b8", fontWeight: 700, fontSize: 11.5, whiteSpace: "nowrap", textAlign: "right" };
   const td = { padding: "6px", verticalAlign: "middle", textAlign: "right" };
   const fechaCorta = (iso) => new Date(iso).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  // 📋 Abrir "A cargar resumen": (1) arranca el tiempo de Almacén de la ruta en Tiempos y
+  // (2) valida que la Carga actual (inventario PowerStreet) no tenga más de 30 min; si es vieja, la pide sola.
+  const abrirResumen = async () => {
+    setResumen(true);
+    if (rutaFija || !puedeEditar) { setAvisoResumen({ tiempo: "", inventario: "" }); return; }
+    const min = minutosDe(stockRuta?.actualizado_en);
+    let inventario = "";
+    if (min == null || min > FRESCO_MIN) {
+      if (Date.now() - pedidoReciente.current < 10 * 60000 || esperando) inventario = `⏳ Inventario de ${min == null ? "—" : `hace ${min} min`}: ya se pidió uno nuevo al robot, espera 1–3 min.`;
+      else {
+        pedidoReciente.current = Date.now();
+        try { const r = await pedirInventario(); inventario = r.ok ? `⚠️ El inventario es de ${min == null ? "ninguna hora" : `hace ${min} min`} (máx. ${FRESCO_MIN}). Ya se pidió uno nuevo al robot: en 1–3 min se actualiza solo.` : r.texto; if (r.ok) setEsperando(Date.now()); }
+        catch (e) { inventario = "❌ No se pudo pedir inventario nuevo: " + e.message; }
+      }
+    } else inventario = `✅ Inventario de hace ${min} min.`;
+    let tiempo = "";
+    if (fecha === hoyISO()) {
+      try {
+        const { data: ses } = await supabase.auth.getSession();
+        const r = await fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${ses?.session?.access_token || ""}` }, body: JSON.stringify({ accion: "almacen_inicio", ruta, quien }) });
+        const j = await r.json().catch(() => ({}));
+        const hora = (ts) => new Date(ts).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" });
+        tiempo = j.ok ? (j.ya ? `⏱️ Almacén de ${ruta} ya corría desde las ${hora(j.entrada)}.` : `⏱️ Arrancó el tiempo de Almacén de ${ruta} (${hora(j.entrada)}).`) : `⏱️ Tiempos: ${j.motivo || j.error || "no se pudo marcar"}`;
+      } catch (e) { tiempo = "⏱️ Tiempos: no se pudo marcar (" + e.message + ")"; }
+    }
+    setAvisoResumen({ tiempo, inventario });
+  };
   const refrescar = async () => { setEstado("Actualizando…"); try { await onRefrescar?.(); await cargarStock(); setEstado("✅ Actualizado"); } catch (e) { setEstado("❌ " + (e?.message || e)); } };
   const barra = (conPestanas) => (
     <div style={{ display: "flex", gap: 8, marginBottom: 14, alignItems: "center", flexWrap: "wrap" }}>
@@ -422,7 +468,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         <input type="date" value={fecha} onChange={(e) => cambiar(ruta, e.target.value || hoyISO())} style={{ ...inp, width: 150, textAlign: "left" }} />
         {fecha !== hoyISO() && <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => cambiar(ruta, hoyISO())}>Hoy</button>}
         <div style={{ flex: "1 1 auto", display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
-          <button onClick={() => setResumen(true)} style={{ padding: "10px 20px", borderRadius: 14, border: "none", background: "linear-gradient(135deg,#F2B134,#f59e0b)", color: "#111", fontWeight: 900, fontSize: 14.5, cursor: "pointer", boxShadow: "0 6px 18px #F2B13433" }}>
+          <button onClick={abrirResumen} style={{ padding: "10px 20px", borderRadius: 14, border: "none", background: "linear-gradient(135deg,#F2B134,#f59e0b)", color: "#111", fontWeight: 900, fontSize: 14.5, cursor: "pointer", boxShadow: "0 6px 18px #F2B13433" }}>
             📋 A cargar resumen · {nCargar}
           </button>
           {alertas.length > 0 && (
@@ -529,6 +575,15 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
               <button className="btn-ghost" style={{ marginLeft: "auto" }} onClick={() => setResumen(false)}>✕</button>
             </div>
             <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 12 }}>{fecha} · Desmarca lo que no haya en almacén: sale del machote y queda con la observación "{OBS_FALTA}".</div>
+            {(avisoResumen.tiempo || avisoResumen.inventario) && (
+              <div style={{ display: "grid", gap: 6, marginBottom: 12 }}>
+                {avisoResumen.tiempo && <div style={{ fontSize: 12.5, padding: "8px 10px", borderRadius: 10, background: "#0b1220", border: "1px solid #1E2A42", color: "#cbd5e1" }}>{avisoResumen.tiempo}</div>}
+                {avisoResumen.inventario && <div style={{ fontSize: 12.5, padding: "8px 10px", borderRadius: 10, background: avisoResumen.inventario.startsWith("✅") ? "#0f2a20" : "#2a1a0a", border: `1px solid ${avisoResumen.inventario.startsWith("✅") ? "#3DDC9755" : "#f59e0b66"}`, color: avisoResumen.inventario.startsWith("✅") ? "#86efac" : "#fcd34d" }}>{esperando ? "⏳ Esperando inventario nuevo del robot…" : avisoResumen.inventario}</div>}
+                {stockRuta && guardado?.en && new Date(stockRuta.actualizado_en) > new Date(guardado.en) && puedeEditar && (
+                  <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={() => { usarStock(); setAvisoResumen((a) => ({ ...a, inventario: "✅ Carga actual tomada del inventario nuevo. Revisa y guarda." })); }}>⬇️ Hay inventario más nuevo que lo guardado: usarlo</button>
+                )}
+              </div>
+            )}
             {calc.filter((x) => x.aCargar).map((x) => (
               <div key={x.codigo} onClick={() => puedeEditar && toggleOk(x)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 12px", marginBottom: 8, borderRadius: 12, cursor: puedeEditar ? "pointer" : "default", background: x.ok ? "#0f2a20" : "#2a0f0f", border: `1px solid ${x.ok ? "#3DDC9755" : "#FF6B6B55"}` }}>
                 <div style={{ width: 34, height: 34, borderRadius: 9, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: 18, background: x.ok ? "#3DDC97" : "transparent", border: `2px solid ${x.ok ? "#3DDC97" : "#FF6B6B"}`, color: x.ok ? "#04130a" : "#FF6B6B", flex: "0 0 auto" }}>{x.ok ? "✓" : "✕"}</div>

@@ -432,13 +432,32 @@ export default function TiemposView({ identidad, misAreas = [], onLogout, data =
     fetchTodo();
     const channel = supabaseTiempos
       .channel("panel-changes-embed")
-      .on("postgres_changes", { event: "*", schema: "public", table: "panel_kv" }, () => fetchTodo())
+      // Ahorro de datos: el aviso en vivo ya trae el valor nuevo → se usa directo, sin volver a bajar
+      // tablero + historial completos (antes cada marca de cualquier área hacía 2 lecturas por cada pantalla abierta).
+      .on("postgres_changes", { event: "*", schema: "public", table: "panel_kv" }, (payload) => {
+        const n = payload?.new;
+        if (n?.key === "board-activo" && n.value && typeof n.value === "object") {
+          setActivo((prev) => (JSON.stringify(prev) === JSON.stringify(n.value) ? prev : n.value));
+          setLastSync(Date.now());
+        } else if (n?.key === "historial-rutas" && Array.isArray(n.value)) {
+          setHistorial((prev) => (JSON.stringify(prev) === JSON.stringify(n.value) ? prev : n.value));
+        } else if (n?.key === "board-activo" || n?.key === "historial-rutas" || !n?.key) {
+          fetchTodo(); // el aviso llegó sin el valor (muy grande): se lee como antes
+        }
+      })
       .subscribe();
     return () => { supabaseTiempos.removeChannel(channel); };
   }, [fetchTodo]);
 
   useEffect(() => {
-    const alVolver = () => { if (document.visibilityState === "visible") fetchTodo(); };
+    // Al volver a la pantalla solo se relee el tablero de hoy (el historial llega por el aviso en vivo)
+    const alVolver = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const rA = await storage.get("board-activo");
+        if (rA && rA.value) { const parsed = JSON.parse(rA.value); setActivo((prev) => (JSON.stringify(prev) === JSON.stringify(parsed) ? prev : parsed)); setLastSync(Date.now()); }
+      } catch (e) {}
+    };
     document.addEventListener("visibilitychange", alVolver);
     window.addEventListener("focus", alVolver);
     return () => {
