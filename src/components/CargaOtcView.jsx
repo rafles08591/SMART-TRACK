@@ -4,8 +4,10 @@
 //   · A cargar (básica − actual) · Surtido real (lo que de verdad se le cargó) · ✓ si se surtió
 //   · Observaciones · Venta OTC de la semana de ese artículo.
 // Se guarda en data.almacen.cargaOtc = { base: {J201:[…]}, baseActualizada, registros: {"fecha|ruta": {filas, quien, en}} }
-// La base viene del Excel "CARGAS_OTC_BASICA" (se puede volver a subir) y la venta de data.otcDia (OTC del día).
-import React, { useMemo, useRef, useState } from "react";
+// La base viene del Excel "CARGAS_OTC_BASICA" (se puede volver a subir), la venta de data.otcDia (OTC del día)
+// y la Carga actual se llena sola con el inventario de PowerStreet (tabla stock_rutas, la baja el robot cada hora).
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { supabase } from "../supabaseClient";
 import * as XLSX from "xlsx";
 import { adaptarOtcCargado, filtrarSemanaActual } from "../otcParser";
 
@@ -34,10 +36,11 @@ function leerExcelBase(wb) {
   return Object.keys(base).length ? base : null;
 }
 
-export default function CargaOtcView({ data, persistFresco, puedeEditar = true, quien = "" }) {
+// rutaFija: versión del VENDEDOR (solo ve su ruta, sin editar): qué trae, qué le toca cargar y qué se le surtió.
+export default function CargaOtcView({ data, persistFresco, puedeEditar = true, quien = "", rutaFija = null }) {
   const co = data?.almacen?.cargaOtc || {};
   const base = co.base || BASE_INICIAL;
-  const [ruta, setRuta] = useState("J201");
+  const [ruta, setRuta] = useState(rutaFija || "J201");
   const [fecha, setFecha] = useState(hoyISO());
   const clave = `${fecha}|${ruta}`;
   const guardado = co.registros?.[clave];
@@ -46,6 +49,37 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [estado, setEstado] = useState("");
   const [guardando, setGuardando] = useState(false);
   const fileRef = useRef(null);
+  // 📦 Inventario de PowerStreet (Toma de Stock por depósito; el robot lo baja cada hora)
+  const [stock, setStock] = useState({});
+  useEffect(() => {
+    let vivo = true;
+    supabase.from("stock_rutas").select("ruta,deposito,articulos,actualizado_en").then(({ data: d }) => {
+      if (!vivo || !Array.isArray(d)) return;
+      setStock(Object.fromEntries(d.map((x) => [x.ruta, x])));
+    });
+    return () => { vivo = false; };
+  }, []);
+  const stockRuta = stock[ruta];
+  const saldoDe = (cod) => {
+    if (!stockRuta?.articulos) return null;
+    const cs = codigos(cod);
+    const hits = stockRuta.articulos.filter((a) => cs.includes(String(a.codigo).replace(/\D/g, "").replace(/^0+/, "")));
+    return hits.length ? Math.round(hits.reduce((t, a) => t + (Number(a.saldo) || 0), 0) * 100) / 100 : 0;
+  };
+  const usarStock = () => {
+    setFilas((f) => {
+      const n = { ...f };
+      for (const p of base[ruta] || []) { const v = saldoDe(p.codigo); if (v != null) n[p.codigo] = { ...(n[p.codigo] || {}), actual: String(v) }; }
+      return n;
+    });
+    setSucio(true); setEstado("Carga actual llenada con el inventario de PowerStreet. Revisa y guarda.");
+  };
+  // Si la ruta no tiene captura de ese día, se llena sola con el inventario de PowerStreet
+  useEffect(() => {
+    if (!puedeEditar || !stockRuta || guardado || Object.values(filas).some((x) => x?.actual !== undefined && x?.actual !== "")) return;
+    usarStock();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stockRuta, ruta, fecha]);
 
   // Al cambiar de ruta o fecha, se carga lo guardado (si había cambios sin guardar se avisa)
   const cambiar = (r, f) => {
@@ -76,7 +110,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
 
   const calc = lista.map((p) => {
     const f = filas[p.codigo] || {};
-    const actual = numero(f.actual);
+    // Vendedor: si almacén aún no captura, se le muestra lo que dice el inventario de PowerStreet
+    const actual = numero(f.actual) ?? (rutaFija ? saldoDe(p.codigo) : null);
     const aCargar = actual == null ? null : Math.max(0, p.basica - actual);
     const surtido = numero(f.surtido);
     return { ...p, actual, aCargar, surtido, ok: !!f.ok, obs: f.obs || "", venta: ventaDe(ruta, p.codigo), ventaHoy: ventaDe(ruta, p.codigo, "hoy") };
@@ -144,8 +179,13 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         </div>
       </div>
 
+      {rutaFija && (
+        <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 12, background: "#0f172a", border: "1px solid #1E2A42", fontSize: 13, color: "#cbd5e1" }}>
+          🛒 <b>Tu carga OTC · {ruta}</b> — lo que debes traer (básica), lo que traes, lo que te toca cargar y lo que te surtió almacén.
+        </div>
+      )}
       {/* Rutas con su avance de surtido del día */}
-      <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 6, marginBottom: 12 }}>
+      {!rutaFija && <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 6, marginBottom: 12 }}>
         {RUTAS_C.map((r) => {
           const a = avanceRuta(r), act = r === ruta, completo = a.n && a.ok === a.n;
           return (
@@ -158,6 +198,15 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
             </button>
           );
         })}
+      </div>}
+
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10, fontSize: 12.5, color: "#94a3b8" }}>
+        {stockRuta ? (
+          <>
+            <span>📦 Inventario PowerStreet (depósito {stockRuta.deposito}): {new Date(stockRuta.actualizado_en).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
+            {puedeEditar && <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={usarStock}>⬇️ Usar inventario de PowerStreet</button>}
+          </>
+        ) : <span>📦 Aún no llega el inventario de PowerStreet de esta ruta (el robot lo baja cada hora). Mientras, captura a mano.</span>}
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8, marginBottom: 12 }}>
@@ -188,7 +237,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
                     <div style={{ fontSize: 11, color: "#94a3b8" }}>{x.familia} · {x.codigo} · {x.unidad}</div>
                   </td>
                   <td style={{ ...td, fontWeight: 800 }}>{x.basica}</td>
-                  <td style={td}><input style={inp} inputMode="decimal" disabled={!puedeEditar} value={filas[x.codigo]?.actual ?? ""} onFocus={(e) => e.target.select()} onChange={(e) => set(x.codigo, "actual", e.target.value)} placeholder="—" /></td>
+                  <td style={td}><input style={inp} inputMode="decimal" disabled={!puedeEditar} value={filas[x.codigo]?.actual ?? (rutaFija && x.actual != null ? String(x.actual) : "")} onFocus={(e) => e.target.select()} onChange={(e) => set(x.codigo, "actual", e.target.value)} placeholder={saldoDe(x.codigo) != null ? String(saldoDe(x.codigo)) : "—"} /></td>
                   <td style={{ ...td, fontWeight: 900, color: x.aCargar == null ? "#475569" : x.aCargar ? "#F2B134" : "#3DDC97" }}>{x.aCargar == null ? "—" : x.aCargar}</td>
                   <td style={td}><input style={{ ...inp, borderColor: falta ? "#FF6B6B" : "#334155" }} inputMode="decimal" disabled={!puedeEditar} value={filas[x.codigo]?.surtido ?? ""} onFocus={(e) => e.target.select()} onChange={(e) => set(x.codigo, "surtido", e.target.value)} placeholder={x.aCargar != null ? String(x.aCargar) : "—"} /></td>
                   <td style={{ ...td, textAlign: "center" }}>
@@ -207,7 +256,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", position: "sticky", bottom: 0, background: "linear-gradient(transparent, #0b1220 35%)", padding: "14px 0 4px" }}>
         {puedeEditar && <button onClick={guardar} disabled={guardando || !sucio} style={{ padding: "11px 20px", borderRadius: 12, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, cursor: "pointer" }}>{guardando ? "Guardando…" : sucio ? `💾 Guardar ${ruta}` : "Guardado"}</button>}
         <span style={{ fontSize: 12.5, color: estado.startsWith("❌") ? "#FF6B6B" : "#94a3b8" }}>
-          {estado || (guardado ? `Última captura: ${guardado.quien || "—"} · ${new Date(guardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}` : "Captura lo que trae la ruta en Carga actual; A cargar se calcula solo.")}
+          {estado || (guardado ? `Última captura: ${guardado.quien || "—"} · ${new Date(guardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}` : "La Carga actual viene del inventario de PowerStreet (o captúrala a mano); A cargar se calcula solo.")}
         </span>
       </div>
       <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
