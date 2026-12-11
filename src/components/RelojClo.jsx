@@ -102,16 +102,22 @@ export default function RelojClo({ rutaCodigo }) {
   useEffect(() => {
     if (!rutaCodigo) return undefined;
     let vivo = true;
+    // Ahorro de datos: solo baja la fecha y los tiempos de SU ruta (no el tablero completo),
+    // cada 60 s y solo con la app a la vista (al volver a la app se actualiza de inmediato).
+    const ruta = String(rutaCodigo).replace(/[^A-Za-z0-9]/g, "");
     const cargar = async () => {
+      if (document.visibilityState !== "visible") return;
       try {
         const hoy = new Date().toLocaleDateString("en-CA");
-        const { data: row } = await supabaseTiempos.from("panel_kv").select("value").eq("key", "board-activo").maybeSingle();
-        if (vivo) setAreas(row?.value?.fecha === hoy ? row.value.rutas?.[rutaCodigo]?.areas || null : null);
+        const { data: row } = await supabaseTiempos.from("panel_kv").select(`fecha:value->>fecha,areas:value->rutas->${ruta}->areas`).eq("key", "board-activo").maybeSingle();
+        if (vivo) setAreas(row?.fecha === hoy ? row.areas || null : null);
       } catch { /* se vuelve a intentar */ }
     };
     cargar();
-    const t = setInterval(cargar, 15000);
-    return () => { vivo = false; clearInterval(t); };
+    const t = setInterval(cargar, 60000);
+    const v = () => { if (document.visibilityState === "visible") cargar(); };
+    document.addEventListener("visibilitychange", v);
+    return () => { vivo = false; clearInterval(t); document.removeEventListener("visibilitychange", v); };
   }, [rutaCodigo]);
 
   useEffect(() => {

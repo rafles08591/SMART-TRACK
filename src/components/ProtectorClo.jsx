@@ -74,16 +74,20 @@ export default function ProtectorClo() {
   // Datos del tablero de Tiempos
   useEffect(() => {
     let vivo = true;
+    // Ahorro de datos: solo fecha y rutas del tablero, cada 45 s y solo con la pantalla a la vista
     const cargar = async () => {
+      if (document.visibilityState !== "visible") return;
       try {
         const hoy = new Date().toLocaleDateString("en-CA");
-        const { data: row } = await supabaseTiempos.from("panel_kv").select("value").eq("key", "board-activo").maybeSingle();
-        if (vivo) setRutas(row?.value?.fecha === hoy ? row.value.rutas || {} : {});
+        const { data: row } = await supabaseTiempos.from("panel_kv").select("fecha:value->>fecha,rutas:value->rutas").eq("key", "board-activo").maybeSingle();
+        if (vivo) setRutas(row?.fecha === hoy ? row.rutas || {} : {});
       } catch { /* reintenta */ }
     };
     cargar();
-    const t = setInterval(cargar, 15000);
-    return () => { vivo = false; clearInterval(t); };
+    const t = setInterval(cargar, 45000);
+    const v = () => { if (document.visibilityState === "visible") cargar(); };
+    document.addEventListener("visibilitychange", v);
+    return () => { vivo = false; clearInterval(t); document.removeEventListener("visibilitychange", v); };
   }, []);
 
   useEffect(() => { const t = setInterval(() => setAhora(ahoraServidor()), 1000); return () => clearInterval(t); }, []);
