@@ -169,11 +169,16 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rutaFija, guardado?.en, fecha]);
 
+  // Al cambiar de ruta/fecha no se pregunta nada: lo que no se guardó se queda como borrador de esa ruta
+  // (en memoria) y se recupera al regresar a ella.
+  const borradores = useRef({});
   const cambiar = (r, f) => {
-    if (sucio && !window.confirm("Tienes cambios sin guardar en esta ruta. ¿Cambiar de todos modos?")) return;
+    if (sucio) borradores.current[clave] = filas; else delete borradores.current[clave];
+    const k = `${f}|${r}`;
+    const b = borradores.current[k];
     setRuta(r); setFecha(f);
-    setFilas(co.registros?.[`${f}|${r}`]?.filas || {});
-    setSucio(false); setEstado("");
+    setFilas(b || co.registros?.[k]?.filas || {});
+    setSucio(!!b); setEstado(b ? "Tienes cambios sin guardar en esta ruta." : "");
   };
 
   // Venta OTC del día elegido por ruta y código (de "OTC del día", que guarda ~30 días)
@@ -298,7 +303,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         firmas.gerente?.en ? leerFirma("gerente", firmas.gerente.en) : null,
       ]);
       await excelCargaFirmada({
-        ruta, fecha, filas: calc, meta: meta[ruta] || {},
+        ruta, fecha, filas: calc, meta: meta[ruta] || {}, retro: alertas.map((x) => ({ ...x, minimo: DIAS_ALERTA })),
         firmas: { almacen: { nombre: firmas.almacen?.nombre, img: imA }, vendedor: { nombre: firmas[claveV]?.nombre || meta[ruta]?.vendedor, img: imV }, gerente: { nombre: firmas.gerente?.nombre, img: imG } },
       });
       const faltan = [!imA && "almacenista", !imV && "vendedor", !imG && "gerente"].filter(Boolean);
@@ -324,6 +329,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         for (const k of Object.keys(regs)) if (k.slice(0, 10) < limite) delete regs[k];
         return { almacen: { ...(fresca.almacen || {}), cargaOtc: { ...prev, base: prev.base || base, registros: regs } } };
       });
+      delete borradores.current[clave];
       setSucio(false); setEstado(`✅ Guardado: ${ruta} · ${fecha}`);
       return true;
     } catch (e) { setEstado("❌ No se pudo guardar: " + (e?.message || e)); return false; } finally { setGuardando(false); }
@@ -466,7 +472,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
               background: act ? "#F2B134" : "#141b2c", color: act ? "#111" : "#E8EDF5", border: `1px solid ${act ? "#F2B134" : completo ? "#3DDC97" : a.faltan ? "#FF6B6B" : "#1E2A42"}`,
             }}>
               <div style={{ fontWeight: 900, fontSize: 14 }}>{r}</div>
-              <div style={{ fontSize: 10.5, opacity: 0.8 }}>{!a.guardada ? `${a.n} SKUs` : a.faltan ? `⚠ ${a.faltan} sin surtir` : "✓ surtida"}</div>
+              <div style={{ fontSize: 10.5, opacity: 0.8 }}>{(act ? sucio : !!borradores.current[`${fecha}|${r}`]) ? "✎ sin guardar" : !a.guardada ? `${a.n} SKUs` : a.faltan ? `⚠ ${a.faltan} sin surtir` : "✓ surtida"}</div>
             </button>
           );
         })}
