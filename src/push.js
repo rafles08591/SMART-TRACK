@@ -57,7 +57,7 @@ export async function estadoPush({ gps = false } = {}) {
     let token = null;
     try { token = (await N.token()).token; } catch { /* sin Firebase */ }
     const registrado = !!token && localStorage.getItem("st_fcm_registrado") === token;
-    return { soportado: true, nativo: true, faltan, gpsActivo: !!e.gpsActivo, permiso: e.notificaciones ? "granted" : "default", activo: registrado && !faltan.length, endpoint: token ? `fcm:${token}` : null, registrado };
+    return { soportado: true, nativo: true, faltan, gpsActivo: !!e.gpsActivo, gpsEventoEn: e.gpsEventoEn || 0, gpsEvento: e.gpsEvento || "", gpsRespuesta: e.gpsRespuesta || "", permiso: e.notificaciones ? "granted" : "default", activo: registrado && !faltan.length, endpoint: token ? `fcm:${token}` : null, registrado };
   }
   if (!pushSoportado()) return { soportado: false };
   const reg = await navigator.serviceWorker.getRegistration();
@@ -110,7 +110,7 @@ export async function configurarGpsNativo() {
     const { token } = await N.token();
     const r = await fetch("/api/push?accion=clave").then((x) => x.json());
     if (!r.gps) return { ok: false, motivo: "falta configurar la ubicación del CLO" };
-        const res = await N.configurarGps({ ...r.gps, token, url: window.location.origin });
-    return { ...res, gps: r.gps };
+    const res = await N.configurarGps({ ...r.gps, token, url: window.location.origin });
+    return { ...res, gps: r.gps, token };
   } catch (e) { return { ok: false, motivo: e.message }; }
 }
