@@ -3,6 +3,7 @@
 //   POST {accion:'desuscribir', endpoint}                          (sesión)
 //   POST {accion:'probar'}                                         (sesión: manda una de prueba a sus celulares)
 //   POST {accion:'aviso_vendedor', ruta}                           (sesión, al marcar Ingreso a CLO): aviso inmediato al vendedor
+//   POST {accion:'almacen_inicio', ruta, quien}                   (Carga OTC → A cargar resumen): arranca Almacén en Tiempos
 //   POST {accion:'llegada_gps', token}                            (app Android, geocerca del CLO): marca Ingreso a CLO solo
 //   POST {accion:'aviso_ruta', ruta, title, body, voz, clave?}     (robot / sin visita): aviso con voz a los vendedores de una ruta
 //   POST {accion:'revisar_clo'}                                    (robot, x-bot-token, cada 3 min): avisa al staff
@@ -307,6 +308,30 @@ async function revisarClo() {
   return { avisos, avisosVendedor, avisosManana, sinSalir };
 }
 
+// 🛒 Almacén abrió "A cargar resumen" de una ruta en Carga OTC → arranca su tiempo de Almacén en Tiempos
+// (solo si la ruta ya regresó al CLO, no ha cerrado el día y Almacén no tenía entrada).
+async function almacenInicio(ruta, quien) {
+  const h = { apikey: TIEMPOS_KEY, Authorization: `Bearer ${TIEMPOS_KEY}`, 'Content-Type': 'application/json' };
+  const r = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?key=eq.board-activo&select=value`, { headers: h });
+  const [fila] = r.ok ? await r.json() : [];
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+  const v = fila?.value;
+  if (!v || v.fecha !== hoy) return { ok: false, motivo: 'Tiempos aún no tiene tablero de hoy', ruta };
+  const rr = v.rutas?.[ruta];
+  const A = rr?.areas || {};
+  if (!A.ingreso_clo_fin?.ts) return { ok: false, motivo: `${ruta} todavía no tiene Ingreso a CLO de regreso`, ruta };
+  if (A.salida_clo_final?.ts) return { ok: false, motivo: `${ruta} ya cerró su día en Tiempos`, ruta };
+  if (A.almacen?.entrada) return { ok: true, ya: true, ruta, entrada: A.almacen.entrada };
+  const ts = Date.now();
+  const nuevo = { ...v, rutas: { ...v.rutas, [ruta]: { ...rr, areas: { ...A, almacen: { entrada: ts, salida: null, usuario: `🛒 Carga OTC · ${quien || 'Almacén'}` } } } } };
+  const w = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?on_conflict=key`, {
+    method: 'POST', headers: { ...h, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ key: 'board-activo', value: nuevo, updated_at: new Date().toISOString() }]),
+  });
+  if (!w.ok) return { ok: false, motivo: `no se pudo guardar en Tiempos (${w.status})`, ruta };
+  return { ok: true, ruta, entrada: ts };
+}
+
 export default async function handler(req, res) {
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
@@ -323,6 +348,13 @@ export default async function handler(req, res) {
       const token = String(body.token || '');
       if (token.length < 20) return res.status(400).json({ error: 'token inválido' });
       return res.json(await llegadaGps(token));
+    }
+    if (accion === 'almacen_inicio') {
+      const u = await usuario(req);
+      if (!u) return res.status(401).json({ error: 'Inicia sesión' });
+      const ruta = String(body.ruta || '').toUpperCase();
+      if (!/^J\d{3}$/.test(ruta)) return res.status(400).json({ error: 'ruta inválida' });
+      return res.json(await almacenInicio(ruta, String(body.quien || '').slice(0, 40)));
     }
     if (accion === 'aviso_ruta') {
       // Aviso con voz de Robotina al celular de los vendedores de una ruta (lo usa Sin visita). Con "clave" no se repite.
