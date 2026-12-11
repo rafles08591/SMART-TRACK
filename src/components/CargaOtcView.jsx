@@ -163,6 +163,12 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stockRuta, ruta, fecha]);
 
+  // Vendedor: lo que ve es lo que almacén guardó (se actualiza solo cuando almacén guarda)
+  useEffect(() => {
+    if (rutaFija) setFilas(guardado?.filas || {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rutaFija, guardado?.en, fecha]);
+
   const cambiar = (r, f) => {
     if (sucio && !window.confirm("Tienes cambios sin guardar en esta ruta. ¿Cambiar de todos modos?")) return;
     setRuta(r); setFecha(f);
@@ -415,14 +421,16 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           </button>
           {alertas.length > 0 && (
             <button className="retro-pulso" onClick={() => setVerRetro(true)} style={{ padding: "10px 18px", borderRadius: 14, border: "1px solid #f59e0b", background: "#2a1a0a", color: "#fcd34d", fontWeight: 900, fontSize: 14.5, cursor: "pointer" }}>
-              ⚠️ Retro · {alertas.length}
+              ⚠️ {rutaFija ? "Mi retro" : "Retro"} · {alertas.length}
             </button>
           )}
           <style>{`@keyframes retroPulso{0%{box-shadow:0 0 0 0 #f59e0b99}70%{box-shadow:0 0 0 12px #f59e0b00}100%{box-shadow:0 0 0 0 #f59e0b00}}.retro-pulso{animation:retroPulso 1.6s infinite}`}</style>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {!rutaFija && <button className="btn" style={{ fontSize: 13 }} onClick={abrirPanelMachote}>📥 Machote de carga</button>}
-          <button className="btn-ghost" style={{ fontSize: 13 }} onClick={cargaFirmada} title="Formato CARGAS BÁSICAS OTC de esta ruta, lleno y firmado">📄 Carga básica {ruta} firmada</button>
+          {rutaFija
+            ? <button className="btn-ghost" style={{ fontSize: 13, opacity: guardado ? 1 : 0.55 }} disabled={!guardado} onClick={cargaFirmada} title={guardado ? "Tu hoja de carga de este día, firmada" : "Almacén aún no confirma tu carga de este día"}>{guardado ? `📄 Mi hoja de carga ${ruta}` : "📄 Hoja de carga: almacén aún no confirma"}</button>
+            : <button className="btn-ghost" style={{ fontSize: 13 }} onClick={cargaFirmada} title="Formato CARGAS BÁSICAS OTC de esta ruta, lleno y firmado">📄 Carga básica {ruta} firmada</button>}
         </div>
       </div>
 
@@ -487,10 +495,10 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         <div onClick={() => setVerRetro(false)} style={{ position: "fixed", inset: 0, zIndex: 8000, background: "#000a", display: "flex", alignItems: "center", justifyContent: "center", padding: 14 }}>
           <div onClick={(e) => e.stopPropagation()} style={{ width: "min(600px, 100%)", maxHeight: "88vh", overflowY: "auto", background: "#0f172a", border: "1px solid #f59e0b66", borderRadius: 18, padding: 18 }}>
             <div style={{ display: "flex", alignItems: "center", marginBottom: 4 }}>
-              <div style={{ fontWeight: 900, fontSize: 18, color: "#fcd34d" }}>⚠️ {rutaFija ? "Productos sin venderse" : `Retro a ${ruta}`}</div>
+              <div style={{ fontWeight: 900, fontSize: 18, color: "#fcd34d" }}>⚠️ {rutaFija ? `Mi retro · ${ruta}` : `Retro a ${ruta}`}</div>
               <button className="btn-ghost" style={{ marginLeft: "auto" }} onClick={() => setVerRetro(false)}>✕</button>
             </div>
-            <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 12 }}>{meta[ruta]?.vendedor ? `${meta[ruta].vendedor} · ` : ""}productos que trae y lleva {DIAS_ALERTA} o más días con OTC sin vender. Pregúntale por qué.</div>
+            <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 12 }}>{rutaFija ? `Productos que traes y llevan ${DIAS_ALERTA} o más días sin venderse. ¡Ofrécelos hoy en tu ruta! 💪` : `${meta[ruta]?.vendedor ? `${meta[ruta].vendedor} · ` : ""}productos que trae y lleva ${DIAS_ALERTA} o más días con OTC sin vender. Pregúntale por qué.`}</div>
             {alertas.map((x) => (
               <div key={x.codigo} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 12px", marginBottom: 8, borderRadius: 12, background: "#2a1a0a", border: "1px solid #f59e0b44" }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
