@@ -118,10 +118,11 @@ function pasoDe(a) {
 }
 
 async function leerTablero() {
-  const r = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?key=eq.board-activo&select=value`, { headers: { apikey: TIEMPOS_KEY, Authorization: `Bearer ${TIEMPOS_KEY}` } });
+  // Ahorro de datos: solo la fecha y las rutas del tablero
+  const r = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?key=eq.board-activo&select=fecha:value->>fecha,rutas:value->rutas`, { headers: { apikey: TIEMPOS_KEY, Authorization: `Bearer ${TIEMPOS_KEY}` } });
   const [fila] = r.ok ? await r.json() : [];
   const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
-  const v = fila?.value;
+  const v = fila ? { fecha: fila.fecha, rutas: fila.rutas || {} } : null;
   return { hoy, rutas: v && v.fecha === hoy ? v.rutas || {} : null };
 }
 const horaMx = (ts) => new Date(ts).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: 'numeric', minute: '2-digit' });
