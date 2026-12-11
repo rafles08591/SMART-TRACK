@@ -1,101 +1,32 @@
 // @ts-nocheck
 // CargaOtcView.jsx — 🛒 CARGA OTC por ruta (seguimiento de la carga básica).
-//   Por ruta y por día: Carga básica (lo que debe traer) · Carga actual (inventario que trae la ruta)
-//   · A cargar (básica − actual) · Surtido real (lo que de verdad se le cargó) · ✓ si se surtió
-//   · Observaciones · Venta OTC del día de ese artículo.
-// Se guarda en data.almacen.cargaOtc = { base: {J201:[…]}, baseActualizada, registros: {"fecha|ruta": {filas, quien, en}} }
-// La base viene del Excel "CARGAS_OTC_BASICA" (se puede volver a subir), la venta de data.otcDia (OTC del día)
-// y la Carga actual se llena sola con el inventario de PowerStreet (tabla stock_rutas, la baja el robot cada hora).
-import React, { useEffect, useMemo, useRef, useState } from "react";
+//   Por ruta y por día: Carga básica · Carga actual (inventario PowerStreet) · A cargar (básica − actual)
+//   · ✓ (se pone sola en lo que hay que surtir; si no hay producto se quita → surtido 0 y "Falta de inventario")
+//   · Surtido real · Observaciones · Venta OTC del día.
+// Pantalla principal: 📥 Machote de carga (las rutas que elijas, ya lleno) y 📄 Carga básica firmada por ruta.
+// ⚙️ Configuración: actualizar machote, plantilla / actualizar cargas básicas y firmas (almacenista, gerente, vendedores).
+// Se guarda en data.almacen.cargaOtc = { base, meta, firmas, machote, registros: {"fecha|ruta": {filas, quien, en}} }
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabaseClient";
 import * as XLSX from "xlsx";
 import { adaptarOtcCargado } from "../otcParser";
+import FirmaPad from "./FirmaPad";
+import { codigos, MACHOTE_ARCHIVO, prepararMachote, descargarMachote, excelCargaFirmada, excelPlantillaBase, subirFirma, leerFirma } from "../cargaOtcExcel";
 
 const RUTAS_C = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
 const hoyISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
 const numero = (v) => { const s = String(v ?? "").replace(/[^\d.\-]/g, ""); if (s === "" || s === "-" || s === ".") return null; const n = Number(s); return Number.isFinite(n) ? n : null; };
-const codigos = (c) => String(c || "").split(/[,/ ]+/).map((x) => x.replace(/\D/g, "").replace(/^0+/, "")).filter(Boolean);
 const money = (n) => `$${(Number(n) || 0).toLocaleString("es-MX", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 
 // Base inicial: CARGAS_OTC_BASICA.xlsx (ciclo de 1.5 días de trabajo)
 const BASE_INICIAL = {"J201":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"323","articulo":"Caribe Mango","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360, 390","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":351.13},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"73","articulo":"Cp22","basica":1,"unidad":"Blister","precio":147.0},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"160","articulo":"Gas","basica":1,"unidad":"Blister","precio":222.0},{"familia":"Clipper","codigo":"207","articulo":"JMCP22","basica":1,"unidad":"Blister","precio":156.0},{"familia":"Clipper","codigo":"176","articulo":"Minitube","basica":1,"unidad":"Blister","precio":156.0},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":4,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":3,"unidad":"Tira","precio":96.36}],"J202":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"323","articulo":"Caribe Mango","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"301","articulo":"CP22","basica":1,"unidad":"Blister","precio":159.94},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":6,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":3,"unidad":"Tira","precio":96.36}],"J203":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":2,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"301","articulo":"CP22","basica":1,"unidad":"Blister","precio":159.94},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":6,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":2,"unidad":"Tira","precio":96.36}],"J204":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"323","articulo":"Caribe Mango","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":1,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":5,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":2,"unidad":"Tira","precio":96.36}],"J205":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":6,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":2,"unidad":"Tira","precio":96.36}],"J206":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"301","articulo":"CP22","basica":1,"unidad":"Blister","precio":159.94},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":8,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":4,"unidad":"Tira","precio":96.36}],"J207":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"323","articulo":"Caribe Mango","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"73","articulo":"Cp22","basica":1,"unidad":"Blister","precio":147.0},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"160","articulo":"Gas","basica":1,"unidad":"Blister","precio":222.0},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"207","articulo":"JMCP22","basica":1,"unidad":"Blister","precio":156.0},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":1,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":4,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":2,"unidad":"Tira","precio":96.36}]};
 
-// 📥 Machote de carga (MACHOTE_ACTUALIZADO_VALLARTA): se llena la hoja "ALMACEN RECARGA" (código × ruta)
-//    con lo que se le va a cargar a cada ruta; las demás hojas (OTC, Carga PWST…) se calculan solas al abrir.
-const EXCELJS_URL = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
-function cargarExcelJS() {
-  if (typeof window !== "undefined" && window.ExcelJS) return Promise.resolve(window.ExcelJS);
-  return new Promise((resolve, reject) => {
-    const sc = document.createElement("script");
-    sc.src = EXCELJS_URL;
-    sc.onload = () => (window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error("ExcelJS no cargó")));
-    sc.onerror = () => reject(new Error("No se pudo cargar el generador de Excel"));
-    document.head.appendChild(sc);
-  });
-}
-const MACHOTE_ARCHIVO = "machote_carga_otc.xlsx";
-function urlMachote(info) {
-  if (!info?.fecha) return "/machote_carga_otc.xlsx"; // el que viene con la app
-  return `${supabase.storage.from("plantillas").getPublicUrl(MACHOTE_ARCHIVO).data.publicUrl}?v=${encodeURIComponent(info.fecha)}`;
-}
-
-// 📤 Subir un machote nuevo: se valida, se le quitan las filas vacías de más (el original trae ~1 millón
-// en DEVOLUCION PWST y pesa 17 MB) y se guarda en Supabase Storage (bucket "plantillas").
-async function prepararMachote(file) {
-  const ExcelJS = await cargarExcelJS();
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(await file.arrayBuffer());
-  const ws = wb.getWorksheet("ALMACEN RECARGA");
-  if (!ws) throw new Error('Ese Excel no tiene la hoja "ALMACEN RECARGA".');
-  const rutas = [];
-  ws.getRow(3).eachCell((c) => { const t = String(c.value || "").trim().toUpperCase(); if (/^J\d{3}$/.test(t)) rutas.push(t); });
-  if (!rutas.length) throw new Error('En "ALMACEN RECARGA" no encontré las rutas (J201…) en la fila 3.');
-  for (const h of wb.worksheets) {
-    if (h.rowCount <= 5000) continue;
-    let ult = 1;
-    h.eachRow({ includeEmpty: false }, (row, n) => { if (row.values.some((v) => v != null && typeof v !== "object" && v !== "")) ult = n; });
-    const hasta = Math.max(ult + 50, 1000);
-    if (h._rows.length > hasta) h._rows.length = hasta;
-  }
-  const out = await wb.xlsx.writeBuffer();
-  return { blob: new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), rutas, articulos: ws.rowCount - 4 };
-}
-
-async function descargarMachote({ fecha, cantidades, soloRuta, info }) {
-  const ExcelJS = await cargarExcelJS();
-  const buf = await fetch(urlMachote(info), { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error("No encontré el machote"); return r.arrayBuffer(); });
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf);
-  const ws = wb.getWorksheet("ALMACEN RECARGA");
-  if (!ws) throw new Error('El machote no tiene la hoja "ALMACEN RECARGA"');
-  const norm = (v) => String(v ?? "").replace(/\D/g, "").replace(/^0+/, "");
-  const colDe = {};
-  ws.getRow(3).eachCell((c, n) => { const t = String(c.value || "").trim().toUpperCase(); if (/^J\d{3}$/.test(t)) colDe[t] = n; });
-  const filaDe = {};
-  for (let r = 5; r <= ws.rowCount; r++) { const k = norm(ws.getCell(r, 2).value); if (k && !filaDe[k]) filaDe[k] = r; }
-  const sinFila = [];
-  for (const [ruta, lista] of Object.entries(cantidades)) {
-    if (soloRuta && ruta !== soloRuta) continue;
-    const col = colDe[ruta];
-    if (!col) continue;
-    for (const x of lista) {
-      const fila = codigos(x.codigo).map((c) => filaDe[c]).find(Boolean);
-      if (!fila) { if (x.cantidad) sinFila.push(`${ruta} ${x.codigo} ${x.articulo}`); continue; }
-      ws.getCell(fila, col).value = x.cantidad ? Number(x.cantidad) : null;
-    }
-  }
-  wb.calcProperties = { ...(wb.calcProperties || {}), fullCalcOnLoad: true };
-  const out = await wb.xlsx.writeBuffer();
-  const url = URL.createObjectURL(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-  const a = document.createElement("a");
-  a.href = url; a.download = `MACHOTE_CARGA_OTC_${soloRuta ? `${soloRuta}_` : ""}${fecha}.xlsx`;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-  return sinFila;
-}
+// Vendedor / supervisor / ciclo de cada ruta (del Excel CARGAS_BASICAS_OTC)
+const META_INICIAL = {"J201":{"vendedor":"FRANCISCO JAVIER MONTES MADERO","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J202":{"vendedor":"RIQUI MARTIN HERNANDEZ ESTRADA","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J203":{"vendedor":"ANA PAOLA MARQUEZ ORTIZ","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J204":{"vendedor":"NOEMA NATALIA ARREOLA REYNALDO","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J205":{"vendedor":"MANUEL SALVADOR HERRERA GONZALEZ","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J206":{"vendedor":"BLANCA SELENE RODRIGUEZ IBARRA","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J207":{"vendedor":"LUIS ALFREDO JUAREZ MARTINEZ","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"}};
+const OBS_FALTA = "Falta de inventario";
 
 // 🔄 Pide al robot bajar YA el inventario (Toma de Stock) de las 7 rutas
-function BotonActualizar({ onListo }) {
+function BotonActualizar({ onListo, onPedido }) {
   const [enviando, setEnviando] = useState(false);
   const pedir = async () => {
     setEnviando(true);
@@ -103,7 +34,9 @@ function BotonActualizar({ onListo }) {
       const { data: ses } = await supabase.auth.getSession();
       const r = await fetch("/api/mesa-control", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${ses?.session?.access_token || ""}` }, body: JSON.stringify({ accion: "pedir", mesa: false, stock: true }) });
       const j = await r.json().catch(() => ({}));
-      onListo(r.ok && !j.error ? "🔄 Pedido al robot: en unos minutos llega el inventario (te puede pedir el captcha por WhatsApp). Vuelve a abrir esta pestaña para verlo." : `❌ ${j.error || "No se pudo pedir"}`);
+      if (!r.ok || j.error) onListo(`❌ ${j.error || "No se pudo pedir"}`);
+      else if (!j.nota) onListo("⚠️ El servidor todavía tiene la versión vieja de api/mesa-control.js (no conoce el pedido de inventario). Súbela a GitHub → api.");
+      else { onListo("🔄 Pedido al robot: en 1–3 min llega el inventario (si no hay ciclo corriendo te llega el captcha por WhatsApp). Esta pantalla se actualiza sola."); onPedido?.(); }
     } catch (e) { onListo("❌ No se pudo pedir: " + e.message); } finally { setEnviando(false); }
   };
   return <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} disabled={enviando} onClick={pedir}>{enviando ? "Pidiendo…" : "🔄 Actualizar inventario ahora"}</button>;
@@ -113,22 +46,60 @@ function BotonActualizar({ onListo }) {
 function leerExcelBase(wb) {
   const ws = wb.Sheets[wb.SheetNames[0]];
   const filas = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
-  const base = {};
+  const base = {}, meta = {};
   let ruta = null;
   for (const f of filas) {
-    if (String(f[0] || "").trim() === "Ruta:") { ruta = String(f[1] || "").trim().toUpperCase(); base[ruta] = []; continue; }
+    const a = String(f[0] || "").trim();
+    if (a === "Ruta:") { ruta = String(f[1] || "").trim().toUpperCase(); base[ruta] = []; meta[ruta] = { vendedor: String(f[3] || "").trim() }; continue; }
+    if (ruta && a === "Supervisor:") { meta[ruta].supervisor = String(f[1] || "").trim(); if (f[3]) meta[ruta].ciclo = String(f[3]).trim(); continue; }
     if (ruta && typeof f[0] === "number" && f[1] && f[3]) {
       const basica = Number(f[4]) || 0, monto = Number(f[10]) || 0;
       base[ruta].push({ familia: String(f[1]), codigo: String(f[2] ?? "").trim(), articulo: String(f[3]).trim(), basica, unidad: String(f[6] || ""), precio: basica ? Math.round((monto / basica) * 100) / 100 : 0 });
     }
   }
-  return Object.keys(base).length ? base : null;
+  return Object.keys(base).length ? { base, meta } : null;
+}
+
+const caja = { padding: "14px 16px", borderRadius: 14, background: "#0f172a", border: "1px solid #1E2A42", marginBottom: 12 };
+
+// ✍️ Firma de una persona: muestra la que hay y deja capturar/cambiar
+function TarjetaFirma({ titulo, clave, info, puede, onGuardada, nombreSugerido }) {
+  const [img, setImg] = useState(null);
+  const [abierta, setAbierta] = useState(false);
+  const [nombre, setNombre] = useState(info?.nombre || nombreSugerido || "");
+  const [guardando, setGuardando] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => { let vivo = true; if (info?.en) leerFirma(clave, info.en).then((d) => vivo && setImg(d)); else setImg(null); return () => { vivo = false; }; }, [clave, info?.en]);
+  const guardar = async (dataUrl) => {
+    if (!nombre.trim()) { setErr("Escribe el nombre de quien firma."); return; }
+    setGuardando(true); setErr("");
+    try { await subirFirma(clave, dataUrl); await onGuardada({ nombre: nombre.trim(), en: new Date().toISOString() }); setAbierta(false); setImg(dataUrl); }
+    catch (e) { setErr(e?.message || String(e)); } finally { setGuardando(false); }
+  };
+  return (
+    <div style={{ padding: 12, borderRadius: 12, background: "#0b1220", border: `1px solid ${info?.en ? "#3DDC9755" : "#334155"}` }}>
+      <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 6 }}>{titulo}</div>
+      {img ? <img src={img} alt="firma" style={{ height: 56, maxWidth: "100%", background: "#fff", borderRadius: 8, padding: 4 }} /> : <div style={{ height: 56, display: "flex", alignItems: "center", color: "#64748b", fontSize: 12 }}>{info?.en ? "Cargando…" : "Sin firma registrada"}</div>}
+      <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 4 }}>{info?.nombre || "—"}</div>
+      {puede && !abierta && <button className="btn-ghost" style={{ fontSize: 12, marginTop: 8 }} onClick={() => setAbierta(true)}>{info?.en ? "✍️ Cambiar firma" : "✍️ Registrar firma"}</button>}
+      {abierta && (
+        <div style={{ marginTop: 10 }}>
+          <input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Nombre completo" style={{ width: "100%", maxWidth: 520, padding: "8px 10px", borderRadius: 8, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0", marginBottom: 8 }} />
+          <FirmaPad onGuardar={guardar} onCancelar={() => setAbierta(false)} guardando={guardando} />
+        </div>
+      )}
+      {err && <div style={{ color: "#FF6B6B", fontSize: 12, marginTop: 6 }}>❌ {err}</div>}
+    </div>
+  );
 }
 
 // rutaFija: versión del VENDEDOR (solo ve su ruta, sin editar): qué trae, qué le toca cargar y qué se le surtió.
 export default function CargaOtcView({ data, persistFresco, puedeEditar = true, quien = "", rutaFija = null }) {
   const co = data?.almacen?.cargaOtc || {};
   const base = co.base || BASE_INICIAL;
+  const meta = { ...META_INICIAL, ...(co.meta || {}) };
+  const firmas = co.firmas || {};
+  const [vista, setVista] = useState("carga"); // carga · config
   const [ruta, setRuta] = useState(rutaFija || "J201");
   const [fecha, setFecha] = useState(hoyISO());
   const clave = `${fecha}|${ruta}`;
@@ -137,24 +108,44 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [sucio, setSucio] = useState(false);
   const [estado, setEstado] = useState("");
   const [guardando, setGuardando] = useState(false);
+  const [panelMachote, setPanelMachote] = useState(false);
+  const [selMachote, setSelMachote] = useState([]);
   const fileRef = useRef(null);
-  // 📦 Inventario de PowerStreet (Toma de Stock por depósito; el robot lo baja cada hora)
+  const machoteRef = useRef(null);
+  // 📦 Inventario de PowerStreet (Toma de Stock por depósito)
   const [stock, setStock] = useState({});
+  const [errStock, setErrStock] = useState("");
+  const [esperando, setEsperando] = useState(0);
+  const cargarStock = useCallback(() => supabase.from("stock_rutas").select("ruta,deposito,articulos,actualizado_en").then(({ data: d, error }) => {
+    if (error) { setErrStock(/does not exist|relation|schema cache/i.test(error.message) ? "Falta crear la tabla stock_rutas en Supabase (corre stock_rutas.sql)." : error.message); return null; }
+    setErrStock("");
+    if (Array.isArray(d)) setStock(Object.fromEntries(d.map((x) => [x.ruta, x])));
+    return d;
+  }), []);
+  useEffect(() => { cargarStock(); }, [cargarStock]);
   useEffect(() => {
-    let vivo = true;
-    supabase.from("stock_rutas").select("ruta,deposito,articulos,actualizado_en").then(({ data: d }) => {
-      if (!vivo || !Array.isArray(d)) return;
-      setStock(Object.fromEntries(d.map((x) => [x.ruta, x])));
-    });
-    return () => { vivo = false; };
-  }, []);
-  const stockRuta = stock[ruta];
-  const saldoDe = (cod) => {
-    if (!stockRuta?.articulos) return null;
+    if (!esperando) return;
+    const t0 = Date.now();
+    const antes = Math.max(0, ...Object.values(stock).map((x) => new Date(x.actualizado_en).getTime() || 0));
+    const id = setInterval(async () => {
+      const d = await cargarStock();
+      const nuevo = Array.isArray(d) && d.some((x) => new Date(x.actualizado_en).getTime() > antes);
+      if (nuevo) { setEsperando(0); setEstado("✅ Llegó el inventario de PowerStreet."); }
+      else if (Date.now() - t0 > 8 * 60000) { setEsperando(0); setEstado("⚠️ El robot no mandó el inventario en 8 min. Revisa en Easypanel que esté la versión 89 y su log (\"inventario de rutas\")."); }
+    }, 15000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [esperando, cargarStock]);
+
+  const saldoEn = (r, cod) => {
+    const st = stock[r];
+    if (!st?.articulos) return null;
     const cs = codigos(cod);
-    const hits = stockRuta.articulos.filter((a) => cs.includes(String(a.codigo).replace(/\D/g, "").replace(/^0+/, "")));
+    const hits = st.articulos.filter((a) => cs.includes(String(a.codigo).replace(/\D/g, "").replace(/^0+/, "")));
     return hits.length ? Math.round(hits.reduce((t, a) => t + (Number(a.saldo) || 0), 0) * 100) / 100 : 0;
   };
+  const stockRuta = stock[ruta];
+  const saldoDe = (cod) => saldoEn(ruta, cod);
   const usarStock = () => {
     setFilas((f) => {
       const n = { ...f };
@@ -163,14 +154,12 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     });
     setSucio(true); setEstado("Carga actual llenada con el inventario de PowerStreet. Revisa y guarda.");
   };
-  // Si la ruta no tiene captura de ese día, se llena sola con el inventario de PowerStreet
   useEffect(() => {
     if (!puedeEditar || !stockRuta || guardado || Object.values(filas).some((x) => x?.actual !== undefined && x?.actual !== "")) return;
     usarStock();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stockRuta, ruta, fecha]);
 
-  // Al cambiar de ruta o fecha, se carga lo guardado (si había cambios sin guardar se avisa)
   const cambiar = (r, f) => {
     if (sucio && !window.confirm("Tienes cambios sin guardar en esta ruta. ¿Cambiar de todos modos?")) return;
     setRuta(r); setFecha(f);
@@ -178,8 +167,6 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     setSucio(false); setEstado("");
   };
 
-
-  // Venta OTC del día (la fecha elegida) por ruta y código — sale de "OTC del día" que ya está en SMART-TRACK
   const ventas = useMemo(() => {
     const m = {};
     for (const r of adaptarOtcCargado(data?.otcDia)) {
@@ -192,50 +179,54 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   }, [data?.otcDia, fecha]);
   const ventaDe = (r, cod) => codigos(cod).reduce((t, c) => t + (ventas[`${r}|${c}`] || 0), 0);
 
+  // Cálculo de una ruta: actual → a cargar → ✓ (activa sola si hay que cargar) → surtido real
+  const calcularRuta = (r, reg, conStockVendedor) => (base[r] || []).map((p) => {
+    const f = reg[p.codigo] || {};
+    const actual = numero(f.actual) ?? (conStockVendedor ? saldoEn(r, p.codigo) : null);
+    const aCargar = actual == null ? null : Math.max(0, p.basica - actual);
+    const ok = f.ok !== undefined ? !!f.ok : !!aCargar; // ✓ automática cuando hay que surtir
+    const surtido = numero(f.surtido) ?? (aCargar == null ? null : ok ? aCargar : 0);
+    const obs = f.obs ?? (aCargar && !ok ? OBS_FALTA : "");
+    return { ...p, actual, aCargar, ok, surtido, obs, venta: ventaDe(r, p.codigo) };
+  });
+
   const lista = base[ruta] || [];
   const set = (cod, campo, valor) => { setFilas((f) => ({ ...f, [cod]: { ...(f[cod] || {}), [campo]: valor } })); setSucio(true); };
-
-  const calc = lista.map((p) => {
-    const f = filas[p.codigo] || {};
-    // Vendedor: si almacén aún no captura, se le muestra lo que dice el inventario de PowerStreet
-    const actual = numero(f.actual) ?? (rutaFija ? saldoDe(p.codigo) : null);
-    const aCargar = actual == null ? null : Math.max(0, p.basica - actual);
-    // Surtido real: por defecto lo que toca cargar (básica − actual); almacén lo corrige si cargó otra cosa
-    const surtidoCapturado = numero(f.surtido);
-    const surtido = surtidoCapturado ?? aCargar;
-    return { ...p, actual, aCargar, surtido, ok: !!f.ok, obs: f.obs || "", venta: ventaDe(ruta, p.codigo) };
-  });
+  const calc = calcularRuta(ruta, filas, !!rutaFija);
+  // ✓ quitada = no hubo producto: surtido 0 y observación "Falta de inventario"; ✓ puesta = surte lo que toca
+  const toggleOk = (x) => {
+    setFilas((f) => {
+      const prev = f[x.codigo] || {};
+      const n = !x.ok
+        ? (({ surtido, ...resto }) => ({ ...resto, ok: true, obs: prev.obs === OBS_FALTA ? "" : prev.obs }))(prev)
+        : { ...prev, ok: false, surtido: "0", obs: prev.obs ? prev.obs : OBS_FALTA };
+      return { ...f, [x.codigo]: n };
+    });
+    setSucio(true);
+  };
   const tot = calc.reduce((t, x) => ({
     basica: t.basica + x.basica, actual: t.actual + (x.actual || 0), aCargar: t.aCargar + (x.aCargar || 0), surtido: t.surtido + (x.surtido || 0),
-    monto: t.monto + (x.surtido || 0) * (x.precio || 0), venta: t.venta + x.venta, ok: t.ok + (x.ok ? 1 : 0),
-  }), { basica: 0, actual: 0, aCargar: 0, surtido: 0, monto: 0, venta: 0, ok: 0 });
+    monto: t.monto + (x.surtido || 0) * (x.precio || 0), venta: t.venta + x.venta, ok: t.ok + (x.ok ? 1 : 0), porSurtir: t.porSurtir + (x.aCargar ? 1 : 0),
+  }), { basica: 0, actual: 0, aCargar: 0, surtido: 0, monto: 0, venta: 0, ok: 0, porSurtir: 0 });
+  const tieneDatos = (r) => !!co.registros?.[`${fecha}|${r}`] || !!stock[r] || (r === ruta && Object.keys(filas).length > 0);
   const avanceRuta = (r) => {
-    const reg = co.registros?.[`${fecha}|${r}`]?.filas || {};
+    const reg = co.registros?.[`${fecha}|${r}`];
     const n = (base[r] || []).length;
-    const ok = (base[r] || []).filter((p) => reg[p.codigo]?.ok).length;
-    return { n, ok };
+    if (!reg) return { n, guardada: false };
+    const c = calcularRuta(r, reg.filas || {}, false);
+    return { n, guardada: true, ok: c.filter((x) => x.ok).length, porSurtir: c.filter((x) => x.aCargar).length, faltan: c.filter((x) => x.aCargar && !x.ok).length };
   };
 
-  // Lo que se le va a cargar a cada ruta: lo capturado/guardado; si no, básica − inventario de PowerStreet
+  // Lo que se le carga a cada ruta (Surtido real): lo guardado/capturado; si no hay captura, básica − inventario PowerStreet
   const cantidadesDia = () => {
     const out = {};
     for (const r of RUTAS_C) {
       const reg = r === ruta ? filas : co.registros?.[`${fecha}|${r}`]?.filas || {};
-      const st = stock[r];
-      out[r] = (base[r] || []).map((p) => {
-        const f = reg[p.codigo] || {};
-        let cant = numero(f.surtido);
-        if (cant == null) {
-          let act = numero(f.actual);
-          if (act == null && st?.articulos) { const cs = codigos(p.codigo); act = st.articulos.filter((a) => cs.includes(String(a.codigo).replace(/\D/g, "").replace(/^0+/, ""))).reduce((t, a) => t + (Number(a.saldo) || 0), 0); }
-          cant = act == null ? null : Math.max(0, p.basica - act);
-        }
-        return { codigo: p.codigo, articulo: p.articulo, cantidad: cant };
-      });
+      out[r] = calcularRuta(r, reg, true).map((x) => ({ codigo: x.codigo, articulo: x.articulo, cantidad: x.surtido }));
     }
     return out;
   };
-  const machoteRef = useRef(null);
+
   async function subirMachote(e) {
     const file = e.target.files?.[0]; e.target.value = "";
     if (!file) return;
@@ -250,11 +241,32 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     } catch (err) { setEstado("❌ " + (err?.message || err)); }
   }
 
-  async function machote(soloRuta) {
+  const abrirPanelMachote = () => { setSelMachote(RUTAS_C.filter(tieneDatos)); setPanelMachote((v) => !v); };
+  async function machote() {
+    if (!selMachote.length) { setEstado("Elige al menos una ruta para el machote."); return; }
     setEstado("Armando el machote…");
     try {
-      const faltan = await descargarMachote({ fecha, cantidades: cantidadesDia(), soloRuta, info: co.machote });
-      setEstado(faltan.length ? `✅ Machote listo. ⚠️ No están en el machote: ${faltan.slice(0, 5).join(", ")}${faltan.length > 5 ? "…" : ""}` : "✅ Machote listo (hoja ALMACEN RECARGA llena).");
+      const { sinFila, piezas } = await descargarMachote({ fecha, cantidades: cantidadesDia(), rutas: selMachote, info: co.machote });
+      setPanelMachote(false);
+      setEstado(`✅ Machote listo: ${selMachote.join(", ")} · ${piezas} piezas a cargar.${sinFila.length ? ` ⚠️ No están en el machote: ${sinFila.slice(0, 5).join(", ")}${sinFila.length > 5 ? "…" : ""}` : ""}`);
+    } catch (e) { setEstado("❌ " + (e?.message || e)); }
+  }
+
+  async function cargaFirmada() {
+    setEstado("Armando la carga básica firmada…");
+    try {
+      const claveV = `vendedor_${ruta}`;
+      const [imA, imV, imG] = await Promise.all([
+        firmas.almacen?.en ? leerFirma("almacen", firmas.almacen.en) : null,
+        firmas[claveV]?.en ? leerFirma(claveV, firmas[claveV].en) : null,
+        firmas.gerente?.en ? leerFirma("gerente", firmas.gerente.en) : null,
+      ]);
+      await excelCargaFirmada({
+        ruta, fecha, filas: calc, meta: meta[ruta] || {},
+        firmas: { almacen: { nombre: firmas.almacen?.nombre, img: imA }, vendedor: { nombre: firmas[claveV]?.nombre || meta[ruta]?.vendedor, img: imV }, gerente: { nombre: firmas.gerente?.nombre, img: imG } },
+      });
+      const faltan = [!imA && "almacenista", !imV && "vendedor", !imG && "gerente"].filter(Boolean);
+      setEstado(faltan.length ? `✅ Excel listo. ⚠️ Falta registrar la firma de: ${faltan.join(", ")} (en ⚙️ Configuración${faltan.includes("vendedor") ? " o el vendedor desde su app" : ""}).` : `✅ Carga básica ${ruta} del ${fecha} lista, firmada y sellada.`);
     } catch (e) { setEstado("❌ " + (e?.message || e)); }
   }
 
@@ -264,9 +276,14 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       await persistFresco((fresca) => {
         const prev = fresca.almacen?.cargaOtc || {};
         const filasG = { ...filas };
-        for (const x of calc) if (x.surtido != null && (filasG[x.codigo]?.surtido ?? "") === "") filasG[x.codigo] = { ...(filasG[x.codigo] || {}), surtido: String(x.surtido) };
+        for (const x of calc) {
+          const g = { ...(filasG[x.codigo] || {}) };
+          if (x.surtido != null && (g.surtido ?? "") === "") g.surtido = String(x.surtido);
+          if (x.aCargar != null && g.ok === undefined) g.ok = x.ok;
+          if (x.obs && g.obs === undefined) g.obs = x.obs;
+          filasG[x.codigo] = g;
+        }
         const regs = { ...(prev.registros || {}), [clave]: { filas: filasG, quien, en: new Date().toISOString() } };
-        // Se guardan solo los últimos 45 días
         const limite = new Date(Date.now() - 45 * 86400000).toLocaleDateString("en-CA");
         for (const k of Object.keys(regs)) if (k.slice(0, 10) < limite) delete regs[k];
         return { almacen: { ...(fresca.almacen || {}), cargaOtc: { ...prev, base: prev.base || base, registros: regs } } };
@@ -282,56 +299,114 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
       const nueva = leerExcelBase(wb);
       if (!nueva) { setEstado("❌ No encontré rutas en ese Excel (debe tener los bloques 'Ruta: J201…')."); return; }
-      await persistFresco((fresca) => ({ almacen: { ...(fresca.almacen || {}), cargaOtc: { ...(fresca.almacen?.cargaOtc || {}), base: nueva, baseActualizada: { fecha: new Date().toISOString(), quien } } } }));
-      setEstado(`✅ Carga básica actualizada: ${Object.keys(nueva).join(", ")}`);
+      await persistFresco((fresca) => ({ almacen: { ...(fresca.almacen || {}), cargaOtc: { ...(fresca.almacen?.cargaOtc || {}), base: nueva.base, meta: { ...(fresca.almacen?.cargaOtc?.meta || {}), ...nueva.meta }, baseActualizada: { fecha: new Date().toISOString(), quien, nombre: file.name } } } }));
+      setEstado(`✅ Carga básica actualizada: ${Object.keys(nueva.base).join(", ")}`);
     } catch (err) { setEstado("❌ No se pudo leer el Excel: " + (err?.message || err)); }
   }
 
-  function exportar() {
-    const filasX = [["Ruta", ruta, "Fecha", fecha], [], ["No.", "Familia", "Código", "Artículo", "Carga básica", "Carga actual", "A cargar", "Unidad", "Surtido real", "✓", "Observaciones", "Monto surtido", "Venta del día"]];
-    calc.forEach((x, i) => filasX.push([i + 1, x.familia, x.codigo, x.articulo, x.basica, x.actual ?? "", x.aCargar ?? "", x.unidad, x.surtido ?? "", x.ok ? "✓" : "", x.obs, Math.round((x.surtido || 0) * (x.precio || 0) * 100) / 100, x.venta]));
-    filasX.push(["", "", "", "TOTAL", tot.basica, tot.actual, tot.aCargar, "", tot.surtido, `${tot.ok}/${calc.length}`, "", Math.round(tot.monto * 100) / 100, tot.venta]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(filasX), ruta);
-    XLSX.writeFile(wb, `Carga_OTC_${ruta}_${fecha}.xlsx`);
-  }
+  const guardarFirma = (k) => (info) => persistFresco((fresca) => {
+    const prev = fresca.almacen?.cargaOtc || {};
+    return { almacen: { ...(fresca.almacen || {}), cargaOtc: { ...prev, firmas: { ...(prev.firmas || {}), [k]: info } } } };
+  });
 
   const inp = { width: 64, padding: "7px 8px", borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontSize: 14, textAlign: "right" };
   const th = { padding: "8px 6px", color: "#94a3b8", fontWeight: 700, fontSize: 11.5, whiteSpace: "nowrap", textAlign: "right" };
   const td = { padding: "6px", verticalAlign: "middle", textAlign: "right" };
+  const fechaCorta = (iso) => new Date(iso).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  const pestana = (k, l) => (
+    <button key={k} onClick={() => setVista(k)} style={{ padding: "8px 16px", borderRadius: 999, border: `1px solid ${vista === k ? "#F2B134" : "#1E2A42"}`, background: vista === k ? "#F2B134" : "#141b2c", color: vista === k ? "#111" : "#cbd5e1", fontWeight: 800, cursor: "pointer", fontSize: 13 }}>{l}</button>
+  );
+  const firmaV = firmas[`vendedor_${ruta}`];
 
+  // ───────────── ⚙️ CONFIGURACIÓN
+  if (vista === "config" && !rutaFija) {
+    return (
+      <div style={{ textAlign: "left" }}>
+        <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>{pestana("carga", "🛒 Carga del día")}{pestana("config", "⚙️ Configuración")}</div>
+
+        <div style={caja}>
+          <div style={{ fontWeight: 900, marginBottom: 4 }}>📥 Machote de carga</div>
+          <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 10 }}>
+            Vigente: {co.machote ? `${co.machote.nombre} · subido por ${co.machote.quien || "—"} el ${fechaCorta(co.machote.fecha)}` : "MACHOTE_ACTUALIZADO_VALLARTA (dic 2026, el que viene con la app)"}.
+            Cuando cambie el machote, sube el nuevo aquí (puede ser el archivo grande; la app lo adelgaza).
+          </div>
+          {puedeEditar && <button className="btn-ghost" onClick={() => machoteRef.current?.click()}>📤 Actualizar machote</button>}
+          <input ref={machoteRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={subirMachote} />
+        </div>
+
+        <div style={caja}>
+          <div style={{ fontWeight: 900, marginBottom: 4 }}>📋 Cargas básicas</div>
+          <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 10 }}>
+            {co.baseActualizada ? `Última actualización: ${co.baseActualizada.nombre || "Excel"} · ${co.baseActualizada.quien || "—"} · ${fechaCorta(co.baseActualizada.fecha)}` : "Se usa CARGAS_OTC_BASICA (la que viene con la app)"}.
+            Baja la plantilla con la carga básica actual, edítala y vuelve a subirla.
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button className="btn-ghost" onClick={() => excelPlantillaBase({ base, meta }).catch((e) => setEstado("❌ " + e.message))}>📄 Plantilla de cargas básicas</button>
+            {puedeEditar && <button className="btn-ghost" onClick={() => fileRef.current?.click()}>📂 Actualizar cargas básicas</button>}
+            <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} onChange={subirBase} />
+          </div>
+        </div>
+
+        <div style={caja}>
+          <div style={{ fontWeight: 900, marginBottom: 4 }}>✍️ Firmas</div>
+          <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 10 }}>Se capturan una sola vez y se ponen solas en el Excel de carga básica de cualquier día. Cada vendedor también puede registrar la suya desde su app (Carga OTC).</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10 }}>
+            <TarjetaFirma titulo="📦 Almacenista (entrega)" clave="almacen" info={firmas.almacen} puede={puedeEditar} onGuardada={guardarFirma("almacen")} />
+            <TarjetaFirma titulo="👔 Gerente (autoriza)" clave="gerente" info={firmas.gerente} puede={puedeEditar} onGuardada={guardarFirma("gerente")} />
+            {RUTAS_C.map((r) => <TarjetaFirma key={r} titulo={`🚚 Vendedor ${r} (recibe)`} clave={`vendedor_${r}`} info={firmas[`vendedor_${r}`]} nombreSugerido={meta[r]?.vendedor} puede={puedeEditar} onGuardada={guardarFirma(`vendedor_${r}`)} />)}
+          </div>
+        </div>
+        {estado && <div style={{ fontSize: 13, color: estado.startsWith("❌") ? "#FF6B6B" : "#94a3b8" }}>{estado}</div>}
+      </div>
+    );
+  }
+
+  // ───────────── 🛒 CARGA DEL DÍA
   return (
     <div style={{ textAlign: "left" }}>
+      {!rutaFija && puedeEditar && <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>{pestana("carga", "🛒 Carga del día")}{pestana("config", "⚙️ Configuración")}</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
         <input type="date" value={fecha} onChange={(e) => cambiar(ruta, e.target.value || hoyISO())} style={{ ...inp, width: 150, textAlign: "left" }} />
         {fecha !== hoyISO() && <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => cambiar(ruta, hoyISO())}>Hoy</button>}
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {!rutaFija && puedeEditar && <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={() => machoteRef.current?.click()} title={co.machote ? `Machote actual: ${co.machote.nombre} · ${co.machote.quien || ""} · ${new Date(co.machote.fecha).toLocaleDateString("es-MX")}` : "Machote que viene con la app"}>📤 Actualizar machote</button>}
-          <input ref={machoteRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={subirMachote} />
-          {!rutaFija && <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={() => machote(null)} title="MACHOTE con lo que se carga a las 7 rutas">📥 Machote (7 rutas)</button>}
-          {!rutaFija && <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={() => machote(ruta)} title={`MACHOTE solo con ${ruta}`}>📥 Machote {ruta}</button>}
-          <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={exportar}>⬇️ Excel</button>
-          {puedeEditar && <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={() => fileRef.current?.click()}>📂 Actualizar carga básica</button>}
-          <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} onChange={subirBase} />
+          {!rutaFija && <button className="btn" style={{ fontSize: 13 }} onClick={abrirPanelMachote}>📥 Machote de carga</button>}
+          <button className="btn-ghost" style={{ fontSize: 13 }} onClick={cargaFirmada} title="Formato CARGAS BÁSICAS OTC de esta ruta, lleno y firmado">📄 Carga básica {ruta} firmada</button>
         </div>
       </div>
+
+      {panelMachote && !rutaFija && (
+        <div style={{ ...caja, border: "1px solid #F2B13466" }}>
+          <div style={{ fontWeight: 800, marginBottom: 8 }}>¿Qué rutas van en el machote del {fecha}?</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+            {RUTAS_C.map((r) => {
+              const on = selMachote.includes(r);
+              return <button key={r} onClick={() => setSelMachote((s) => (on ? s.filter((x) => x !== r) : [...s, r].sort()))} style={{ padding: "7px 12px", borderRadius: 10, cursor: "pointer", fontWeight: 800, border: `1px solid ${on ? "#3DDC97" : "#334155"}`, background: on ? "#3DDC9722" : "transparent", color: on ? "#3DDC97" : "#94a3b8" }}>{on ? "✓ " : ""}{r}{!tieneDatos(r) ? " · sin datos" : ""}</button>;
+            })}
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button className="btn" disabled={!selMachote.length} onClick={machote}>⬇️ Descargar machote ({selMachote.length} {selMachote.length === 1 ? "ruta" : "rutas"})</button>
+            <button className="btn-ghost" onClick={() => setPanelMachote(false)}>Cancelar</button>
+          </div>
+          <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Se llena la hoja ALMACEN RECARGA con el Surtido real de cada ruta (las ✓ quitadas van en 0); OTC y Carga PWST salen calculadas.</div>
+        </div>
+      )}
 
       {rutaFija && (
         <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 12, background: "#0f172a", border: "1px solid #1E2A42", fontSize: 13, color: "#cbd5e1" }}>
           🛒 <b>Tu carga OTC · {ruta}</b> — lo que debes traer (básica), lo que traes, lo que te toca cargar y lo que te surtió almacén.
+          {!firmaV?.en && <div style={{ marginTop: 10 }}><TarjetaFirma titulo="✍️ Registra tu firma (una sola vez) para tus hojas de carga" clave={`vendedor_${ruta}`} info={firmaV} nombreSugerido={meta[ruta]?.vendedor} puede onGuardada={guardarFirma(`vendedor_${ruta}`)} /></div>}
         </div>
       )}
-      {/* Rutas con su avance de surtido del día */}
       {!rutaFija && <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 6, marginBottom: 12 }}>
         {RUTAS_C.map((r) => {
-          const a = avanceRuta(r), act = r === ruta, completo = a.n && a.ok === a.n;
+          const a = avanceRuta(r), act = r === ruta, completo = a.guardada && !a.faltan;
           return (
             <button key={r} onClick={() => cambiar(r, fecha)} style={{
               flex: "0 0 auto", borderRadius: 12, padding: "8px 12px", cursor: "pointer", textAlign: "center", minWidth: 74,
-              background: act ? "#F2B134" : "#141b2c", color: act ? "#111" : "#E8EDF5", border: `1px solid ${act ? "#F2B134" : completo ? "#3DDC97" : "#1E2A42"}`,
+              background: act ? "#F2B134" : "#141b2c", color: act ? "#111" : "#E8EDF5", border: `1px solid ${act ? "#F2B134" : completo ? "#3DDC97" : a.faltan ? "#FF6B6B" : "#1E2A42"}`,
             }}>
               <div style={{ fontWeight: 900, fontSize: 14 }}>{r}</div>
-              <div style={{ fontSize: 10.5, opacity: 0.8 }}>{completo ? "✓ surtida" : a.ok ? `${a.ok}/${a.n} ✓` : `${a.n} SKUs`}</div>
+              <div style={{ fontSize: 10.5, opacity: 0.8 }}>{!a.guardada ? `${a.n} SKUs` : a.faltan ? `⚠ ${a.faltan} sin surtir` : "✓ surtida"}</div>
             </button>
           );
         })}
@@ -340,11 +415,11 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10, fontSize: 12.5, color: "#94a3b8" }}>
         {stockRuta ? (
           <>
-            <span>📦 Inventario PowerStreet (depósito {stockRuta.deposito}): {new Date(stockRuta.actualizado_en).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
+            <span>📦 Inventario PowerStreet (depósito {stockRuta.deposito}): {fechaCorta(stockRuta.actualizado_en)}</span>
             {puedeEditar && <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={usarStock}>⬇️ Usar inventario de PowerStreet</button>}
-            {puedeEditar && <BotonActualizar onListo={setEstado} />}
+            {puedeEditar && <BotonActualizar onListo={setEstado} onPedido={() => setEsperando(Date.now())} />}
           </>
-        ) : <><span>📦 Aún no llega el inventario de PowerStreet de esta ruta.</span>{puedeEditar && <BotonActualizar onListo={setEstado} />}</>}
+        ) : <><span>{errStock ? `❌ ${errStock}` : esperando ? "⏳ Esperando al robot…" : "📦 Aún no llega el inventario de PowerStreet de esta ruta."}</span>{puedeEditar && <BotonActualizar onListo={setEstado} onPedido={() => setEsperando(Date.now())} />}</>}
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8, marginBottom: 12 }}>
@@ -368,8 +443,9 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           <tbody>
             {calc.map((x) => {
               const falta = x.surtido != null && x.aCargar != null && x.surtido < x.aCargar;
+              const sinCargar = x.aCargar === 0 || x.aCargar == null;
               return (
-                <tr key={x.codigo} style={{ borderTop: "1px solid #1e2a42", background: x.ok ? "#0f2a2055" : undefined }}>
+                <tr key={x.codigo} style={{ borderTop: "1px solid #1e2a42", background: x.ok ? "#0f2a2055" : x.aCargar ? "#2a0f0f44" : undefined }}>
                   <td style={{ ...td, textAlign: "left", minWidth: 170 }}>
                     <div style={{ fontWeight: 700 }}>{x.articulo}</div>
                     <div style={{ fontSize: 11, color: "#94a3b8" }}>{x.familia} · {x.codigo} · {x.unidad}</div>
@@ -379,14 +455,16 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
                   <td style={{ ...td, fontWeight: 900, color: x.aCargar == null ? "#475569" : x.aCargar ? "#F2B134" : "#3DDC97" }}>{x.aCargar == null ? "—" : x.aCargar}</td>
                   <td style={td}><input style={{ ...inp, borderColor: falta ? "#FF6B6B" : "#334155" }} inputMode="decimal" disabled={!puedeEditar} value={filas[x.codigo]?.surtido ?? (x.surtido != null ? String(x.surtido) : "")} onFocus={(e) => e.target.select()} onChange={(e) => set(x.codigo, "surtido", e.target.value)} placeholder={x.aCargar != null ? String(x.aCargar) : "—"} /></td>
                   <td style={{ ...td, textAlign: "center" }}>
-                    <button disabled={!puedeEditar} onClick={() => set(x.codigo, "ok", !x.ok)} style={{ width: 32, height: 32, borderRadius: 8, cursor: "pointer", fontWeight: 900, fontSize: 16, border: `2px solid ${x.ok ? "#3DDC97" : "#334155"}`, background: x.ok ? "#3DDC97" : "transparent", color: x.ok ? "#04130a" : "#64748b" }}>{x.ok ? "✓" : ""}</button>
+                    {sinCargar ? <span style={{ color: "#475569", fontSize: 12 }} title="No hay que cargar nada de este artículo">—</span> : (
+                      <button disabled={!puedeEditar} onClick={() => toggleOk(x)} title={x.ok ? "Se surte. Quítala si no hubo producto." : "No se surtió (falta de inventario). Tócala para surtir."} style={{ width: 32, height: 32, borderRadius: 8, cursor: puedeEditar ? "pointer" : "default", fontWeight: 900, fontSize: 16, border: `2px solid ${x.ok ? "#3DDC97" : "#FF6B6B"}`, background: x.ok ? "#3DDC97" : "transparent", color: x.ok ? "#04130a" : "#FF6B6B" }}>{x.ok ? "✓" : "✕"}</button>
+                    )}
                   </td>
-                  <td style={{ ...td, textAlign: "left" }}><input style={{ ...inp, width: 160, textAlign: "left" }} disabled={!puedeEditar} value={filas[x.codigo]?.obs ?? ""} onChange={(e) => set(x.codigo, "obs", e.target.value)} placeholder={falta ? "¿por qué no se surtió?" : ""} /></td>
+                  <td style={{ ...td, textAlign: "left" }}><input style={{ ...inp, width: 170, textAlign: "left", color: !x.ok && x.obs ? "#FF9B9B" : "#e2e8f0" }} disabled={!puedeEditar} value={filas[x.codigo]?.obs ?? x.obs} onChange={(e) => set(x.codigo, "obs", e.target.value)} placeholder={falta ? "¿por qué no se surtió?" : ""} /></td>
                   <td style={{ ...td, color: "#a78bfa", fontWeight: 700 }}>{x.venta || "—"}</td>
                 </tr>
               );
             })}
-            {!calc.length && <tr><td colSpan={8} style={{ ...td, textAlign: "center", color: "#94a3b8", padding: 18 }}>Esta ruta no tiene carga básica. Sube el Excel con "Actualizar carga básica".</td></tr>}
+            {!calc.length && <tr><td colSpan={8} style={{ ...td, textAlign: "center", color: "#94a3b8", padding: 18 }}>Esta ruta no tiene carga básica. Súbela en ⚙️ Configuración → Actualizar cargas básicas.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -397,9 +475,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           {estado || (guardado ? `Última captura: ${guardado.quien || "—"} · ${new Date(guardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}` : "La Carga actual viene del inventario de PowerStreet (o captúrala a mano); A cargar se calcula solo.")}
         </span>
       </div>
-      {!rutaFija && <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>📥 Machote vigente: {co.machote ? `${co.machote.nombre} · subido por ${co.machote.quien || "—"} el ${new Date(co.machote.fecha).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "MACHOTE_ACTUALIZADO_VALLARTA (dic 2026, el que viene con la app)"}</div>}
       <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
-        A cargar = Carga básica − Carga actual. El ✓ se marca cuando ya se surtió. Surtido real se llena solo con lo que toca cargar; corrígelo si se cargó otra cosa. Venta día = piezas OTC vendidas ese día (de OTC del día).
+        A cargar = Carga básica − Carga actual. La ✓ se pone sola en lo que hay que cargar y Surtido real toma esa cantidad; si no hay producto, quita la ✓: el surtido queda en 0 con la observación "{OBS_FALTA}".
       </div>
     </div>
   );
