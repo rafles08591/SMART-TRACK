@@ -27,6 +27,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import RemisionesView from "./RemisionesView";
+import CargaOtcView from "./CargaOtcView";
 
 const hoyISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
 const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/<br\s*\/?>/gi, " ").replace(/\s+/g, " ").trim();
@@ -198,9 +199,9 @@ function baseInicial(alm) {
   return base;
 }
 
-export default function AlmacenView({ data, persistFresco, puedeEditar = true, quien = "" }) {
+export default function AlmacenView({ data, persistFresco, puedeEditar = true, quien = "", pestanaInicial = "pedido" }) {
   const alm = data?.almacen || {};
-  const [pestana, setPestana] = useState("pedido");
+  const [pestana, setPestana] = useState(pestanaInicial);
   // Fecha de los Excel (pestaña "." escondida abajo a la derecha). Si no se mueve, es la del día.
   const [fechaDoc, setFechaDoc] = useState(hoyISO());
 
@@ -213,7 +214,7 @@ export default function AlmacenView({ data, persistFresco, puedeEditar = true, q
         </div>
       </div>
       <div style={S.tabs}>
-        {[["base", "📋 Base de mínimos"], ["pedido", "🧮 Calcular pedido"], ["inventario", "📦 Inventario"], ["picking", "🚚 Picking"], ["remisiones", "🧾 Remisiones"]].map(([k, l]) => (
+        {[["base", "📋 Base de mínimos"], ["pedido", "🧮 Calcular pedido"], ["inventario", "📦 Inventario"], ["picking", "🚚 Picking"], ["carga_otc", "🛒 Carga OTC"], ["remisiones", "🧾 Remisiones"]].map(([k, l]) => (
           <button key={k} onClick={() => setPestana(k)} style={pestana === k ? S.tabOn : S.tab}>{l}</button>
         ))}
       </div>
@@ -225,6 +226,7 @@ export default function AlmacenView({ data, persistFresco, puedeEditar = true, q
         <Inventario alm={alm} persistFresco={persistFresco} puedeEditar={puedeEditar} quien={quien} fechaDoc={fechaDoc}
           irABase={() => setPestana("base")} irAPicking={() => setPestana("picking")} />
       )}
+      {pestana === "carga_otc" && <CargaOtcView data={data} persistFresco={persistFresco} puedeEditar={puedeEditar} quien={quien} />}
       {pestana === "remisiones" && (
         <RemisionesView alm={alm} persistFresco={persistFresco} puedeEditar={puedeEditar} quien={quien} fechaDoc={fechaDoc} S={S} />
       )}

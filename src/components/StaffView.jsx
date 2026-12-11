@@ -69,6 +69,7 @@ import { usePedidosOtcNuevos } from "./avisoPedidosOtc";
 // (constants). Si después se agrega allá, no se duplica.
 const TABS_NUEVAS = [
   { key: "almacen", label: "ALMACÉN", unit: "" },
+  { key: "carga_otc", label: "CARGA OTC", unit: "" },   // acceso directo a Almacén → Carga OTC
   { key: "usuarios", label: "USUARIOS", unit: "" }, // alta/baja/PIN de usuarios (solo Gerente)
 ];
 const OBJETIVO_TABS = [...OBJETIVO_TABS_BASE, ...TABS_NUEVAS.filter((n) => !OBJETIVO_TABS_BASE.some((t) => t.key === n.key))];
@@ -511,13 +512,13 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
               setTab={(k) => { setObjTab(k); setPantallaAbierta(true); }}
               tabs={
                 esUsuarioApp
-                  ? OBJETIVO_TABS.filter((t) => t.key !== "usuarios" && (data.permisosPersonalizados?.[staffUsername] || (puesto === "almacen" ? ["almacen"] : [])).includes(t.key))
+                  ? OBJETIVO_TABS.filter((t) => t.key !== "usuarios" && (data.permisosPersonalizados?.[staffUsername] || (puesto === "almacen" ? ["almacen", "carga_otc"] : [])).includes(t.key))
                   : (esSuplente1 || esSuplente2)
                   ? OBJETIVO_TABS.filter((t) => (data.permisosSuplentes?.[puesto] || []).includes(t.key))
                   : (esSupervisor1 || esSupervisor2) && data.permisosPersonalizados?.[rutaPropiaStaff]
                   ? OBJETIVO_TABS.filter((t) => data.permisosPersonalizados[rutaPropiaStaff].includes(t.key))
                   : esSupervisor2
-                  ? OBJETIVO_TABS.filter((t) => ["dia", "mesa", "cuponera", "tiempos", "unidades", "tepic", "avisos", "reloj_checador", "mi_fondo", "scorecard", "mural_campeones", "almacen", "pedidos_otc"].includes(t.key))
+                  ? OBJETIVO_TABS.filter((t) => ["dia", "mesa", "cuponera", "tiempos", "unidades", "tepic", "avisos", "reloj_checador", "mi_fondo", "scorecard", "mural_campeones", "almacen", "carga_otc", "pedidos_otc"].includes(t.key))
                   : esSupervisor1
                   ? OBJETIVO_TABS.filter((t) => t.key !== "actividades_semana" && t.key !== "actividades_mes" && t.key !== "cotizador" && t.key !== "creditos" && t.key !== "tepic" && t.key !== "actividad" && t.key !== "km" && t.key !== "alta_cliente" && t.key !== "reset_pin" && t.key !== "permisos" && t.key !== "promociones_coach" && t.key !== "whatsapp_bot" && t.key !== "usuarios")
                   : OBJETIVO_TABS.filter((t) => (t.key !== "km" || puesto === "gerente") && t.key !== "alta_cliente")
@@ -796,6 +797,14 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
                 Abrir cotizador
               </a>
             </div>
+          ) : objTab === "carga_otc" ? (
+            <AlmacenView
+              data={data}
+              persistFresco={persistFresco}
+              puedeEditar={puesto === "gerente" || esSupervisor1 || esSupervisor2 || esUsuarioApp}
+              quien={revisorNombre}
+              pestanaInicial="carga_otc"
+            />
           ) : objTab === "almacen" ? (
             <AlmacenView
               data={data}
