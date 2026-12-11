@@ -55,8 +55,21 @@ export async function prepararMachote(file) {
     const hasta = Math.max(ult + 50, 1000);
     if (h._rows.length > hasta) h._rows.length = hasta;
   }
+  limpiarParaExcel(wb);
   const out = await wb.xlsx.writeBuffer();
   return { blob: new Blob([out], { type: XLSX_MIME }), rutas };
+}
+
+// ExcelJS no entiende algunos formatos condicionales del machote (p. ej. "valores duplicados") y los escribe
+// vacíos (<conditionalFormatting/> sin regla): Excel marca el archivo como dañado y BORRA la hoja. Se quitan.
+const CF_SOPORTADOS = new Set(["expression", "cellIs", "top10", "aboveAverage", "colorScale", "iconSet", "dataBar", "containsText", "timePeriod"]);
+function limpiarParaExcel(wb) {
+  for (const h of wb.worksheets) {
+    if (!Array.isArray(h.conditionalFormattings)) continue;
+    h.conditionalFormattings = h.conditionalFormattings
+      .map((cf) => ({ ...cf, rules: (cf?.rules || []).filter((r) => CF_SOPORTADOS.has(r?.type)) }))
+      .filter((cf) => cf.rules.length);
+  }
 }
 
 // Valor "plano" de una celda (resultado guardado si es fórmula)
@@ -168,6 +181,7 @@ export async function descargarMachote({ fecha, cantidades, rutas, info }) {
   } catch (e) { console.warn("machote: no se pudieron precalcular resultados", e); }
 
   wb.calcProperties = { ...(wb.calcProperties || {}), fullCalcOnLoad: true };
+  limpiarParaExcel(wb);
   const out = await wb.xlsx.writeBuffer();
   bajar(out, `MACHOTE_CARGA_OTC_${rutas.length === 1 ? `${rutas[0]}_` : ""}${fecha}.xlsx`);
   return { sinFila, piezas };
