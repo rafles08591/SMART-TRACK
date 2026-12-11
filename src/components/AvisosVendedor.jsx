@@ -19,11 +19,20 @@ export default function AvisosVendedor({ ruta, nombre }) {
       const g = await configurarGpsNativo();
       setGps(g);
       if (g?.gps && navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition((p) => {
+        navigator.geolocation.getCurrentPosition(async (p) => {
           const R = 6371000, rad = (x) => (x * Math.PI) / 180;
           const dLat = rad(g.gps.lat - p.coords.latitude), dLng = rad(g.gps.lng - p.coords.longitude);
           const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(p.coords.latitude)) * Math.cos(rad(g.gps.lat)) * Math.sin(dLng / 2) ** 2;
-          setDist(Math.round(2 * R * Math.asin(Math.sqrt(a))));
+          const m = Math.round(2 * R * Math.asin(Math.sqrt(a)));
+          setDist(m);
+          // Respaldo: si abre la app ya dentro del CLO, se marca la llegada desde aquí
+          // (el servidor aplica las mismas reglas: mañana sin ingreso, o regreso de ruta).
+          if (m <= (g.gps.radio || 150) && g.token) {
+            try {
+              const r = await fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: "llegada_gps", token: g.token }) }).then((x) => x.json());
+              if (r?.ok) setMsg(r.marcado === "ingreso_clo" ? "📍 Se marcó tu llegada al CLO." : "📍 Se marcó tu regreso al CLO.");
+            } catch { /* sin internet */ }
+          }
         }, () => setDist(-1), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
       }
     })();
@@ -42,6 +51,8 @@ export default function AvisosVendedor({ ruta, nombre }) {
     return (
       <div style={{ margin: "6px 0 10px", fontSize: 12, color: ok ? "#3DDC97" : "#F2B134", display: "flex", gap: 6, flexWrap: "wrap" }}>
         <span>📍 Llegada automática {gps == null ? "revisando…" : ok ? `activa (${ruta})` : `no activa: ${gps.motivo || "sin respuesta"}`}</span>
+        {st.gpsEventoEn > 0 && <span style={{ color: "#64748b" }}>· último aviso del GPS: {st.gpsEvento} {new Date(st.gpsEventoEn).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}{st.gpsRespuesta ? ` → ${/"ok":true/.test(st.gpsRespuesta) ? "marcado ✓" : (st.gpsRespuesta.match(/"motivo":"([^"]+)"/) || [])[1] || st.gpsRespuesta.slice(0, 60)}` : ""}</span>}
+        {msg && <span style={{ color: "#3DDC97" }}>· {msg}</span>}
         {ok && dist != null && <span style={{ color: "#9AA7BD" }}>· {dist < 0 ? "sin ubicación ahorita" : dist >= 1000 ? `estás a ${(dist / 1000).toFixed(1)} km del CLO` : `estás a ${dist} m del CLO${dist <= (gps.gps?.radio || 150) ? " (dentro)" : ""}`}</span>}
       </div>
     );
