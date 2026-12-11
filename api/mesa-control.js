@@ -772,7 +772,7 @@ export default async function handler(req) {
       const p = cfg.pedido;
       if (!p?.en || p.atendido || Date.now() - new Date(p.en).getTime() > 60 * 60000) return json({ pendiente: false });
       await upsert('mesa_control_config', [{ id: 1, pedido: { ...p, atendido: true } }], 'id');
-      return json({ pendiente: true, por: p.por, fecha: p.fecha || null });
+      return json({ pendiente: true, por: p.por, fecha: p.fecha || null, stock: !!p.stock });
     }
     // 📦 Inventario de cada ruta (Toma de Stock de PowerStreet) → Almacén / Carga OTC
     if (robot && accion === 'stock') {
@@ -954,7 +954,9 @@ export default async function handler(req) {
     if (accion === 'pedir') {
       const fecha = esFecha(body.fecha) ? body.fecha : hoyMX();
       const mesa = !!body.mesa;
-      await upsert('mesa_control_config', [{ id: 1, pedido: { en: new Date().toISOString(), por: quien, fecha, atendido: false, mesa } }], 'id');
+      const stock = !!body.stock && !mesa; // solo inventario de rutas (Carga OTC): nunca califica
+      await upsert('mesa_control_config', [{ id: 1, pedido: { en: new Date().toISOString(), por: quien, fecha, atendido: false, mesa, stock } }], 'id');
+      if (stock) return json({ ok: true, nota: 'El robot baja el inventario en máximo 1 minuto (si no hay ciclo corriendo te pedirá el captcha por WhatsApp).' });
       return json({ ok: true, nota: `El robot lo toma en máximo 1 minuto (te pedirá el captcha por WhatsApp si no hay ciclo corriendo).${mesa ? ' Al llegar los datos se hace la mesa: 3 rutas, ERP y WhatsApp.' : ' Solo se actualizan los datos.'}` });
     }
     if (accion === 'evaluar') {

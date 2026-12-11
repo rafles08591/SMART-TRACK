@@ -176,6 +176,22 @@ async function avisarVendedores(lista, hoy, soloRuta) {
   return avisos;
 }
 
+// 📦 Al llegar una ruta al CLO se pide al robot el inventario (Toma de Stock) para Carga OTC.
+//    Si el robot está en un ciclo, se suma a ese ciclo; si no, arranca uno (pide captcha).
+//    Varias rutas que lleguen juntas comparten la misma bajada (10 min de margen).
+async function pedirStockPorLlegada(ruta) {
+  try {
+    const hora = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hour12: false }));
+    if (hora < 11 || hora >= 22) return;
+    const [c] = await sb('mesa_control_config?id=eq.1&select=pedido');
+    const p = c?.pedido;
+    if (p?.en && Date.now() - new Date(p.en).getTime() < 10 * 60000) return;
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+    await sb('mesa_control_config?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ id: 1, pedido: { en: new Date().toISOString(), por: `llegada de ${ruta} (inventario)`, fecha: hoy, atendido: false, mesa: false, stock: true } }]) });
+  } catch { /* no es crítico */ }
+}
+
 // 📍 Llegada por GPS: el celular del vendedor entró a la geocerca del CLO → se marca "Ingreso a CLO (fin de ruta)"
 // solo si ya salió a ruta hace más de 60 min y todavía no tiene ingreso. Después se le prende su reloj al instante.
 async function llegadaGps(token) {
@@ -212,7 +228,7 @@ async function llegadaGps(token) {
   });
   if (!w.ok) return { ok: false, motivo: `no se pudo guardar (${w.status})`, ruta };
   let avisos = 0;
-  if (areaKey === 'ingreso_clo_fin') avisos = await avisarVendedores(enClo(nuevo.rutas, Date.now()), hoy, ruta);
+  if (areaKey === 'ingreso_clo_fin') { avisos = await avisarVendedores(enClo(nuevo.rutas, Date.now()), hoy, ruta); await pedirStockPorLlegada(ruta); }
   else {
     // 🌅 Buenos días de Robotina
     const subsV = await sb(`push_suscripciones?ruta=eq.${encodeURIComponent(ruta)}&select=endpoint,keys`);
@@ -340,6 +356,7 @@ export default async function handler(req, res) {
       const { hoy, rutas } = await leerTablero();
       const ruta = String(body.ruta || '').toUpperCase();
       const n = rutas ? await avisarVendedores(enClo(rutas, Date.now()), hoy, ruta) : 0;
+      await pedirStockPorLlegada(ruta);
       return res.json({ ok: true, avisos: n });
     }
     if (accion === 'desuscribir') {
