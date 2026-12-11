@@ -40,6 +40,7 @@ import CargasView from "./CargasView";
 import FacturasView from "./FacturasView";
 import FacturasAdminView from "./FacturasAdminView";
 import FacturaKioskoView from "./FacturaKioskoView";
+import CargaOtcView from "./CargaOtcView";
 import NominaView from "./NominaView";
 import SinVisitaView from "./SinVisitaView";
 import SinVisitaPwstView from "./SinVisitaPwstView";
@@ -479,7 +480,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
     <div className="contenedor-app" style={{ maxWidth: 820, margin: "0 auto", padding: "24px 18px 60px", position: "relative", zIndex: 0 }}>
       <FondoDeFondo url={fondoUrl} />
       <ProtectorClo />
-      <TopBar title="Panel Staff" subtitle={`Periodo ${data.periodo.inicio} → ${data.periodo.fin} · ${stats.restantes} días hábiles restantes (Lun-Sáb)`} onLogout={onLogout} onRefresh={onRefresh} refrescando={refrescando} />
+      {!(pantallaAbierta && tab === "resumen" && objTab === "carga_otc") && <TopBar title="Panel Staff" subtitle={`Periodo ${data.periodo.inicio} → ${data.periodo.fin} · ${stats.restantes} días hábiles restantes (Lun-Sáb)`} onLogout={onLogout} onRefresh={onRefresh} refrescando={refrescando} />}
 
       {!pantallaAbierta && !esUsuarioApp && (
         <ScorecardMiniResumen
@@ -495,14 +496,14 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
       )}
 
 
-      <div style={{ display: "flex", gap: 4, margin: "18px 0", borderBottom: "1px solid #1e2a42", overflowX: "auto" }}>
+      {!(pantallaAbierta && tab === "resumen" && objTab === "carga_otc") && <div style={{ display: "flex", gap: 4, margin: "18px 0", borderBottom: "1px solid #1e2a42", overflowX: "auto" }}>
         {(esSupervisor2 || esUsuarioApp ? [["resumen","Resumen"]] : [["resumen","Resumen"],["proyectado","Proyectado"],["objetivos","Objetivos"],["cargar","Cargar datos"]]).map(([k,l]) => (
           <button key={k} onClick={() => setTab(k)} style={{
             background: "transparent", border: "none", borderBottom: `3px solid ${tab === k ? "#a78bfa" : "transparent"}`,
             color: tab === k ? "#F8FAFC" : "#94a3b8", fontWeight: tab === k ? 800 : 600, fontSize: 14.5, padding: "10px 16px", cursor: "pointer", whiteSpace: "nowrap",
           }}>{l}</button>
         ))}
-      </div>
+      </div>}
 
       {tab === "resumen" && (
         <>
@@ -530,7 +531,19 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
             />
           )}
 
-          {pantallaAbierta && (
+          {/* 🛒 Carga OTC: pantalla limpia (almacén la usa en pantalla chica): sin encabezado ni pestañas */}
+          {pantallaAbierta && objTab === "carga_otc" && (
+            <CargaOtcView
+              data={data}
+              persistFresco={persistFresco}
+              puedeEditar={puesto === "gerente" || esSupervisor1 || esSupervisor2 || esUsuarioApp}
+              quien={revisorNombre}
+              onRegresar={() => setPantallaAbierta(false)}
+              onRefrescar={onRefresh}
+              refrescando={refrescando}
+            />
+          )}
+          {pantallaAbierta && objTab !== "carga_otc" && (
             <SwipeBackScreen
               title={OBJETIVO_TABS.find((t) => t.key === objTab)?.label || objTab}
               onBack={() => setPantallaAbierta(false)}
