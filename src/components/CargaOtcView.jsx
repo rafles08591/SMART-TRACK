@@ -47,7 +47,7 @@ function BotonActualizar({ onListo, onPedido }) {
 
 // Inventario "fresco": no más de 30 min
 const FRESCO_MIN = 30;
-const minutosDe = (iso) => (iso ? Math.round((Date.now() - new Date(iso).getTime()) / 60000) : null);
+const minutosDe = (iso) => (iso ? Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)) : null);
 
 // Lee el Excel de carga básica (bloques "Ruta: J201 …" con No./Familia/Código/Artículo/Carga básica/…/Monto)
 function leerExcelBase(wb) {
@@ -118,6 +118,9 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [panelMachote, setPanelMachote] = useState(false);
   const [resumen, setResumen] = useState(false);
   const [verRetro, setVerRetro] = useState(false);
+  const [buscador, setBuscador] = useState(false);
+  const [busca, setBusca] = useState("");
+  const [cantBusca, setCantBusca] = useState({});
   const [avisoResumen, setAvisoResumen] = useState({ tiempo: "", inventario: "" });
   const pedidoReciente = useRef(0);
   const [selMachote, setSelMachote] = useState([]);
@@ -237,16 +240,24 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const ventaDe = (r, cod) => codigos(cod).reduce((t, c) => t + (ventas[`${r}|${c}`] || 0), 0);
 
   // Cálculo de una ruta: actual → a cargar → ✓ (activa sola si hay que cargar) → surtido real
-  const calcularRuta = (r, reg, conStockVendedor) => (base[r] || []).map((p) => {
-    const f = reg[p.codigo] || {};
-    const actual = numero(f.actual) ?? (conStockVendedor ? saldoEn(r, p.codigo) : null);
-    const aCargar = actual == null ? null : Math.max(0, p.basica - actual);
-    const ok = f.ok !== undefined ? !!f.ok : !!aCargar; // ✓ automática cuando hay que surtir
-    const surtido = numero(f.surtido) ?? (aCargar == null ? null : ok ? aCargar : 0);
-    const obs = f.obs ?? (aCargar && !ok ? OBS_FALTA : "");
-    const sv = diasSinVentaDe(r, p.codigo);
-    return { ...p, actual, aCargar, ok, surtido, obs, venta: ventaDe(r, p.codigo), diasSin: sv.dias, nuncaVendio: sv.nunca, ultimaVenta: sv.ult };
-  });
+  // Artículos de la carga: la carga básica de la ruta + los ADICIONALES que almacén agregó con ➕ (basica 0)
+  const calcularRuta = (r, reg, conStockVendedor) => {
+    const deBase = base[r] || [];
+    const enBase = new Set(deBase.map((p) => p.codigo));
+    const extras = Object.entries(reg || {})
+      .filter(([c, f]) => f?.extra && !enBase.has(c))
+      .map(([c, f]) => ({ familia: f.extra.familia || "Adicional", codigo: c, articulo: f.extra.articulo || c, basica: 0, unidad: f.extra.unidad || "", precio: Number(f.extra.precio) || 0, extra: true }));
+    return [...deBase, ...extras].map((p) => {
+      const f = reg[p.codigo] || {};
+      const actual = numero(f.actual) ?? (conStockVendedor || p.extra ? saldoEn(r, p.codigo) : null);
+      const aCargar = p.extra ? numero(f.cantidad) ?? 0 : actual == null ? null : Math.max(0, p.basica - actual);
+      const ok = f.ok !== undefined ? !!f.ok : !!aCargar; // ✓ automática cuando hay que surtir
+      const surtido = numero(f.surtido) ?? (aCargar == null ? null : ok ? aCargar : 0);
+      const obs = f.obs ?? (aCargar && !ok ? OBS_FALTA : p.extra ? "Carga adicional" : "");
+      const sv = diasSinVentaDe(r, p.codigo);
+      return { ...p, actual, aCargar, ok, surtido, obs, venta: ventaDe(r, p.codigo), diasSin: sv.dias, nuncaVendio: sv.nunca, ultimaVenta: sv.ult };
+    });
+  };
 
   const lista = base[ruta] || [];
   const set = (cod, campo, valor) => { setFilas((f) => ({ ...f, [cod]: { ...(f[cod] || {}), [campo]: valor } })); setSucio(true); };
@@ -262,6 +273,43 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     });
     setSucio(true);
   };
+  // En el resumen: va lo que hay que cargar + lo que se agregó a mano (✓ con surtido) + los adicionales
+  const enResumen = (x) => !!x.aCargar || x.extra || (x.ok && (x.surtido || 0) > 0);
+  // ➕ Agregar / modificar cantidad a cargar de cualquier producto (se activa la ✓)
+  const cargarProducto = (prod, n) => {
+    const cant = Math.max(0, Math.round(Number(n) || 0));
+    setFilas((f) => {
+      const prev = f[prod.codigo] || {};
+      const enBase = (base[ruta] || []).some((p) => p.codigo === prod.codigo);
+      if (!enBase) {
+        if (!cant) { const { [prod.codigo]: _, ...resto } = f; return resto; }
+        return { ...f, [prod.codigo]: { ...prev, extra: { articulo: prod.articulo, familia: prod.familia || "Adicional", unidad: prod.unidad || "", precio: prod.precio || 0 }, cantidad: String(cant), surtido: String(cant), ok: true, obs: prev.obs === OBS_FALTA ? "" : prev.obs } };
+      }
+      return { ...f, [prod.codigo]: { ...prev, surtido: String(cant), ok: cant > 0, obs: cant > 0 ? (prev.obs === OBS_FALTA ? "" : prev.obs) : prev.obs || OBS_FALTA } };
+    });
+    setSucio(true);
+  };
+  // Catálogo para el buscador: carga básica de TODAS las rutas + todo el inventario PowerStreet de esta ruta
+  const catalogo = useMemo(() => {
+    const m = new Map();
+    const norm = (c) => String(c || "").replace(/\D/g, "").replace(/^0+/, "");
+    for (const r of RUTAS_C) for (const p of base[r] || []) if (!m.has(p.codigo)) m.set(p.codigo, { codigo: p.codigo, articulo: p.articulo, familia: p.familia, unidad: p.unidad, precio: p.precio });
+    const yaCods = new Set([...m.keys()].flatMap((c) => codigos(c)));
+    for (const a of stockRuta?.articulos || []) {
+      const c = norm(a.codigo);
+      if (!c || yaCods.has(c)) continue;
+      yaCods.add(c);
+      m.set(c, { codigo: c, articulo: String(a.articulo || c).trim(), familia: "Inventario", unidad: "", precio: 0 });
+    }
+    return [...m.values()];
+  }, [base, stockRuta]);
+  const sinAcento = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const resultados = useMemo(() => {
+    const q = sinAcento(busca).trim();
+    const lista = q ? catalogo.filter((p) => sinAcento(`${p.articulo} ${p.codigo} ${p.familia}`).includes(q)) : catalogo;
+    return lista.slice(0, 60);
+  }, [busca, catalogo]);
+
   const tot = calc.reduce((t, x) => ({
     basica: t.basica + x.basica, actual: t.actual + (x.actual || 0), aCargar: t.aCargar + (x.aCargar || 0), surtido: t.surtido + (x.surtido || 0),
     monto: t.monto + (x.surtido || 0) * (x.precio || 0), venta: t.venta + x.venta, ok: t.ok + (x.ok ? 1 : 0), porSurtir: t.porSurtir + (x.aCargar ? 1 : 0),
@@ -415,7 +463,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   );
   const firmaV = firmas[`vendedor_${ruta}`];
   const alertas = calc.filter((x) => x.diasSin >= DIAS_ALERTA && (x.actual || 0) > 0).sort((a, b) => b.diasSin - a.diasSin);
-  const nCargar = calc.filter((x) => x.aCargar).length;
+  const nCargar = calc.filter(enResumen).length;
 
   // ───────────── ⚙️ CONFIGURACIÓN
   if (vista === "config" && !rutaFija) {
@@ -567,6 +615,37 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         </div>
       )}
 
+      {buscador && (
+        <div onClick={() => setBuscador(false)} style={{ position: "fixed", inset: 0, zIndex: 8100, background: "#000c", display: "flex", alignItems: "center", justifyContent: "center", padding: 14 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "min(600px, 100%)", height: "88vh", display: "flex", flexDirection: "column", background: "#0f172a", border: "1px solid #F2B13466", borderRadius: 18, padding: 16 }}>
+            <div style={{ display: "flex", alignItems: "center", marginBottom: 10 }}>
+              <div style={{ fontWeight: 900, fontSize: 17 }}>➕ Agregar a la carga · {ruta}</div>
+              <button className="btn-ghost" style={{ marginLeft: "auto" }} onClick={() => setBuscador(false)}>Listo</button>
+            </div>
+            <input autoFocus value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar producto o código…" style={{ padding: "11px 12px", borderRadius: 10, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontSize: 15, marginBottom: 10 }} />
+            <div style={{ flex: 1, overflowY: "auto" }}>
+              {resultados.map((p) => {
+                const x = calc.find((c) => c.codigo === p.codigo);
+                const cargando = x?.ok ? x.surtido || 0 : 0;
+                const v = cantBusca[p.codigo] ?? "";
+                return (
+                  <div key={p.codigo} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 10px", marginBottom: 6, borderRadius: 10, background: cargando ? "#0f2a20" : "#0b1220", border: `1px solid ${cargando ? "#3DDC9755" : "#1E2A42"}` }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, fontSize: 14 }}>{p.articulo}</div>
+                      <div style={{ fontSize: 11, color: "#94a3b8" }}>{p.codigo} · {p.familia}{saldoDe(p.codigo) != null ? ` · trae ${saldoDe(p.codigo)}` : ""}{cargando ? ` · ✓ cargando ${cargando}` : ""}</div>
+                    </div>
+                    <input inputMode="numeric" value={v} placeholder={cargando ? String(cargando) : "0"} onFocus={(e) => e.target.select()} onChange={(e) => setCantBusca((m) => ({ ...m, [p.codigo]: e.target.value.replace(/\D/g, "") }))} style={{ width: 56, padding: "7px 8px", borderRadius: 8, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0", textAlign: "right", fontSize: 15 }} />
+                    <button onClick={() => { const n = v === "" ? (cargando || 0) + 1 : Number(v); cargarProducto(p, n); setCantBusca((m) => { const { [p.codigo]: _, ...r } = m; return r; }); setEstado(`✅ ${p.articulo}: ${n} a cargar`); }} style={{ padding: "8px 12px", borderRadius: 8, border: "none", background: "#F2B134", color: "#111", fontWeight: 900, cursor: "pointer" }}>{cargando ? "Cambiar" : "Agregar"}</button>
+                  </div>
+                );
+              })}
+              {!resultados.length && <div style={{ color: "#94a3b8", textAlign: "center", padding: 20 }}>Sin resultados</div>}
+            </div>
+            <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Escribe la cantidad y toca Agregar (sin cantidad suma 1). Se marca la ✓ y entra al machote al guardar. Con 0 se quita.</div>
+          </div>
+        </div>
+      )}
+
       {resumen && (
         <div onClick={() => setResumen(false)} style={{ position: "fixed", inset: 0, zIndex: 8000, background: "#000a", display: "flex", alignItems: "center", justifyContent: "center", padding: 14 }}>
           <div onClick={(e) => e.stopPropagation()} style={{ width: "min(640px, 100%)", maxHeight: "88vh", overflowY: "auto", background: "#0f172a", border: "1px solid #F2B13466", borderRadius: 18, padding: 18 }}>
@@ -584,20 +663,29 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
                 )}
               </div>
             )}
-            {calc.filter((x) => x.aCargar).map((x) => (
+            {puedeEditar && (
+              <button onClick={() => { setBuscador(true); setBusca(""); setCantBusca({}); }} style={{ width: "100%", padding: "11px", marginBottom: 10, borderRadius: 12, border: "1px dashed #F2B134", background: "#F2B13411", color: "#F2B134", fontWeight: 900, fontSize: 14.5, cursor: "pointer" }}>➕ Agregar producto a la carga</button>
+            )}
+            {calc.filter(enResumen).map((x) => (
               <div key={x.codigo} onClick={() => puedeEditar && toggleOk(x)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 12px", marginBottom: 8, borderRadius: 12, cursor: puedeEditar ? "pointer" : "default", background: x.ok ? "#0f2a20" : "#2a0f0f", border: `1px solid ${x.ok ? "#3DDC9755" : "#FF6B6B55"}` }}>
                 <div style={{ width: 34, height: 34, borderRadius: 9, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: 18, background: x.ok ? "#3DDC97" : "transparent", border: `2px solid ${x.ok ? "#3DDC97" : "#FF6B6B"}`, color: x.ok ? "#04130a" : "#FF6B6B", flex: "0 0 auto" }}>{x.ok ? "✓" : "✕"}</div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 800, textDecoration: x.ok ? "none" : "line-through", color: x.ok ? "#E8EDF5" : "#94a3b8" }}>{x.articulo}</div>
                   <div style={{ fontSize: 11.5, color: x.ok ? "#94a3b8" : "#FF9B9B" }}>{x.codigo} · {x.unidad}{!x.ok ? ` · ${x.obs || OBS_FALTA}` : ""}</div>
                 </div>
-                <div style={{ textAlign: "right" }}>
+                {puedeEditar && x.ok && (
+                  <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <button onClick={() => cargarProducto(x, (x.surtido || 0) - 1)} style={{ width: 30, height: 30, borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontWeight: 900, cursor: "pointer" }}>−</button>
+                    <button onClick={() => cargarProducto(x, (x.surtido || 0) + 1)} style={{ width: 30, height: 30, borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontWeight: 900, cursor: "pointer" }}>+</button>
+                  </div>
+                )}
+                <div style={{ textAlign: "right", minWidth: 54 }}>
                   <div style={{ fontSize: 22, fontWeight: 900, color: x.ok ? "#F2B134" : "#64748b" }}>{x.ok ? x.surtido : 0}</div>
-                  <div style={{ fontSize: 10.5, color: "#94a3b8" }}>{x.ok ? "a cargar" : `era ${x.aCargar}`}</div>
+                  <div style={{ fontSize: 10.5, color: x.extra ? "#a78bfa" : "#94a3b8" }}>{x.extra ? "adicional" : x.ok ? (x.aCargar && x.surtido !== x.aCargar ? `tocaba ${x.aCargar}` : "a cargar") : `era ${x.aCargar}`}</div>
                 </div>
               </div>
             ))}
-            {!calc.some((x) => x.aCargar) && <div style={{ color: "#94a3b8", textAlign: "center", padding: 20 }}>{calc.some((x) => x.aCargar == null) ? "Falta la carga actual (inventario) para calcular." : "Nada que cargar: la ruta trae su carga básica completa. ✅"}</div>}
+            {!calc.some(enResumen) && <div style={{ color: "#94a3b8", textAlign: "center", padding: 20 }}>{calc.some((x) => x.aCargar == null) ? "Falta la carga actual (inventario) para calcular." : "Nada que cargar: la ruta trae su carga básica completa. ✅"}</div>}
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 12, paddingTop: 12, borderTop: "1px solid #1E2A42" }}>
               <div style={{ fontSize: 13, color: "#cbd5e1" }}>Total a cargar: <b style={{ color: "#F2B134" }}>{tot.surtido}</b> pzs · {money(tot.monto)}</div>
               {puedeEditar && <button onClick={async () => { if (await guardar()) setResumen(false); }} disabled={guardando || !sucio} style={{ marginLeft: "auto", padding: "10px 18px", borderRadius: 12, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, cursor: "pointer" }}>{guardando ? "Guardando…" : sucio ? "💾 Guardar" : "Guardado"}</button>}
@@ -618,7 +706,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           <tbody>
             {calc.map((x) => {
               const falta = x.surtido != null && x.aCargar != null && x.surtido < x.aCargar;
-              const sinCargar = x.aCargar === 0 || x.aCargar == null;
+              const sinCargar = (x.aCargar === 0 || x.aCargar == null) && !x.ok && !x.extra;
               return (
                 <tr key={x.codigo} style={{ borderTop: "1px solid #1e2a42", background: x.ok ? "#0f2a2055" : x.aCargar ? "#2a0f0f44" : undefined }}>
                   <td style={{ ...td, textAlign: "left", minWidth: 170 }}>
