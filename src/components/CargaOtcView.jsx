@@ -24,6 +24,7 @@ const BASE_INICIAL = {"J201":[{"familia":"Altus","codigo":"291","articulo":"Hidr
 // Vendedor / supervisor / ciclo de cada ruta (del Excel CARGAS_BASICAS_OTC)
 const META_INICIAL = {"J201":{"vendedor":"FRANCISCO JAVIER MONTES MADERO","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J202":{"vendedor":"RIQUI MARTIN HERNANDEZ ESTRADA","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J203":{"vendedor":"ANA PAOLA MARQUEZ ORTIZ","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J204":{"vendedor":"NOEMA NATALIA ARREOLA REYNALDO","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J205":{"vendedor":"MANUEL SALVADOR HERRERA GONZALEZ","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J206":{"vendedor":"BLANCA SELENE RODRIGUEZ IBARRA","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"},"J207":{"vendedor":"LUIS ALFREDO JUAREZ MARTINEZ","supervisor":"Fernando Estrada","ciclo":"1.5 días de trabajo"}};
 const OBS_FALTA = "Falta de inventario";
+const DIAS_ALERTA = 3; // ⚠ días seguidos sin vender un artículo → retro al vendedor
 
 // 🔄 Pide al robot bajar YA el inventario (Toma de Stock) de las 7 rutas
 function BotonActualizar({ onListo, onPedido }) {
@@ -109,6 +110,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [estado, setEstado] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [panelMachote, setPanelMachote] = useState(false);
+  const [resumen, setResumen] = useState(false);
   const [selMachote, setSelMachote] = useState([]);
   const fileRef = useRef(null);
   const machoteRef = useRef(null);
@@ -181,6 +183,26 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   }, [data?.otcDia, fecha]);
   const hayOtcDelDia = Object.keys(ventas).length > 0;
   const etiquetaVenta = "Venta día";
+  // 📉 Días seguidos SIN venta de cada artículo por ruta (días con OTC cargado antes de la fecha elegida,
+  // contados desde su última venta). Sirve para dar retro al vendedor.
+  const sinVenta = useMemo(() => {
+    const regs = adaptarOtcCargado(data?.otcDia).map((r) => ({ ...r, f: r.fecha instanceof Date ? r.fecha.toLocaleDateString("en-CA") : String(r.fecha || "").slice(0, 10) }));
+    const dias = [...new Set(regs.filter((r) => r.f && r.f < fecha).map((r) => r.f))].sort();
+    const ultima = {};
+    for (const r of regs) {
+      if (!r.f || r.f > fecha || !(Number(r.unidadesVendidas) > 0)) continue;
+      const k = `${String(r.rutaCodigo).toUpperCase()}|${String(r.codigo).replace(/\D/g, "").replace(/^0+/, "")}`;
+      if (!ultima[k] || r.f > ultima[k]) ultima[k] = r.f;
+    }
+    return { dias, ultima };
+  }, [data?.otcDia, fecha]);
+  const diasSinVentaDe = (r, cod) => {
+    const ults = codigos(cod).map((c) => sinVenta.ultima[`${r}|${c}`]).filter(Boolean).sort();
+    const ult = ults[ults.length - 1];
+    if (ult === fecha) return { dias: 0 };
+    const n = sinVenta.dias.filter((d) => !ult || d > ult).length;
+    return { dias: n, nunca: !ult, ult };
+  };
   const ventaDe = (r, cod) => codigos(cod).reduce((t, c) => t + (ventas[`${r}|${c}`] || 0), 0);
 
   // Cálculo de una ruta: actual → a cargar → ✓ (activa sola si hay que cargar) → surtido real
@@ -191,7 +213,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     const ok = f.ok !== undefined ? !!f.ok : !!aCargar; // ✓ automática cuando hay que surtir
     const surtido = numero(f.surtido) ?? (aCargar == null ? null : ok ? aCargar : 0);
     const obs = f.obs ?? (aCargar && !ok ? OBS_FALTA : "");
-    return { ...p, actual, aCargar, ok, surtido, obs, venta: ventaDe(r, p.codigo) };
+    const sv = diasSinVentaDe(r, p.codigo);
+    return { ...p, actual, aCargar, ok, surtido, obs, venta: ventaDe(r, p.codigo), diasSin: sv.dias, nuncaVendio: sv.nunca, ultimaVenta: sv.ult };
   });
 
   const lista = base[ruta] || [];
@@ -435,6 +458,56 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         ))}
       </div>
 
+      {/* 📋 A cargar resumen + ⚠ alertas de días sin venta */}
+      {(() => {
+        const alertas = calc.filter((x) => x.diasSin >= DIAS_ALERTA && (x.actual || 0) > 0);
+        return (
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "center", margin: "4px 0 14px" }}>
+            <button onClick={() => setResumen(true)} style={{ padding: "12px 22px", borderRadius: 14, border: "none", background: "linear-gradient(135deg,#F2B134,#f59e0b)", color: "#111", fontWeight: 900, fontSize: 15, cursor: "pointer", boxShadow: "0 6px 18px #F2B13433" }}>
+              📋 A cargar resumen · {calc.filter((x) => x.aCargar).length} {calc.filter((x) => x.aCargar).length === 1 ? "producto" : "productos"}
+            </button>
+            {alertas.length > 0 && (
+              <div style={{ flex: "1 1 320px", padding: "10px 14px", borderRadius: 12, background: "#2a1a0a", border: "1px solid #f59e0b66", fontSize: 12.5, color: "#fcd34d" }}>
+                <div style={{ fontWeight: 900, marginBottom: 4 }}>⚠️ {rutaFija ? "Ojo" : `Dar retro a ${ruta}`}: {alertas.length} {alertas.length === 1 ? "producto lleva" : "productos llevan"} {DIAS_ALERTA}+ días sin venderse</div>
+                {alertas.sort((a, b) => b.diasSin - a.diasSin).map((x) => (
+                  <div key={x.codigo}>• <b>{x.articulo}</b>: {x.nuncaVendio ? `sin venta en los últimos ${x.diasSin} días con OTC` : `${x.diasSin} días sin venta (última: ${new Date(`${x.ultimaVenta}T12:00:00`).toLocaleDateString("es-MX", { day: "numeric", month: "short" })})`} · trae {x.actual}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {resumen && (
+        <div onClick={() => setResumen(false)} style={{ position: "fixed", inset: 0, zIndex: 8000, background: "#000a", display: "flex", alignItems: "center", justifyContent: "center", padding: 14 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "min(640px, 100%)", maxHeight: "88vh", overflowY: "auto", background: "#0f172a", border: "1px solid #F2B13466", borderRadius: 18, padding: 18 }}>
+            <div style={{ display: "flex", alignItems: "center", marginBottom: 4 }}>
+              <div style={{ fontWeight: 900, fontSize: 18 }}>📋 A cargar · {ruta}</div>
+              <button className="btn-ghost" style={{ marginLeft: "auto" }} onClick={() => setResumen(false)}>✕</button>
+            </div>
+            <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 12 }}>{fecha} · Desmarca lo que no haya en almacén: sale del machote y queda con la observación "{OBS_FALTA}".</div>
+            {calc.filter((x) => x.aCargar).map((x) => (
+              <div key={x.codigo} onClick={() => puedeEditar && toggleOk(x)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 12px", marginBottom: 8, borderRadius: 12, cursor: puedeEditar ? "pointer" : "default", background: x.ok ? "#0f2a20" : "#2a0f0f", border: `1px solid ${x.ok ? "#3DDC9755" : "#FF6B6B55"}` }}>
+                <div style={{ width: 34, height: 34, borderRadius: 9, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: 18, background: x.ok ? "#3DDC97" : "transparent", border: `2px solid ${x.ok ? "#3DDC97" : "#FF6B6B"}`, color: x.ok ? "#04130a" : "#FF6B6B", flex: "0 0 auto" }}>{x.ok ? "✓" : "✕"}</div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 800, textDecoration: x.ok ? "none" : "line-through", color: x.ok ? "#E8EDF5" : "#94a3b8" }}>{x.articulo}</div>
+                  <div style={{ fontSize: 11.5, color: x.ok ? "#94a3b8" : "#FF9B9B" }}>{x.codigo} · {x.unidad}{!x.ok ? ` · ${x.obs || OBS_FALTA}` : ""}</div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: x.ok ? "#F2B134" : "#64748b" }}>{x.ok ? x.surtido : 0}</div>
+                  <div style={{ fontSize: 10.5, color: "#94a3b8" }}>{x.ok ? "a cargar" : `era ${x.aCargar}`}</div>
+                </div>
+              </div>
+            ))}
+            {!calc.some((x) => x.aCargar) && <div style={{ color: "#94a3b8", textAlign: "center", padding: 20 }}>{calc.some((x) => x.aCargar == null) ? "Falta la carga actual (inventario) para calcular." : "Nada que cargar: la ruta trae su carga básica completa. ✅"}</div>}
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 12, paddingTop: 12, borderTop: "1px solid #1E2A42" }}>
+              <div style={{ fontSize: 13, color: "#cbd5e1" }}>Total a cargar: <b style={{ color: "#F2B134" }}>{tot.surtido}</b> pzs · {money(tot.monto)}</div>
+              {puedeEditar && <button onClick={async () => { await guardar(); }} disabled={guardando || !sucio} style={{ marginLeft: "auto", padding: "10px 18px", borderRadius: 12, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, cursor: "pointer" }}>{guardando ? "Guardando…" : sucio ? "💾 Guardar" : "Guardado"}</button>}
+            </div>
+          </div>
+        </div>
+      )}
+
       <div style={{ overflowX: "auto", border: "1px solid #1E2A42", borderRadius: 12 }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
@@ -464,7 +537,10 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
                     )}
                   </td>
                   <td style={{ ...td, textAlign: "left" }}><input style={{ ...inp, width: 170, textAlign: "left", color: !x.ok && x.obs ? "#FF9B9B" : "#e2e8f0" }} disabled={!puedeEditar} value={filas[x.codigo]?.obs ?? x.obs} onChange={(e) => set(x.codigo, "obs", e.target.value)} placeholder={falta ? "¿por qué no se surtió?" : ""} /></td>
-                  <td style={{ ...td, color: "#a78bfa", fontWeight: 700 }}>{x.venta || "—"}</td>
+                  <td style={{ ...td, color: "#a78bfa", fontWeight: 700 }}>
+                    {x.venta || "—"}
+                    {x.diasSin >= DIAS_ALERTA && (x.actual || 0) > 0 && <div title={x.ultimaVenta ? `Última venta: ${x.ultimaVenta}` : "Sin venta en el periodo con OTC"} style={{ fontSize: 10.5, color: "#fbbf24", fontWeight: 800, whiteSpace: "nowrap" }}>⚠ {x.diasSin} días sin venta</div>}
+                  </td>
                 </tr>
               );
             })}
