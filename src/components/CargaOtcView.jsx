@@ -95,7 +95,7 @@ function TarjetaFirma({ titulo, clave, info, puede, onGuardada, nombreSugerido }
 }
 
 // rutaFija: versión del VENDEDOR (solo ve su ruta, sin editar): qué trae, qué le toca cargar y qué se le surtió.
-export default function CargaOtcView({ data, persistFresco, puedeEditar = true, quien = "", rutaFija = null }) {
+export default function CargaOtcView({ data, persistFresco, puedeEditar = true, quien = "", rutaFija = null, onRegresar = null, onRefrescar = null, refrescando = false }) {
   const co = data?.almacen?.cargaOtc || {};
   const base = co.base || BASE_INICIAL;
   const meta = { ...META_INICIAL, ...(co.meta || {}) };
@@ -236,7 +236,6 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     basica: t.basica + x.basica, actual: t.actual + (x.actual || 0), aCargar: t.aCargar + (x.aCargar || 0), surtido: t.surtido + (x.surtido || 0),
     monto: t.monto + (x.surtido || 0) * (x.precio || 0), venta: t.venta + x.venta, ok: t.ok + (x.ok ? 1 : 0), porSurtir: t.porSurtir + (x.aCargar ? 1 : 0),
   }), { basica: 0, actual: 0, aCargar: 0, surtido: 0, monto: 0, venta: 0, ok: 0, porSurtir: 0 });
-  const tieneDatos = (r) => !!co.registros?.[`${fecha}|${r}`] || !!stock[r] || (r === ruta && Object.keys(filas).length > 0);
   const avanceRuta = (r) => {
     const reg = co.registros?.[`${fecha}|${r}`];
     const n = (base[r] || []).length;
@@ -245,12 +244,15 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     return { n, guardada: true, ok: c.filter((x) => x.ok).length, porSurtir: c.filter((x) => x.aCargar).length, faltan: c.filter((x) => x.aCargar && !x.ok).length };
   };
 
-  // Lo que se le carga a cada ruta (Surtido real): lo guardado/capturado; si no hay captura, básica − inventario PowerStreet
+  // Machote: SOLO lo confirmado (guardado) de cada ruta y solo lo marcado con ✓ (surtido total o parcial).
+  // Lo que no se ha guardado o tiene ✕ (falta de inventario) no va.
+  const confirmada = (r) => !!co.registros?.[`${fecha}|${r}`];
   const cantidadesDia = () => {
     const out = {};
     for (const r of RUTAS_C) {
-      const reg = r === ruta ? filas : co.registros?.[`${fecha}|${r}`]?.filas || {};
-      out[r] = calcularRuta(r, reg, true).map((x) => ({ codigo: x.codigo, articulo: x.articulo, cantidad: x.surtido }));
+      const reg = co.registros?.[`${fecha}|${r}`];
+      if (!reg) continue;
+      out[r] = calcularRuta(r, reg.filas || {}, false).map((x) => ({ codigo: x.codigo, articulo: x.articulo, cantidad: x.ok && x.surtido > 0 ? x.surtido : null }));
     }
     return out;
   };
@@ -269,14 +271,14 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     } catch (err) { setEstado("❌ " + (err?.message || err)); }
   }
 
-  const abrirPanelMachote = () => { setSelMachote(RUTAS_C.filter(tieneDatos)); setPanelMachote((v) => !v); };
+  const abrirPanelMachote = () => { setSelMachote(RUTAS_C.filter(confirmada)); setPanelMachote((v) => !v); };
   async function machote() {
-    if (!selMachote.length) { setEstado("Elige al menos una ruta para el machote."); return; }
+    if (!selMachote.length) { setEstado("No hay rutas confirmadas: guarda la carga de la ruta (💾) para que entre al machote."); return; }
     setEstado("Armando el machote…");
     try {
       const { sinFila, piezas } = await descargarMachote({ fecha, cantidades: cantidadesDia(), rutas: selMachote, info: co.machote });
       setPanelMachote(false);
-      setEstado(`✅ Machote listo: ${selMachote.join(", ")} · ${piezas} piezas a cargar.${sinFila.length ? ` ⚠️ No están en el machote: ${sinFila.slice(0, 5).join(", ")}${sinFila.length > 5 ? "…" : ""}` : ""}`);
+      setEstado(`✅ Machote listo: ${selMachote.join(", ")} · ${piezas} piezas a cargar.${sucio && selMachote.includes(ruta) ? ` ⚠️ ${ruta} tiene cambios sin guardar: va lo último guardado.` : ""}${sinFila.length ? ` ⚠️ No están en el machote: ${sinFila.slice(0, 5).join(", ")}${sinFila.length > 5 ? "…" : ""}` : ""}`);
     } catch (e) { setEstado("❌ " + (e?.message || e)); }
   }
 
@@ -342,6 +344,14 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const th = { padding: "8px 6px", color: "#94a3b8", fontWeight: 700, fontSize: 11.5, whiteSpace: "nowrap", textAlign: "right" };
   const td = { padding: "6px", verticalAlign: "middle", textAlign: "right" };
   const fechaCorta = (iso) => new Date(iso).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  const refrescar = async () => { setEstado("Actualizando…"); try { await onRefrescar?.(); await cargarStock(); setEstado("✅ Actualizado"); } catch (e) { setEstado("❌ " + (e?.message || e)); } };
+  const barra = (conPestanas) => (
+    <div style={{ display: "flex", gap: 8, marginBottom: 14, alignItems: "center", flexWrap: "wrap" }}>
+      {onRegresar && <button className="btn-ghost" style={{ padding: "8px 12px", fontWeight: 800 }} onClick={onRegresar} title="Regresar al menú">‹</button>}
+      {conPestanas ? <>{pestana("carga", "🛒 Carga del día")}{pestana("config", "⚙️ Configuración")}</> : <div style={{ fontWeight: 900, fontSize: 16 }}>🛒 Carga OTC</div>}
+      {onRefrescar && <button className="btn-ghost" style={{ marginLeft: "auto", fontSize: 13 }} disabled={refrescando} onClick={refrescar}>{refrescando ? "⏳" : "🔄"} Refrescar</button>}
+    </div>
+  );
   const pestana = (k, l) => (
     <button key={k} onClick={() => setVista(k)} style={{ padding: "8px 16px", borderRadius: 999, border: `1px solid ${vista === k ? "#F2B134" : "#1E2A42"}`, background: vista === k ? "#F2B134" : "#141b2c", color: vista === k ? "#111" : "#cbd5e1", fontWeight: 800, cursor: "pointer", fontSize: 13 }}>{l}</button>
   );
@@ -353,7 +363,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   if (vista === "config" && !rutaFija) {
     return (
       <div style={{ textAlign: "left" }}>
-        <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>{pestana("carga", "🛒 Carga del día")}{pestana("config", "⚙️ Configuración")}</div>
+        {barra(true)}
 
         <div style={caja}>
           <div style={{ fontWeight: 900, marginBottom: 4 }}>📥 Machote de carga</div>
@@ -395,7 +405,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   // ───────────── 🛒 CARGA DEL DÍA
   return (
     <div style={{ textAlign: "left" }}>
-      {!rutaFija && puedeEditar && <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>{pestana("carga", "🛒 Carga del día")}{pestana("config", "⚙️ Configuración")}</div>}
+      {!rutaFija && (puedeEditar || onRegresar || onRefrescar) && barra(puedeEditar)}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
         <input type="date" value={fecha} onChange={(e) => cambiar(ruta, e.target.value || hoyISO())} style={{ ...inp, width: 150, textAlign: "left" }} />
         {fecha !== hoyISO() && <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => cambiar(ruta, hoyISO())}>Hoy</button>}
@@ -421,15 +431,15 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           <div style={{ fontWeight: 800, marginBottom: 8 }}>¿Qué rutas van en el machote del {fecha}?</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
             {RUTAS_C.map((r) => {
-              const on = selMachote.includes(r);
-              return <button key={r} onClick={() => setSelMachote((s) => (on ? s.filter((x) => x !== r) : [...s, r].sort()))} style={{ padding: "7px 12px", borderRadius: 10, cursor: "pointer", fontWeight: 800, border: `1px solid ${on ? "#3DDC97" : "#334155"}`, background: on ? "#3DDC9722" : "transparent", color: on ? "#3DDC97" : "#94a3b8" }}>{on ? "✓ " : ""}{r}{!tieneDatos(r) ? " · sin datos" : ""}</button>;
+              const on = selMachote.includes(r), conf = confirmada(r);
+              return <button key={r} disabled={!conf} title={conf ? "" : "Aún no se confirma (guarda la carga de esta ruta)"} onClick={() => setSelMachote((s) => (on ? s.filter((x) => x !== r) : [...s, r].sort()))} style={{ padding: "7px 12px", borderRadius: 10, cursor: conf ? "pointer" : "not-allowed", fontWeight: 800, opacity: conf ? 1 : 0.5, border: `1px solid ${on ? "#3DDC97" : "#334155"}`, background: on ? "#3DDC9722" : "transparent", color: on ? "#3DDC97" : "#94a3b8" }}>{on ? "✓ " : ""}{r}{!conf ? " · sin confirmar" : ""}</button>;
             })}
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button className="btn" disabled={!selMachote.length} onClick={machote}>⬇️ Descargar machote ({selMachote.length} {selMachote.length === 1 ? "ruta" : "rutas"})</button>
             <button className="btn-ghost" onClick={() => setPanelMachote(false)}>Cancelar</button>
           </div>
-          <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Se llena la hoja ALMACEN RECARGA con el Surtido real de cada ruta (las ✓ quitadas van en 0); OTC y Carga PWST salen calculadas.</div>
+          <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Solo entran las rutas confirmadas (guardadas) y de ellas solo lo marcado con ✓ (surtido total o parcial); lo que tiene ✕ no va. OTC y Carga PWST salen calculadas.</div>
         </div>
       )}
 
