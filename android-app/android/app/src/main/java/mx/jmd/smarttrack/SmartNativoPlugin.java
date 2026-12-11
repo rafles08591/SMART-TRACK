@@ -36,6 +36,9 @@ public class SmartNativoPlugin extends Plugin {
         r.put("ubicacion", ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_FINE_LOCATION) == 0);
         r.put("ubicacionSiempre", GeoClo.tienePermisos(c));
         r.put("gpsActivo", RelojEstado.prefs(c).getBoolean("gps_ok", false));
+        r.put("gpsEventoEn", RelojEstado.prefs(c).getLong("gps_evento_en", 0));
+        r.put("gpsEvento", RelojEstado.prefs(c).getString("gps_evento", ""));
+        r.put("gpsRespuesta", RelojEstado.prefs(c).getString("gps_respuesta", ""));
         r.put("ruta", RelojEstado.ruta(c));
         r.put("relojActivo", RelojEstado.activo(c));
         r.put("version", BuildConfig.VERSION_NAME);

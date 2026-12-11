@@ -15,6 +15,9 @@ public class GeoReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent intent) {
         GeofencingEvent ev = GeofencingEvent.fromIntent(intent);
+        // 🔎 Diagnóstico: se guarda cada evento que manda Android (para verlo en la app)
+        RelojEstado.prefs(c).edit().putLong("gps_evento_en", System.currentTimeMillis())
+            .putString("gps_evento", ev == null ? "vacío" : ev.hasError() ? "error " + ev.getErrorCode() : ev.getGeofenceTransition() == Geofence.GEOFENCE_TRANSITION_ENTER ? "entró" : "otro " + ev.getGeofenceTransition()).apply();
         if (ev == null || ev.hasError() || ev.getGeofenceTransition() != Geofence.GEOFENCE_TRANSITION_ENTER) return;
         final String token = RelojEstado.prefs(c).getString("fcm_token", "");
         final String url = RelojEstado.prefs(c).getString("api_url", "https://smart-track-orpin.vercel.app") + "/api/push";
@@ -32,9 +35,15 @@ public class GeoReceiver extends BroadcastReceiver {
                 b.put("accion", "llegada_gps");
                 b.put("token", token);
                 try (OutputStream os = con.getOutputStream()) { os.write(b.toString().getBytes("UTF-8")); }
-                con.getResponseCode(); // el servidor marca el ingreso y manda el aviso que prende el reloj
+                int codigo = con.getResponseCode(); // el servidor marca el ingreso y manda el aviso que prende el reloj
+                String resp = "";
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(codigo < 400 ? con.getInputStream() : con.getErrorStream(), "UTF-8"))) {
+                    StringBuilder sb = new StringBuilder(); String l; while ((l = br.readLine()) != null) sb.append(l); resp = sb.toString();
+                } catch (Exception ignored) {}
+                RelojEstado.prefs(c).edit().putString("gps_respuesta", codigo + " " + (resp.length() > 160 ? resp.substring(0, 160) : resp)).apply();
                 RelojEstado.prefs(c).edit().putLong("gps_ultima_llegada", System.currentTimeMillis()).apply();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                RelojEstado.prefs(c).edit().putString("gps_respuesta", "sin conexión: " + e.getMessage()).apply();
             } finally {
                 pr.finish();
             }
