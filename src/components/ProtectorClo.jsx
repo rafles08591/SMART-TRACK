@@ -64,7 +64,14 @@ function pasoDe(a) {
   return { t: "🚪 Por salir", desde: alm.salida || liq.salida };
 }
 
+// El robot de PowerStreet entra a SMART-TRACK como Gerente con un navegador automatizado: ahí no se muestra
+// la alarma (la pantalla completa le tapaba "Cargar datos" y no podía pegar el OTC / Avance).
 export default function ProtectorClo() {
+  if (typeof navigator !== "undefined" && navigator.webdriver) return null;
+  return <ProtectorCloPantalla />;
+}
+
+function ProtectorCloPantalla() {
   const [rutas, setRutas] = useState({});
   const [ahora, setAhora] = useState(ahoraServidor());
   const [visible, setVisible] = useState(false);

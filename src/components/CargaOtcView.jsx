@@ -167,16 +167,20 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     setSucio(false); setEstado("");
   };
 
-  const ventas = useMemo(() => {
+  // Venta OTC del día elegido por ruta y código (de "OTC del día", que guarda ~30 días)
+  const { ventas, fechaVenta } = useMemo(() => {
+    const regs = adaptarOtcCargado(data?.otcDia).map((r) => ({ ...r, f: r.fecha instanceof Date ? r.fecha.toLocaleDateString("en-CA") : String(r.fecha || "").slice(0, 10) }));
+    const fv = fecha; // solo la venta de ESE día (no se toma la de otro día)
     const m = {};
-    for (const r of adaptarOtcCargado(data?.otcDia)) {
-      const f = r.fecha instanceof Date ? r.fecha.toLocaleDateString("en-CA") : String(r.fecha || "").slice(0, 10);
-      if (f !== fecha) continue;
-      const k = `${r.rutaCodigo}|${String(r.codigo).replace(/\D/g, "").replace(/^0+/, "")}`;
+    for (const r of regs) {
+      if (!fv || r.f !== fv) continue;
+      const k = `${String(r.rutaCodigo).toUpperCase()}|${String(r.codigo).replace(/\D/g, "").replace(/^0+/, "")}`;
       m[k] = (m[k] || 0) + (Number(r.unidadesVendidas) || 0);
     }
-    return m;
+    return { ventas: m, fechaVenta: fv };
   }, [data?.otcDia, fecha]);
+  const hayOtcDelDia = Object.keys(ventas).length > 0;
+  const etiquetaVenta = "Venta día";
   const ventaDe = (r, cod) => codigos(cod).reduce((t, c) => t + (ventas[`${r}|${c}`] || 0), 0);
 
   // Cálculo de una ruta: actual → a cargar → ✓ (activa sola si hay que cargar) → surtido real
@@ -423,7 +427,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8, marginBottom: 12 }}>
-        {[["Carga básica", tot.basica, "#cbd5e1"], ["Trae (actual)", tot.actual, "#38bdf8"], ["A cargar", tot.aCargar, "#F2B134"], ["Surtido real", tot.surtido, "#3DDC97"], ["Monto surtido", money(tot.monto), "#3DDC97"], ["Venta del día", tot.venta, "#a78bfa"]].map(([l, v, c]) => (
+        {[["Carga básica", tot.basica, "#cbd5e1"], ["Trae (actual)", tot.actual, "#38bdf8"], ["A cargar", tot.aCargar, "#F2B134"], ["Surtido real", tot.surtido, "#3DDC97"], ["Monto surtido", money(tot.monto), "#3DDC97"], [hayOtcDelDia ? "Venta del día" : "Venta del día (sin OTC aún)", tot.venta, "#a78bfa"]].map(([l, v, c]) => (
           <div key={l} style={{ padding: "10px 12px", borderRadius: 12, background: "#0f172a", border: "1px solid #1E2A42" }}>
             <div style={{ fontSize: 11, color: "#94a3b8" }}>{l}</div>
             <div style={{ fontSize: 20, fontWeight: 900, color: c }}>{v}</div>
@@ -437,7 +441,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
             <tr style={{ background: "#0f172a" }}>
               <th style={{ ...th, textAlign: "left" }}>Artículo</th>
               <th style={th}>Básica</th><th style={th}>Carga actual</th><th style={th}>A cargar</th><th style={th}>Surtido real</th>
-              <th style={{ ...th, textAlign: "center" }}>✓</th><th style={{ ...th, textAlign: "left" }}>Observaciones</th><th style={th}>Venta día</th>
+              <th style={{ ...th, textAlign: "center" }}>✓</th><th style={{ ...th, textAlign: "left" }}>Observaciones</th><th style={th}>{etiquetaVenta}</th>
             </tr>
           </thead>
           <tbody>
