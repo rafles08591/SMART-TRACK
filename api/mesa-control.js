@@ -774,6 +774,26 @@ export default async function handler(req) {
       await upsert('mesa_control_config', [{ id: 1, pedido: { ...p, atendido: true } }], 'id');
       return json({ pendiente: true, por: p.por, fecha: p.fecha || null });
     }
+    // 📦 Inventario de cada ruta (Toma de Stock de PowerStreet) → Almacén / Carga OTC
+    if (robot && accion === 'stock') {
+      const num = (t) => { const n = Number(String(t || '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
+      const filas = [];
+      for (const [r, d] of Object.entries(body.rutas || {})) {
+        const ruta = claveRuta(r);
+        if (!ruta || !Array.isArray(d?.filas)) continue;
+        const articulos = [];
+        for (const f of d.filas) {
+          const i = f.findIndex((c) => /^\d{3,6}$/.test(String(c || '').trim()));
+          if (i < 0 || !f[i + 1]) continue;
+          const saldo = num(f[i + 3]);
+          if (saldo === null) continue;
+          articulos.push({ codigo: String(f[i]).trim(), articulo: String(f[i + 1]).trim(), unidades: num(f[i + 2]), saldo });
+        }
+        filas.push({ ruta, deposito: String(d.deposito || ''), articulos, actualizado_en: new Date().toISOString() });
+      }
+      if (filas.length) await upsert('stock_rutas', filas, 'ruta');
+      return json({ ok: true, guardadas: filas.length });
+    }
     if (robot && accion === 'datos') return enStream(async () => {
       const fecha = esFecha(body.fecha) ? body.fecha : hoyMX();
       const ped = pedidosPorRuta(body.pedidos);
