@@ -111,6 +111,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [guardando, setGuardando] = useState(false);
   const [panelMachote, setPanelMachote] = useState(false);
   const [resumen, setResumen] = useState(false);
+  const [verRetro, setVerRetro] = useState(false);
   const [selMachote, setSelMachote] = useState([]);
   const fileRef = useRef(null);
   const machoteRef = useRef(null);
@@ -316,7 +317,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         return { almacen: { ...(fresca.almacen || {}), cargaOtc: { ...prev, base: prev.base || base, registros: regs } } };
       });
       setSucio(false); setEstado(`✅ Guardado: ${ruta} · ${fecha}`);
-    } catch (e) { setEstado("❌ No se pudo guardar: " + (e?.message || e)); } finally { setGuardando(false); }
+      return true;
+    } catch (e) { setEstado("❌ No se pudo guardar: " + (e?.message || e)); return false; } finally { setGuardando(false); }
   }
 
   async function subirBase(e) {
@@ -344,6 +346,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     <button key={k} onClick={() => setVista(k)} style={{ padding: "8px 16px", borderRadius: 999, border: `1px solid ${vista === k ? "#F2B134" : "#1E2A42"}`, background: vista === k ? "#F2B134" : "#141b2c", color: vista === k ? "#111" : "#cbd5e1", fontWeight: 800, cursor: "pointer", fontSize: 13 }}>{l}</button>
   );
   const firmaV = firmas[`vendedor_${ruta}`];
+  const alertas = calc.filter((x) => x.diasSin >= DIAS_ALERTA && (x.actual || 0) > 0).sort((a, b) => b.diasSin - a.diasSin);
+  const nCargar = calc.filter((x) => x.aCargar).length;
 
   // ───────────── ⚙️ CONFIGURACIÓN
   if (vista === "config" && !rutaFija) {
@@ -395,7 +399,18 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
         <input type="date" value={fecha} onChange={(e) => cambiar(ruta, e.target.value || hoyISO())} style={{ ...inp, width: 150, textAlign: "left" }} />
         {fecha !== hoyISO() && <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => cambiar(ruta, hoyISO())}>Hoy</button>}
-        <div style={{ marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 auto", display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+          <button onClick={() => setResumen(true)} style={{ padding: "10px 20px", borderRadius: 14, border: "none", background: "linear-gradient(135deg,#F2B134,#f59e0b)", color: "#111", fontWeight: 900, fontSize: 14.5, cursor: "pointer", boxShadow: "0 6px 18px #F2B13433" }}>
+            📋 A cargar resumen · {nCargar}
+          </button>
+          {alertas.length > 0 && (
+            <button className="retro-pulso" onClick={() => setVerRetro(true)} style={{ padding: "10px 18px", borderRadius: 14, border: "1px solid #f59e0b", background: "#2a1a0a", color: "#fcd34d", fontWeight: 900, fontSize: 14.5, cursor: "pointer" }}>
+              ⚠️ Retro · {alertas.length}
+            </button>
+          )}
+          <style>{`@keyframes retroPulso{0%{box-shadow:0 0 0 0 #f59e0b99}70%{box-shadow:0 0 0 12px #f59e0b00}100%{box-shadow:0 0 0 0 #f59e0b00}}.retro-pulso{animation:retroPulso 1.6s infinite}`}</style>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {!rutaFija && <button className="btn" style={{ fontSize: 13 }} onClick={abrirPanelMachote}>📥 Machote de carga</button>}
           <button className="btn-ghost" style={{ fontSize: 13 }} onClick={cargaFirmada} title="Formato CARGAS BÁSICAS OTC de esta ruta, lleno y firmado">📄 Carga básica {ruta} firmada</button>
         </div>
@@ -458,25 +473,29 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         ))}
       </div>
 
-      {/* 📋 A cargar resumen + ⚠ alertas de días sin venta */}
-      {(() => {
-        const alertas = calc.filter((x) => x.diasSin >= DIAS_ALERTA && (x.actual || 0) > 0);
-        return (
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "center", margin: "4px 0 14px" }}>
-            <button onClick={() => setResumen(true)} style={{ padding: "12px 22px", borderRadius: 14, border: "none", background: "linear-gradient(135deg,#F2B134,#f59e0b)", color: "#111", fontWeight: 900, fontSize: 15, cursor: "pointer", boxShadow: "0 6px 18px #F2B13433" }}>
-              📋 A cargar resumen · {calc.filter((x) => x.aCargar).length} {calc.filter((x) => x.aCargar).length === 1 ? "producto" : "productos"}
-            </button>
-            {alertas.length > 0 && (
-              <div style={{ flex: "1 1 320px", padding: "10px 14px", borderRadius: 12, background: "#2a1a0a", border: "1px solid #f59e0b66", fontSize: 12.5, color: "#fcd34d" }}>
-                <div style={{ fontWeight: 900, marginBottom: 4 }}>⚠️ {rutaFija ? "Ojo" : `Dar retro a ${ruta}`}: {alertas.length} {alertas.length === 1 ? "producto lleva" : "productos llevan"} {DIAS_ALERTA}+ días sin venderse</div>
-                {alertas.sort((a, b) => b.diasSin - a.diasSin).map((x) => (
-                  <div key={x.codigo}>• <b>{x.articulo}</b>: {x.nuncaVendio ? `sin venta en los últimos ${x.diasSin} días con OTC` : `${x.diasSin} días sin venta (última: ${new Date(`${x.ultimaVenta}T12:00:00`).toLocaleDateString("es-MX", { day: "numeric", month: "short" })})`} · trae {x.actual}</div>
-                ))}
+      {verRetro && (
+        <div onClick={() => setVerRetro(false)} style={{ position: "fixed", inset: 0, zIndex: 8000, background: "#000a", display: "flex", alignItems: "center", justifyContent: "center", padding: 14 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "min(600px, 100%)", maxHeight: "88vh", overflowY: "auto", background: "#0f172a", border: "1px solid #f59e0b66", borderRadius: 18, padding: 18 }}>
+            <div style={{ display: "flex", alignItems: "center", marginBottom: 4 }}>
+              <div style={{ fontWeight: 900, fontSize: 18, color: "#fcd34d" }}>⚠️ {rutaFija ? "Productos sin venderse" : `Retro a ${ruta}`}</div>
+              <button className="btn-ghost" style={{ marginLeft: "auto" }} onClick={() => setVerRetro(false)}>✕</button>
+            </div>
+            <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 12 }}>{meta[ruta]?.vendedor ? `${meta[ruta].vendedor} · ` : ""}productos que trae y lleva {DIAS_ALERTA} o más días con OTC sin vender. Pregúntale por qué.</div>
+            {alertas.map((x) => (
+              <div key={x.codigo} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 12px", marginBottom: 8, borderRadius: 12, background: "#2a1a0a", border: "1px solid #f59e0b44" }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 800 }}>{x.articulo}</div>
+                  <div style={{ fontSize: 11.5, color: "#94a3b8" }}>{x.codigo} · trae {x.actual} · {x.nuncaVendio ? "sin venta en todo el periodo con OTC" : `última venta: ${new Date(`${x.ultimaVenta}T12:00:00`).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}`}</div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: "#fbbf24" }}>{x.diasSin}{x.nuncaVendio ? "+" : ""}</div>
+                  <div style={{ fontSize: 10.5, color: "#94a3b8" }}>días sin venta</div>
+                </div>
               </div>
-            )}
+            ))}
           </div>
-        );
-      })()}
+        </div>
+      )}
 
       {resumen && (
         <div onClick={() => setResumen(false)} style={{ position: "fixed", inset: 0, zIndex: 8000, background: "#000a", display: "flex", alignItems: "center", justifyContent: "center", padding: 14 }}>
@@ -502,7 +521,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
             {!calc.some((x) => x.aCargar) && <div style={{ color: "#94a3b8", textAlign: "center", padding: 20 }}>{calc.some((x) => x.aCargar == null) ? "Falta la carga actual (inventario) para calcular." : "Nada que cargar: la ruta trae su carga básica completa. ✅"}</div>}
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 12, paddingTop: 12, borderTop: "1px solid #1E2A42" }}>
               <div style={{ fontSize: 13, color: "#cbd5e1" }}>Total a cargar: <b style={{ color: "#F2B134" }}>{tot.surtido}</b> pzs · {money(tot.monto)}</div>
-              {puedeEditar && <button onClick={async () => { await guardar(); }} disabled={guardando || !sucio} style={{ marginLeft: "auto", padding: "10px 18px", borderRadius: 12, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, cursor: "pointer" }}>{guardando ? "Guardando…" : sucio ? "💾 Guardar" : "Guardado"}</button>}
+              {puedeEditar && <button onClick={async () => { if (await guardar()) setResumen(false); }} disabled={guardando || !sucio} style={{ marginLeft: "auto", padding: "10px 18px", borderRadius: 12, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, cursor: "pointer" }}>{guardando ? "Guardando…" : sucio ? "💾 Guardar" : "Guardado"}</button>}
             </div>
           </div>
         </div>
