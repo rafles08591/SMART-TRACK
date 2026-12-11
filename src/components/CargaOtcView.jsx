@@ -20,6 +20,80 @@ const money = (n) => `$${(Number(n) || 0).toLocaleString("es-MX", { minimumFract
 // Base inicial: CARGAS_OTC_BASICA.xlsx (ciclo de 1.5 días de trabajo)
 const BASE_INICIAL = {"J201":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"323","articulo":"Caribe Mango","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360, 390","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":351.13},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"73","articulo":"Cp22","basica":1,"unidad":"Blister","precio":147.0},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"160","articulo":"Gas","basica":1,"unidad":"Blister","precio":222.0},{"familia":"Clipper","codigo":"207","articulo":"JMCP22","basica":1,"unidad":"Blister","precio":156.0},{"familia":"Clipper","codigo":"176","articulo":"Minitube","basica":1,"unidad":"Blister","precio":156.0},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":4,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":3,"unidad":"Tira","precio":96.36}],"J202":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"323","articulo":"Caribe Mango","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"301","articulo":"CP22","basica":1,"unidad":"Blister","precio":159.94},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":6,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":3,"unidad":"Tira","precio":96.36}],"J203":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":2,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"301","articulo":"CP22","basica":1,"unidad":"Blister","precio":159.94},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":6,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":2,"unidad":"Tira","precio":96.36}],"J204":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"323","articulo":"Caribe Mango","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":1,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":5,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":2,"unidad":"Tira","precio":96.36}],"J205":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":6,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":2,"unidad":"Tira","precio":96.36}],"J206":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"301","articulo":"CP22","basica":1,"unidad":"Blister","precio":159.94},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"305","articulo":"Gas","basica":1,"unidad":"Blister","precio":228.57},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":2,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":8,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":4,"unidad":"Tira","precio":96.36}],"J207":[{"familia":"Altus","codigo":"291","articulo":"Hidraseltz Coco","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"292","articulo":"Hidraseltz Pi;a","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Altus","codigo":"293","articulo":"Hiraseltz Fresa","basica":1,"unidad":"Tira","precio":90.94},{"familia":"Big Vuala","codigo":"317","articulo":"Big Chocolate","basica":1,"unidad":"Tira","precio":64.35},{"familia":"Caribe","codigo":"319","articulo":"Caribe Durazno","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"320","articulo":"Caribe Fresa","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"323","articulo":"Caribe Mango","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"322","articulo":"Caribe Manzana","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Caribe","codigo":"324","articulo":"Caribe Tinto","basica":1,"unidad":"Charola","precio":227.0},{"familia":"Clipper","codigo":"360","articulo":"Combo Clipper","basica":1,"unidad":"Blister","precio":360.0},{"familia":"Clipper","codigo":"300","articulo":"CP11","basica":1,"unidad":"Blister","precio":84.48},{"familia":"Clipper","codigo":"73","articulo":"Cp22","basica":1,"unidad":"Blister","precio":147.0},{"familia":"Clipper","codigo":"307","articulo":"Exis","basica":1,"unidad":"Blister","precio":113.22},{"familia":"Clipper","codigo":"160","articulo":"Gas","basica":1,"unidad":"Blister","precio":222.0},{"familia":"Clipper","codigo":"302","articulo":"Jet Flame","basica":1,"unidad":"Blister","precio":309.16},{"familia":"Clipper","codigo":"207","articulo":"JMCP22","basica":1,"unidad":"Blister","precio":156.0},{"familia":"Clipper","codigo":"304","articulo":"Papel","basica":1,"unidad":"Blister","precio":140.0},{"familia":"Pastel","codigo":"316","articulo":"Swich","basica":1,"unidad":"Blister","precio":60.59},{"familia":"Sorpresa","codigo":"309","articulo":"Vuala Chocolate","basica":4,"unidad":"Tira","precio":96.36},{"familia":"Sorpresa","codigo":"310","articulo":"Vuala Vainilla","basica":2,"unidad":"Tira","precio":96.36}]};
 
+// 📥 Machote de carga (MACHOTE_ACTUALIZADO_VALLARTA): se llena la hoja "ALMACEN RECARGA" (código × ruta)
+//    con lo que se le va a cargar a cada ruta; las demás hojas (OTC, Carga PWST…) se calculan solas al abrir.
+const EXCELJS_URL = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
+function cargarExcelJS() {
+  if (typeof window !== "undefined" && window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  return new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = EXCELJS_URL;
+    sc.onload = () => (window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error("ExcelJS no cargó")));
+    sc.onerror = () => reject(new Error("No se pudo cargar el generador de Excel"));
+    document.head.appendChild(sc);
+  });
+}
+const MACHOTE_ARCHIVO = "machote_carga_otc.xlsx";
+function urlMachote(info) {
+  if (!info?.fecha) return "/machote_carga_otc.xlsx"; // el que viene con la app
+  return `${supabase.storage.from("plantillas").getPublicUrl(MACHOTE_ARCHIVO).data.publicUrl}?v=${encodeURIComponent(info.fecha)}`;
+}
+
+// 📤 Subir un machote nuevo: se valida, se le quitan las filas vacías de más (el original trae ~1 millón
+// en DEVOLUCION PWST y pesa 17 MB) y se guarda en Supabase Storage (bucket "plantillas").
+async function prepararMachote(file) {
+  const ExcelJS = await cargarExcelJS();
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await file.arrayBuffer());
+  const ws = wb.getWorksheet("ALMACEN RECARGA");
+  if (!ws) throw new Error('Ese Excel no tiene la hoja "ALMACEN RECARGA".');
+  const rutas = [];
+  ws.getRow(3).eachCell((c) => { const t = String(c.value || "").trim().toUpperCase(); if (/^J\d{3}$/.test(t)) rutas.push(t); });
+  if (!rutas.length) throw new Error('En "ALMACEN RECARGA" no encontré las rutas (J201…) en la fila 3.');
+  for (const h of wb.worksheets) {
+    if (h.rowCount <= 5000) continue;
+    let ult = 1;
+    h.eachRow({ includeEmpty: false }, (row, n) => { if (row.values.some((v) => v != null && typeof v !== "object" && v !== "")) ult = n; });
+    const hasta = Math.max(ult + 50, 1000);
+    if (h._rows.length > hasta) h._rows.length = hasta;
+  }
+  const out = await wb.xlsx.writeBuffer();
+  return { blob: new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), rutas, articulos: ws.rowCount - 4 };
+}
+
+async function descargarMachote({ fecha, cantidades, soloRuta, info }) {
+  const ExcelJS = await cargarExcelJS();
+  const buf = await fetch(urlMachote(info), { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error("No encontré el machote"); return r.arrayBuffer(); });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  const ws = wb.getWorksheet("ALMACEN RECARGA");
+  if (!ws) throw new Error('El machote no tiene la hoja "ALMACEN RECARGA"');
+  const norm = (v) => String(v ?? "").replace(/\D/g, "").replace(/^0+/, "");
+  const colDe = {};
+  ws.getRow(3).eachCell((c, n) => { const t = String(c.value || "").trim().toUpperCase(); if (/^J\d{3}$/.test(t)) colDe[t] = n; });
+  const filaDe = {};
+  for (let r = 5; r <= ws.rowCount; r++) { const k = norm(ws.getCell(r, 2).value); if (k && !filaDe[k]) filaDe[k] = r; }
+  const sinFila = [];
+  for (const [ruta, lista] of Object.entries(cantidades)) {
+    if (soloRuta && ruta !== soloRuta) continue;
+    const col = colDe[ruta];
+    if (!col) continue;
+    for (const x of lista) {
+      const fila = codigos(x.codigo).map((c) => filaDe[c]).find(Boolean);
+      if (!fila) { if (x.cantidad) sinFila.push(`${ruta} ${x.codigo} ${x.articulo}`); continue; }
+      ws.getCell(fila, col).value = x.cantidad ? Number(x.cantidad) : null;
+    }
+  }
+  wb.calcProperties = { ...(wb.calcProperties || {}), fullCalcOnLoad: true };
+  const out = await wb.xlsx.writeBuffer();
+  const url = URL.createObjectURL(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = `MACHOTE_CARGA_OTC_${soloRuta ? `${soloRuta}_` : ""}${fecha}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return sinFila;
+}
+
 // 🔄 Pide al robot bajar YA el inventario (Toma de Stock) de las 7 rutas
 function BotonActualizar({ onListo }) {
   const [enviando, setEnviando] = useState(false);
@@ -27,7 +101,7 @@ function BotonActualizar({ onListo }) {
     setEnviando(true);
     try {
       const { data: ses } = await supabase.auth.getSession();
-      const r = await fetch("/api/mesa-control", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${ses?.session?.access_token || ""}` }, body: JSON.stringify({ accion: "pedir", mesa: false }) });
+      const r = await fetch("/api/mesa-control", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${ses?.session?.access_token || ""}` }, body: JSON.stringify({ accion: "pedir", mesa: false, stock: true }) });
       const j = await r.json().catch(() => ({}));
       onListo(r.ok && !j.error ? "🔄 Pedido al robot: en unos minutos llega el inventario (te puede pedir el captcha por WhatsApp). Vuelve a abrir esta pestaña para verlo." : `❌ ${j.error || "No se pudo pedir"}`);
     } catch (e) { onListo("❌ No se pudo pedir: " + e.message); } finally { setEnviando(false); }
@@ -142,6 +216,48 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     return { n, ok };
   };
 
+  // Lo que se le va a cargar a cada ruta: lo capturado/guardado; si no, básica − inventario de PowerStreet
+  const cantidadesDia = () => {
+    const out = {};
+    for (const r of RUTAS_C) {
+      const reg = r === ruta ? filas : co.registros?.[`${fecha}|${r}`]?.filas || {};
+      const st = stock[r];
+      out[r] = (base[r] || []).map((p) => {
+        const f = reg[p.codigo] || {};
+        let cant = numero(f.surtido);
+        if (cant == null) {
+          let act = numero(f.actual);
+          if (act == null && st?.articulos) { const cs = codigos(p.codigo); act = st.articulos.filter((a) => cs.includes(String(a.codigo).replace(/\D/g, "").replace(/^0+/, ""))).reduce((t, a) => t + (Number(a.saldo) || 0), 0); }
+          cant = act == null ? null : Math.max(0, p.basica - act);
+        }
+        return { codigo: p.codigo, articulo: p.articulo, cantidad: cant };
+      });
+    }
+    return out;
+  };
+  const machoteRef = useRef(null);
+  async function subirMachote(e) {
+    const file = e.target.files?.[0]; e.target.value = "";
+    if (!file) return;
+    setEstado("Procesando el machote… (si es el archivo grande puede tardar hasta un minuto)");
+    try {
+      const { blob, rutas } = await prepararMachote(file);
+      const { error } = await supabase.storage.from("plantillas").upload(MACHOTE_ARCHIVO, blob, { upsert: true, cacheControl: "60", contentType: blob.type });
+      if (error) throw new Error(error.message.includes("Bucket not found") ? 'Falta crear el bucket "plantillas" en Supabase (plantillas_bucket.sql).' : error.message);
+      const info = { fecha: new Date().toISOString(), quien, nombre: file.name, kb: Math.round(blob.size / 1024) };
+      await persistFresco((fresca) => ({ almacen: { ...(fresca.almacen || {}), cargaOtc: { ...(fresca.almacen?.cargaOtc || {}), machote: info } } }));
+      setEstado(`✅ Machote actualizado: ${file.name} (${rutas.join(", ")}). Las descargas ya usan este.`);
+    } catch (err) { setEstado("❌ " + (err?.message || err)); }
+  }
+
+  async function machote(soloRuta) {
+    setEstado("Armando el machote…");
+    try {
+      const faltan = await descargarMachote({ fecha, cantidades: cantidadesDia(), soloRuta, info: co.machote });
+      setEstado(faltan.length ? `✅ Machote listo. ⚠️ No están en el machote: ${faltan.slice(0, 5).join(", ")}${faltan.length > 5 ? "…" : ""}` : "✅ Machote listo (hoja ALMACEN RECARGA llena).");
+    } catch (e) { setEstado("❌ " + (e?.message || e)); }
+  }
+
   async function guardar() {
     setGuardando(true); setEstado("Guardando…");
     try {
@@ -190,6 +306,10 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         <input type="date" value={fecha} onChange={(e) => cambiar(ruta, e.target.value || hoyISO())} style={{ ...inp, width: 150, textAlign: "left" }} />
         {fecha !== hoyISO() && <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => cambiar(ruta, hoyISO())}>Hoy</button>}
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {!rutaFija && puedeEditar && <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={() => machoteRef.current?.click()} title={co.machote ? `Machote actual: ${co.machote.nombre} · ${co.machote.quien || ""} · ${new Date(co.machote.fecha).toLocaleDateString("es-MX")}` : "Machote que viene con la app"}>📤 Actualizar machote</button>}
+          <input ref={machoteRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={subirMachote} />
+          {!rutaFija && <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={() => machote(null)} title="MACHOTE con lo que se carga a las 7 rutas">📥 Machote (7 rutas)</button>}
+          {!rutaFija && <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={() => machote(ruta)} title={`MACHOTE solo con ${ruta}`}>📥 Machote {ruta}</button>}
           <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={exportar}>⬇️ Excel</button>
           {puedeEditar && <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={() => fileRef.current?.click()}>📂 Actualizar carga básica</button>}
           <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} onChange={subirBase} />
@@ -277,6 +397,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           {estado || (guardado ? `Última captura: ${guardado.quien || "—"} · ${new Date(guardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}` : "La Carga actual viene del inventario de PowerStreet (o captúrala a mano); A cargar se calcula solo.")}
         </span>
       </div>
+      {!rutaFija && <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>📥 Machote vigente: {co.machote ? `${co.machote.nombre} · subido por ${co.machote.quien || "—"} el ${new Date(co.machote.fecha).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "MACHOTE_ACTUALIZADO_VALLARTA (dic 2026, el que viene con la app)"}</div>}
       <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
         A cargar = Carga básica − Carga actual. El ✓ se marca cuando ya se surtió. Surtido real se llena solo con lo que toca cargar; corrígelo si se cargó otra cosa. Venta día = piezas OTC vendidas ese día (de OTC del día).
       </div>
