@@ -187,7 +187,8 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
           setTab={(k) => { setTab(k); setPantallaAbierta(true); }}
           tabs={
             data.permisosPersonalizados?.[vendedor.name]
-              ? OBJETIVO_TABS.filter((t) => data.permisosPersonalizados[vendedor.name].includes(t.key))
+              // 🛒 CARGA OTC siempre le sale al vendedor (es su hoja de carga y su retro), aunque tenga permisos personalizados
+              ? OBJETIVO_TABS.filter((t) => t.key === "carga_otc" || data.permisosPersonalizados[vendedor.name].includes(t.key))
               : OBJETIVO_TABS.filter((t) => {
                   if (t.key === "km") return RUTAS_CON_KM.includes(vendedor.name);
                   return !["tiempos", "rutas", "actividades_dia", "actividades_semana", "actividades_mes", "cotizador", "pwst", "tepic", "actividad", "creditos", "altas_cliente"].includes(t.key);
@@ -201,6 +202,8 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
             escalera: !data.escaleraProgreso?.[rutaCodigo]?.orden ? "aviso_nuevo" : undefined,
             cartera_vencida: hayCarteraVencidaPara(data, rutaCodigo) ? "pendiente_urgente" : undefined,
             pedidos_otc: pedidosOtcNuevos > 0 ? "pedido_nuevo" : undefined,
+            // Parpadea cuando almacén ya confirmó su carga de hoy
+            carga_otc: data.almacen?.cargaOtc?.registros?.[`${new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" })}|${rutaCodigo}`] ? "aviso_nuevo" : undefined,
           }}
           conteos={{ pedidos_otc: pedidosOtcNuevos }}
         />
