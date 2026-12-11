@@ -241,7 +241,7 @@ const fechaLarga = (f) => { const [y, m, d] = String(f).split("-"); return `${d}
 
 // filas: [{familia,codigo,articulo,basica,actual,unidad,surtido,ok,obs,precio,venta}]
 // firmas: { almacen:{nombre, img}, vendedor:{nombre, img}, gerente:{nombre, img} }
-export async function excelCargaFirmada({ ruta, fecha, filas, meta = {}, firmas = {} }) {
+export async function excelCargaFirmada({ ruta, fecha, filas, meta = {}, firmas = {}, retro = [] }) {
   const ExcelJS = await cargarExcelJS();
   const wb = new ExcelJS.Workbook();
   wb.creator = "SMART-TRACK";
@@ -323,7 +323,30 @@ export async function excelCargaFirmada({ ruta, fecha, filas, meta = {}, firmas 
   ws.getCell(f0 + 3, 1).font = { italic: true, size: 9, color: { argb: "FF595959" } };
   const sello = wb.addImage({ base64: selloPng(fechaLarga(fecha)), extension: "png" });
   ws.addImage(sello, { tl: { col: 10.2, row: f0 - 1 + 0.3 }, ext: { width: 120, height: 120 } });
-  ws.pageSetup.printArea = `A1:L${f0 + 4}`;
+  let fin = f0 + 4;
+  // ⚠ Retro: productos que trae y lleva varios días sin vender
+  if (retro.length) {
+    const r0 = f0 + 6;
+    ws.mergeCells(r0, 1, r0, 12);
+    const t = ws.getCell(r0, 1);
+    t.value = `⚠ RETRO AL VENDEDOR · productos que trae y llevan ${retro[0].minimo || 3} o más días sin venderse`;
+    t.font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
+    t.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFC55A11" } };
+    const enc2 = [[1, "Código"], [2, "Artículo"], [5, "Trae (pzs)"], [6, "Días sin venta"], [8, "Última venta"], [10, "Comentario del vendedor"]];
+    for (const [c, v] of enc2) { const x = ws.getCell(r0 + 1, c); x.value = v; x.font = { bold: true, size: 10 }; x.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFCE4D6" } }; }
+    ws.mergeCells(r0 + 1, 2, r0 + 1, 4); ws.mergeCells(r0 + 1, 6, r0 + 1, 7); ws.mergeCells(r0 + 1, 8, r0 + 1, 9); ws.mergeCells(r0 + 1, 10, r0 + 1, 12);
+    retro.forEach((x, i) => {
+      const rr = r0 + 2 + i;
+      ws.mergeCells(rr, 2, rr, 4); ws.mergeCells(rr, 6, rr, 7); ws.mergeCells(rr, 8, rr, 9); ws.mergeCells(rr, 10, rr, 12);
+      ws.getCell(rr, 1).value = x.codigo; ws.getCell(rr, 2).value = x.articulo; ws.getCell(rr, 5).value = x.actual;
+      ws.getCell(rr, 6).value = `${x.diasSin}${x.nuncaVendio ? "+" : ""}`; ws.getCell(rr, 8).value = x.ultimaVenta ? fechaLarga(x.ultimaVenta) : "sin venta en el periodo";
+      for (let c = 1; c <= 12; c++) ws.getCell(rr, c).border = borde;
+      [5, 6].forEach((c) => { ws.getCell(rr, c).alignment = { horizontal: "center" }; });
+      ws.getCell(rr, 6).font = { bold: true, color: { argb: "FFC55A11" } };
+    });
+    fin = r0 + 2 + retro.length;
+  }
+  ws.pageSetup.printArea = `A1:L${fin}`;
 
   bajar(await wb.xlsx.writeBuffer(), `CARGA_BASICA_OTC_${ruta}_${fecha}.xlsx`);
 }
