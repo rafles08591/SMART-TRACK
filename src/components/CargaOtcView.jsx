@@ -72,13 +72,42 @@ const caja = { padding: "14px 16px", borderRadius: 14, background: "#0f172a", bo
 // ✍️ Firma de una persona: muestra la que hay y deja capturar/cambiar
 // 📷 Convierte una FOTO de la firma (sobre papel) en un PNG limpio: recorta a la
 // firma, deja el fondo transparente y la tinta en negro. Así se ve bien en el Excel.
-async function fotoAFirma(file) {
+// Carga pdf.js (para cuando la firma viene en PDF)
+const PDFJS_FIRMA = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js";
+const PDFJS_WORKER_FIRMA = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+function cargarPdfJsFirma() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return new Promise((resolve, reject) => {
+    const sc = document.createElement("script"); sc.src = PDFJS_FIRMA;
+    sc.onload = () => { if (!window.pdfjsLib) return reject(new Error("No cargó el lector de PDF")); try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_FIRMA; } catch (e) {} resolve(window.pdfjsLib); };
+    sc.onerror = () => reject(new Error("No se pudo cargar el lector de PDF"));
+    document.head.appendChild(sc);
+  });
+}
+// Devuelve un canvas con la primera página del PDF o la imagen dibujada (fondo blanco)
+async function canvasDesdeArchivo(file) {
+  if (file.type === "application/pdf" || /\.pdf$/i.test(file.name || "")) {
+    const pdfjs = await cargarPdfJsFirma();
+    const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+    const page = await pdf.getPage(1);
+    const vp = page.getViewport({ scale: 2 });
+    const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    return c;
+  }
   const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("No se pudo leer la imagen")); i.src = URL.createObjectURL(file); });
-  const esc = Math.min(1, 1200 / img.width);
-  const w = Math.max(1, Math.round(img.width * esc)), h = Math.max(1, Math.round(img.height * esc));
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  c.getContext("2d").drawImage(img, 0, 0); URL.revokeObjectURL(img.src);
+  return c;
+}
+
+async function fotoAFirma(file) {
+  const src = await canvasDesdeArchivo(file);
+  const esc = Math.min(1, 1400 / src.width);
+  const w = Math.max(1, Math.round(src.width * esc)), h = Math.max(1, Math.round(src.height * esc));
   const c = document.createElement("canvas"); c.width = w; c.height = h;
-  const g = c.getContext("2d"); g.drawImage(img, 0, 0, w, h);
-  URL.revokeObjectURL(img.src);
+  const g = c.getContext("2d"); g.drawImage(src, 0, 0, w, h);
   const data = g.getImageData(0, 0, w, h); const d = data.data;
   let sum = 0; for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
   const avg = sum / (d.length / 4);
@@ -133,11 +162,11 @@ function TarjetaFirma({ titulo, clave, info, puede, onGuardada, nombreSugerido }
           {!dibujar ? (
             <div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <button className="btn" disabled={guardando} onClick={() => fotoRef.current?.click()}>{guardando ? "Procesando…" : "📷 Subir / tomar foto de la firma"}</button>
+                <button className="btn" disabled={guardando} onClick={() => fotoRef.current?.click()}>{guardando ? "Procesando…" : "📷 Subir foto o PDF de la firma"}</button>
                 <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => setAbierta(false)}>Cancelar</button>
               </div>
-              <input ref={fotoRef} type="file" accept="image/*" style={{ display: "none" }} onChange={subirFoto} />
-              <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Elige una foto de la firma desde el teléfono o tómala con la cámara (papel blanco). Se recorta sola. <button onClick={() => setDibujar(true)} style={{ background: "none", border: "none", color: "#60a5fa", cursor: "pointer", padding: 0, fontSize: 11.5, textDecoration: "underline" }}>o firma en pantalla</button></div>
+              <input ref={fotoRef} type="file" accept="image/*,application/pdf,.pdf" style={{ display: "none" }} onChange={subirFoto} />
+              <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Sube una foto o un PDF de la firma (sobre papel blanco), o tómala con la cámara. Se recorta sola. <button onClick={() => setDibujar(true)} style={{ background: "none", border: "none", color: "#60a5fa", cursor: "pointer", padding: 0, fontSize: 11.5, textDecoration: "underline" }}>o firma en pantalla</button></div>
             </div>
           ) : (
             <div>
