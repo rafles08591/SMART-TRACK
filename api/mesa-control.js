@@ -93,6 +93,7 @@ function filasVisitas(celdas) {
     estancia: n(col(f, 'tiempo_estancia')) ?? 0, traslado: n(col(f, 'tiempo_traslado')) ?? 0,
     tipoInicio: String(col(f, 'tipoinicio')).toUpperCase().trim(), tipoFin: String(col(f, 'tipofin')).toUpperCase().trim(),
     volumen: n(col(f, 'volumen')) ?? 0, estatus: String(col(f, 'estatus')).toUpperCase().trim(), potencial: String(col(f, 'potencial')).trim(),
+    descuento: Math.abs(n(col(f, 'descuento')) ?? 0) || Math.abs(n(col(f, 'porcentaje')) ?? 0),
   }));
 }
 
@@ -225,6 +226,28 @@ function movimientosVenta(celdas) {
     out.push({ hora: hhmm(f[1]), documento: doc, ticket: num, tipo: /credito/i.test(doc) ? 'credito' : 'contado', paquetes: n(f[5]) || 0 });
   }
   return out;
+}
+// 🎁 Documentos de producto LIBRE DE CARGO / PROMOCIÓN en los movimientos del depósito (no son venta normal)
+const RX_PROMO = /libre|sin cargo|s\/cargo|promo|bonif|regalo|obsequ|cortes[ií]a|muestra|degust|gratis/i;
+function movimientosPromo(celdas) {
+  const out = [];
+  for (const f of Array.isArray(celdas) ? celdas : []) {
+    if (!Array.isArray(f) || f.length < 6) continue;
+    const doc = String(f[3] || '').trim();
+    if (!doc || /^Venta (Contado|Credito)\b/i.test(doc) || !RX_PROMO.test(doc)) continue;
+    out.push({ hora: hhmm(f[1]), documento: doc, paquetes: n(f[5]) || 0 });
+  }
+  return out;
+}
+// A cada visita le pega los documentos de promoción / libre de cargo que caen dentro de su horario
+function marcarPromos(visitas, promos) {
+  if (!promos.length) return visitas;
+  return visitas.map((v) => {
+    const ini = minutos(v.inicio), fin = minutos(v.final);
+    if (ini == null || fin == null) return v;
+    const p = promos.filter((m) => minutos(m.hora) >= ini - 2 && minutos(m.hora) <= fin + 5);
+    return p.length ? { ...v, promo: p.map((m) => `${m.documento}${m.paquetes ? ` (${fmt(Math.abs(m.paquetes), 1)})` : ''}`) } : v;
+  });
 }
 const minutos = (h) => { const [a, b] = String(h || '').split(':').map(Number); return Number.isFinite(a) ? a * 60 + (b || 0) : null; };
 function emparejarTickets(fecha, ruta, visitas, movs) {
@@ -394,7 +417,15 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos, ito = 
   const fin = v.reduce((m, x) => (x.final && (!m || x.final > m) ? x.final : m), null);
   const sinVenta = [...clientesVis.values()].filter((x) => !v.some((y) => normCod(y.codigo) === normCod(x.codigo) && y.volumen > 0));
   const hallazgos = [];
-  if (menos3.length) hallazgos.push(`🔴 ${menos3.length} visitas de menos de 3 min: ${menos3.slice(0, 6).map((x) => `${x.cliente} (${x.estancia} min)`).join(', ')}${menos3.length > 6 ? '…' : ''}`);
+  // Visitas de menos de 3 min: lo más grave primero → con producto libre de cargo / promoción, luego con venta
+  const conPromo = (x) => (Array.isArray(x.promo) && x.promo.length > 0) || (Number(x.descuento) || 0) > 0;
+  const m3Promo = menos3.filter(conPromo);
+  const m3Venta = menos3.filter((x) => !conPromo(x) && x.volumen > 0);
+  const m3Solo = menos3.filter((x) => !conPromo(x) && !(x.volumen > 0));
+  const detPromo = (x) => (x.promo?.length ? x.promo.join(' + ') : `descuento ${fmt(x.descuento, 2)}`);
+  if (m3Promo.length) hallazgos.push(`🚨🚨 ${m3Promo.length} visita${m3Promo.length > 1 ? 's' : ''} de MENOS DE 3 MIN CON PRODUCTO LIBRE DE CARGO / PROMOCIÓN: ${m3Promo.slice(0, 6).map((x) => `${x.cliente} (${x.estancia} min · ${fmt(x.volumen)} vol · ${detPromo(x)})`).join(', ')}${m3Promo.length > 6 ? '…' : ''}`);
+  if (m3Venta.length) hallazgos.push(`🚨 ${m3Venta.length} visita${m3Venta.length > 1 ? 's' : ''} de MENOS DE 3 MIN CON VENTA: ${m3Venta.slice(0, 6).map((x) => `${x.cliente} (${x.estancia} min · ${fmt(x.volumen)} vol)`).join(', ')}${m3Venta.length > 6 ? '…' : ''}`);
+  if (m3Solo.length) hallazgos.push(`🔴 ${m3Solo.length} visitas de menos de 3 min sin venta: ${m3Solo.slice(0, 6).map((x) => `${x.cliente} (${x.estancia} min)`).join(', ')}${m3Solo.length > 6 ? '…' : ''}`);
   if (auto.length) hallazgos.push(`🔴 ${auto.length} inicios AUTOMÁTICOS${manual.length ? ` y ${manual.length} MANUALES` : ''}: ${auto.slice(0, 5).map((x) => x.cliente).join(', ')}${auto.length > 5 ? '…' : ''}`);
   else if (manual.length) hallazgos.push(`🟡 ${manual.length} inicios MANUALES: ${manual.slice(0, 5).map((x) => x.cliente).join(', ')}`);
   if (largas.length) hallazgos.push(`⏱️ Permanencias largas: ${largas.slice(0, 4).map((x) => `${x.cliente} ${x.estancia} min`).join(', ')}`);
@@ -442,7 +473,9 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos, ito = 
   };
   const corto3 = (l) => `${l.slice(0, 3).join(', ')}${l.length > 3 ? ` y ${l.length - 3} más` : ''}`;
   const hallazgosCortos = [];
-  if (menos3.length) hallazgosCortos.push(`${menos3.length} visitas de menos de 3 min (${corto3(menos3.map((x) => x.cliente))})`);
+  if (m3Promo.length) hallazgosCortos.push(`🚨🚨 *${m3Promo.length} visita${m3Promo.length > 1 ? 's' : ''} de menos de 3 min CON PRODUCTO LIBRE DE CARGO / PROMOCIÓN* (${corto3(m3Promo.map((x) => `${x.cliente} ${x.estancia} min`))})`);
+  if (m3Venta.length) hallazgosCortos.push(`🚨 *${m3Venta.length} visita${m3Venta.length > 1 ? 's' : ''} de menos de 3 min CON VENTA* (${corto3(m3Venta.map((x) => `${x.cliente} ${x.estancia} min`))})`);
+  if (m3Solo.length) hallazgosCortos.push(`${m3Solo.length} visitas de menos de 3 min sin venta (${corto3(m3Solo.map((x) => x.cliente))})`);
   if (auto.length) hallazgosCortos.push(`${auto.length} inicios automáticos (${corto3(auto.map((x) => x.cliente))})`);
   if (largas.length) hallazgosCortos.push(`permanencias largas: ${largas.slice(0, 2).map((x) => `${x.cliente} ${x.estancia} min`).join(', ')}`);
   if (sinVenta.length) hallazgosCortos.push(`${sinVenta.length} clientes visitados sin venta`);
@@ -455,7 +488,7 @@ function calificar(ruta, { visitas, pedidos, resumen, objetivo, vencidos, ito = 
   const metricas = { faltan_ito: nFaltan, objetivo_visitas: objVis || null, marcas_mal: marcasMal.map((m) => m.nombre), pedidos_mal: pedidos === null ? null : malos.length, pedidos_obs: conObs.map(txtPed),
     fuera_itinerario: fueraIt.length, fuera_geocerca: fueraGeo, otc_detalle: otcProd.slice(0, 15), ito_oficial: !!ito?.programadas,
     vencidos: venc.length, monto_vencido: montoVenc, otc: otc || 0, otc_objetivo: otcObj, sin_venta: sinVenta.length, hallazgos_cortos: hallazgosCortos,
-    visitas: clientesVis.size, efectivas, venta, objetivo: obj, pct_volumen: pctVol, menos3: menos3.length, automaticas: auto.length, manuales: manual.length, pedidos: ped.length, inicio, fin };
+    visitas: clientesVis.size, efectivas, venta, objetivo: obj, pct_volumen: pctVol, menos3: menos3.length, menos3_venta: m3Venta.length, menos3_promo: m3Promo.length, automaticas: auto.length, manuales: manual.length, pedidos: ped.length, inicio, fin };
   return { criterios, cumplidos, total: criterios.length, hallazgos, metricas };
 }
 
@@ -476,7 +509,7 @@ function textoComentarios(cal) {
   const m = cal.metricas;
   const no = new Set(cal.criterios.filter((x) => !x.ok).map((x) => x.clave));
   if (!no.size) {
-    const extra = `${m.menos3 ? ` Solo cuidar ${m.menos3} visitas de menos de 3 minutos.` : ''}${m.pedidos_obs?.length ? ` Pedidos con observación: ${m.pedidos_obs.slice(0, 3).join('; ')}.` : ''}`;
+    const extra = `${m.menos3_promo ? ` Ojo: ${m.menos3_promo} visitas de menos de 3 minutos con producto libre de cargo o promoción.` : ''}${m.menos3_venta ? ` ${m.menos3_venta} visitas de menos de 3 minutos con venta.` : ''}${m.menos3 && !m.menos3_promo && !m.menos3_venta ? ` Solo cuidar ${m.menos3} visitas de menos de 3 minutos.` : ''}${m.pedidos_obs?.length ? ` Pedidos con observación: ${m.pedidos_obs.slice(0, 3).join('; ')}.` : ''}`;
     return `Ruta cumple con todos los puntos de la mesa de control. Buen trabajo en campo.${extra}`;
   }
   const t = [];
@@ -492,7 +525,10 @@ function textoComentarios(cal) {
   const obs = [];
   if (m.fuera_itinerario) obs.push(`${m.fuera_itinerario} visitas fuera de itinerario`);
   if (m.fuera_geocerca) obs.push(`${m.fuera_geocerca} visitas fuera de geocerca`);
-  if (m.menos3) obs.push(`${m.menos3} visitas de menos de 3 minutos`);
+  if (m.menos3_promo) t.push(`Ojo: ${m.menos3_promo} visita${m.menos3_promo > 1 ? 's' : ''} de menos de 3 minutos con producto libre de cargo o promoción.`);
+  if (m.menos3_venta) t.push(`${m.menos3_venta} visita${m.menos3_venta > 1 ? 's' : ''} de menos de 3 minutos con venta.`);
+  const m3resto = (m.menos3 || 0) - (m.menos3_promo || 0) - (m.menos3_venta || 0);
+  if (m3resto > 0) obs.push(`${m3resto} visitas de menos de 3 minutos`);
   if (m.sin_venta) obs.push(`${m.sin_venta} clientes sin venta`);
   if (obs.length) t.push(`Se observan ${listaY(obs)}.`);
   t.push('Se da retro al vendedor.');
@@ -634,7 +670,7 @@ function mensajeRetro({ ruta, fecha, empleado, cal, paraVendedor, nombreVendedor
     if (od.length > 8) L.push(`• y ${od.length - 8} productos más`);
   } else if (m.otc_objetivo) L.push('', `🛍️ *OTC del día:* sin venta${m.otc ? ` registrada por producto ($${fmt(m.otc, 0)})` : ''}`);
   const h = cal.metricas?.hallazgos_cortos || [];
-  if (h.length) { L.push('', '📌 *Hallazgos*'); h.slice(0, 6).forEach((x) => L.push(`• ${x.charAt(0).toUpperCase()}${x.slice(1)}`)); }
+  if (h.length) { L.push('', '📌 *Hallazgos*'); h.slice(0, 8).forEach((x) => L.push(`• ${x.charAt(0).toUpperCase()}${x.slice(1)}`)); }
   L.push('');
   L.push(paraVendedor
     ? (no.length ? 'Mañana enfócate en lo que quedó en ❌. ¡Tú puedes! 💪' : '¡Excelente día, así se trabaja! 🏆')
@@ -800,7 +836,7 @@ export default async function handler(req) {
       const ito = body.ito ? itoPorRuta(body.ito) : null;
       const filas = [];
       for (const ruta of RUTAS) {
-        const vis = filasVisitas(body.visitas?.[ruta]);
+        const vis = marcarPromos(filasVisitas(body.visitas?.[ruta]), movimientosPromo(body.movimientos?.[ruta]));
         if (!body.visitas?.[ruta] && !ped[ruta]) continue;
         const fila = { fecha, ruta, visitas: vis, pedidos: body.pedidos ? (ped[ruta] || []) : null, actualizado_en: new Date().toISOString() };
         if (ito) fila.ito = ito[ruta] || null;
