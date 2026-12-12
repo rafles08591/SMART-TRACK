@@ -2293,7 +2293,7 @@ export default function App() {
     return { items, error: null };
   }
 
-  function handleCargasFile(e, diaObjetivo) {
+  function handleCargasFile(e, diaObjetivo, nombreExtra) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
@@ -2384,12 +2384,13 @@ export default function App() {
                 bloqueado: false,
                 items: itemsFinales,
                 enviosPorRuta: existente?.enviosPorRuta || {},
+                ...(nombreExtra ? { esExtra: true, etiqueta: nombreExtra } : {}),
               },
             },
           };
         });
         setCargasStatus(
-          `Carga guardada para el ${diaFinal}: ${resultado.items.length} artículos, hoja "${hojaUsada}".` +
+          `Carga guardada (${nombreExtra || diaFinal}): ${resultado.items.length} artículos, hoja "${hojaUsada}".` +
           (seConservaronPropuestas > 0 ? ` Se conservaron ${seConservaronPropuestas} valor(es) que los vendedores ya habían propuesto para este día.` : "") +
           " Actívala cuando corresponda."
         );
