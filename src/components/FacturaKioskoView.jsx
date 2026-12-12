@@ -22,7 +22,7 @@ const ESTADOS = ["Aguascalientes", "Baja California", "Baja California Sur", "Ca
   "Yucatán", "Zacatecas"];
 
 const vacio = () => ({ codigo_cliente: "", legal_name: "", tax_id: "", tax_system: "", use_cfdi: "G03", payment_form: "01", email: "", phone: "",
-  whatsapp: "", street: "", exterior: "", interior: "", neighborhood: "", zip: "", city: "", municipality: "", state: "Jalisco", automatica: false, notas: "" });
+  whatsapp: "3329670459", street: "", exterior: "", interior: "", neighborhood: "", zip: "", city: "", municipality: "", state: "Jalisco", automatica: false, notas: "" });
 const $ = (n) => `$${(Number(n) || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const lbl = { display: "block", fontSize: 11.5, color: "#9AA7BD", marginBottom: 4 };
 const inp = { width: "100%", boxSizing: "border-box" };
