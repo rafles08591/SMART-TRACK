@@ -55,6 +55,7 @@
 
         <!-- 📍 Geocerca del CLO -->
         <receiver android:name=".GeoReceiver" android:exported="false" />
+        <receiver android:name=".UbicacionReceiver" android:exported="false" />
         <receiver android:name=".ArranqueReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
