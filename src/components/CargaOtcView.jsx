@@ -70,13 +70,51 @@ function leerExcelBase(wb) {
 const caja = { padding: "14px 16px", borderRadius: 14, background: "#0f172a", border: "1px solid #1E2A42", marginBottom: 12 };
 
 // ✍️ Firma de una persona: muestra la que hay y deja capturar/cambiar
+// 📷 Convierte una FOTO de la firma (sobre papel) en un PNG limpio: recorta a la
+// firma, deja el fondo transparente y la tinta en negro. Así se ve bien en el Excel.
+async function fotoAFirma(file) {
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("No se pudo leer la imagen")); i.src = URL.createObjectURL(file); });
+  const esc = Math.min(1, 1200 / img.width);
+  const w = Math.max(1, Math.round(img.width * esc)), h = Math.max(1, Math.round(img.height * esc));
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d"); g.drawImage(img, 0, 0, w, h);
+  URL.revokeObjectURL(img.src);
+  const data = g.getImageData(0, 0, w, h); const d = data.data;
+  let sum = 0; for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  const avg = sum / (d.length / 4);
+  const umbral = Math.min(170, avg * 0.72); // la tinta es más oscura que el papel
+  let x0 = w, y0 = h, x1 = 0, y1 = 0, hay = false;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4; const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    if (lum < umbral) { d[i] = d[i + 1] = d[i + 2] = 11; d[i + 3] = 255; hay = true; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    else d[i + 3] = 0;
+  }
+  if (!hay) throw new Error("No se detectó la firma. Usa una foto clara de la firma sobre papel blanco.");
+  g.putImageData(data, 0, 0);
+  const pad = 14; x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w, x1 + pad); y1 = Math.min(h, y1 + pad);
+  const cw = x1 - x0, ch = y1 - y0; const s = Math.min(1, 600 / cw, 240 / ch);
+  const o = document.createElement("canvas"); o.width = Math.max(1, Math.round(cw * s)); o.height = Math.max(1, Math.round(ch * s));
+  o.getContext("2d").drawImage(c, x0, y0, cw, ch, 0, 0, o.width, o.height);
+  return o.toDataURL("image/png");
+}
+
 function TarjetaFirma({ titulo, clave, info, puede, onGuardada, nombreSugerido }) {
   const [img, setImg] = useState(null);
   const [abierta, setAbierta] = useState(false);
   const [nombre, setNombre] = useState(info?.nombre || nombreSugerido || "");
   const [guardando, setGuardando] = useState(false);
   const [err, setErr] = useState("");
+  const [dibujar, setDibujar] = useState(false); // false = subir foto (por defecto), true = firmar en pantalla
+  const fotoRef = useRef(null);
   useEffect(() => { let vivo = true; if (info?.en) leerFirma(clave, info.en).then((d) => vivo && setImg(d)); else setImg(null); return () => { vivo = false; }; }, [clave, info?.en]);
+  async function subirFoto(e) {
+    const file = e.target.files?.[0]; e.target.value = "";
+    if (!file) return;
+    if (!nombre.trim()) { setErr("Escribe primero el nombre de quien firma."); return; }
+    setGuardando(true); setErr("");
+    try { await guardar(await fotoAFirma(file)); }
+    catch (ex) { setErr(ex?.message || String(ex)); setGuardando(false); }
+  }
   const guardar = async (dataUrl) => {
     if (!nombre.trim()) { setErr("Escribe el nombre de quien firma."); return; }
     setGuardando(true); setErr("");
@@ -92,7 +130,21 @@ function TarjetaFirma({ titulo, clave, info, puede, onGuardada, nombreSugerido }
       {abierta && (
         <div style={{ marginTop: 10 }}>
           <input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Nombre completo" style={{ width: "100%", maxWidth: 520, padding: "8px 10px", borderRadius: 8, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0", marginBottom: 8 }} />
-          <FirmaPad onGuardar={guardar} onCancelar={() => setAbierta(false)} guardando={guardando} />
+          {!dibujar ? (
+            <div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <button className="btn" disabled={guardando} onClick={() => fotoRef.current?.click()}>{guardando ? "Procesando…" : "📷 Subir foto de la firma"}</button>
+                <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => setAbierta(false)}>Cancelar</button>
+              </div>
+              <input ref={fotoRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={subirFoto} />
+              <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Toma o sube una foto de la firma sobre papel blanco. Se recorta sola. <button onClick={() => setDibujar(true)} style={{ background: "none", border: "none", color: "#60a5fa", cursor: "pointer", padding: 0, fontSize: 11.5, textDecoration: "underline" }}>o firma en pantalla</button></div>
+            </div>
+          ) : (
+            <div>
+              <FirmaPad onGuardar={guardar} onCancelar={() => { setDibujar(false); }} guardando={guardando} />
+              <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}><button onClick={() => setDibujar(false)} style={{ background: "none", border: "none", color: "#60a5fa", cursor: "pointer", padding: 0, fontSize: 11.5, textDecoration: "underline" }}>← mejor subir una foto</button></div>
+            </div>
+          )}
         </div>
       )}
       {err && <div style={{ color: "#FF6B6B", fontSize: 12, marginTop: 6 }}>❌ {err}</div>}
