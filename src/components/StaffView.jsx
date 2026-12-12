@@ -41,7 +41,7 @@ import FacturasView from "./FacturasView";
 import FacturasAdminView from "./FacturasAdminView";
 import FacturaKioskoView from "./FacturaKioskoView";
 import CargaOtcView from "./CargaOtcView";
-import GpsRutasView, { rutasGpsPara, idGpsDe } from "./GpsRutasView";
+import GpsRutasView, { rutasGpsPara, idGpsDe, activarRastreoSupervisor } from "./GpsRutasView";
 import { useRastreoWeb } from "../rastreoWeb";
 import NominaView from "./NominaView";
 import SinVisitaView from "./SinVisitaView";
@@ -199,8 +199,9 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
   const esSupervisor2 = puesto === "supervisor2";
   const esSupervisor1 = puesto === "supervisor";
   // 🛰️ GPS RUTAS: a Supervisor 1 y 2 solo les sale si el Gerente se los activó (en el mismo módulo)
-  // 🛰️ El celular de Supervisor 1 / 2 también aparece en GPS RUTAS (con la app abierta, cada 5 min)
+  // 🛰️ El celular de Supervisor 1 / 2 se rastrea en automático, sin que tengan que hacer nada
   useRastreoWeb(idGpsDe(puesto));
+  useEffect(() => { if (idGpsDe(puesto)) activarRastreoSupervisor({ quien: revisorNombre, puesto }).catch(() => {}); }, [puesto]);
   const ajustarTabsGps = (lista) => {
     if (!(esSupervisor1 || esSupervisor2)) return lista;
     const sin = lista.filter((t) => t.key !== "gps_rutas");

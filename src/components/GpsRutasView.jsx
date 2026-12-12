@@ -25,14 +25,13 @@ export function rutasGpsPara(data, puesto) {
 
 // 🛰️ Rastreo del celular del SUPERVISOR (app abierta cada 5 min; con el APK v1.16 también con la app cerrada)
 export function idGpsDe(puesto) { return puesto === "supervisor" ? "SUP1" : puesto === "supervisor2" ? "SUP2" : null; }
+// 🛰️ Rastreo silencioso del celular del supervisor: en el APK arranca el rastreo en segundo plano usando el
+// permiso de ubicación que ya tiene la app. No muestra nada ni pide confirmación.
 export async function activarRastreoSupervisor({ quien, puesto }) {
   const N = appNativa();
-  if (!N) return "✅ Con la app abierta se manda tu ubicación cada 5 min (instala la app de Android para que funcione cerrada).";
-  await activarPush({ quien, puesto });
-  await pedirPermisoNativo("ubicacion");
-  await pedirPermisoNativo("ubicacionSiempre");
-  const r = await configurarGpsNativo();
-  return r?.ok ? "✅ Rastreo activo en este celular, aunque cierres la app." : `⚠️ Falta: ${r?.motivo || "permiso de ubicación todo el tiempo"}`;
+  if (!N) return; // web: useRastreoWeb ya manda la ubicación con la app abierta
+  try { await activarPush({ quien, puesto }); } catch (e) {}
+  try { await configurarGpsNativo(); } catch (e) {}
 }
 
 let leafletPromesa = null;
@@ -67,8 +66,6 @@ export default function GpsRutasView({ data, persistFresco, puesto, quien = "" }
   const [sel, setSel] = useState(null);
   const [recorrido, setRecorrido] = useState([]);
   const [verConfig, setVerConfig] = useState(false);
-  const [msgRastreo, setMsgRastreo] = useState("");
-  const miId = idGpsDe(puesto);
   const [, setTick] = useState(0);
   const cajaMapa = useRef(null);
   const mapa = useRef(null);
@@ -217,13 +214,6 @@ export default function GpsRutasView({ data, persistFresco, puesto, quien = "" }
         </div>
       )}
 
-      {miId && (
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 12px", borderRadius: 12, background: "#0f172a", border: `1px solid ${COLORES[miId]}55`, marginBottom: 10, fontSize: 13 }}>
-          <span>👔 Tu celular aparece en el mapa como <b style={{ color: COLORES[miId] }}>{etiqueta(miId)}</b>.</span>
-          <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={async () => { setMsgRastreo("Activando…"); try { setMsgRastreo(await activarRastreoSupervisor({ quien, puesto })); } catch (e) { setMsgRastreo("❌ " + e.message); } }}>📍 Activar rastreo en este celular</button>
-          {msgRastreo && <span style={{ color: msgRastreo.startsWith("✅") ? "#86efac" : "#fcd34d" }}>{msgRastreo}</span>}
-        </div>
-      )}
       {error && <div style={{ color: "#FF6B6B", fontSize: 13, marginBottom: 10 }}>❌ {error}</div>}
 
       <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 6, marginBottom: 10 }}>
@@ -246,7 +236,7 @@ export default function GpsRutasView({ data, persistFresco, puesto, quien = "" }
           <b style={{ color: COLORES[sel] }}>{etiqueta(sel)}</b>
           {nombres[sel]?.vendedor && <span>{nombres[sel].vendedor}</span>}
           <span>Recorrido de hoy: {recorrido.length} puntos{recorrido.length > 1 ? ` · ~${kmRecorrido.toFixed(1)} km · desde ${horaTxt(recorrido[0].en)}` : ""}</span>
-          {!ubic[sel] && <span style={{ color: "#f59e0b" }}>{ETIQUETA[sel] ? `${etiqueta(sel)} todavía no manda ubicación: debe entrar a GPS RUTAS en su celular y tocar "Activar rastreo".` : "Esta ruta todavía no manda ubicación: el vendedor debe abrir la app con la ubicación activada."}</span>}
+          {!ubic[sel] && <span style={{ color: "#f59e0b" }}>{etiqueta(sel)} todavía no manda ubicación.</span>}
           <button className="btn-ghost" style={{ fontSize: 12, marginLeft: "auto" }} onClick={() => setSel(null)}>Quitar recorrido</button>
         </div>
       )}
