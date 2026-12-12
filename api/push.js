@@ -372,14 +372,16 @@ export default async function handler(req, res) {
       // App de Android (con su token de avisos, aunque esté cerrada) o la app web abierta (con sesión + ruta)
       const token = String(body.token || '');
       if (token.length >= 20) {
-        const [sub] = await sb(`push_suscripciones?endpoint=eq.${encodeURIComponent(`fcm:${token}`)}&select=ruta`);
-        if (!sub?.ruta) return res.json({ ok: false, motivo: 'celular sin ruta registrada' });
-        return res.json(await guardarUbicacion(String(sub.ruta).toUpperCase(), body, 'app'));
+        const [sub] = await sb(`push_suscripciones?endpoint=eq.${encodeURIComponent(`fcm:${token}`)}&select=ruta,puesto`);
+        // Vendedor → su ruta · Supervisor 1 / 2 → SUP1 / SUP2 (celular de staff con la alarma de CLO activada)
+        const quien = sub?.ruta ? String(sub.ruta).toUpperCase() : sub?.puesto === 'supervisor' ? 'SUP1' : sub?.puesto === 'supervisor2' ? 'SUP2' : null;
+        if (!quien) return res.json({ ok: false, motivo: 'celular sin ruta ni supervisor registrado' });
+        return res.json(await guardarUbicacion(quien, body, 'app'));
       }
       const u = await usuario(req);
       const ruta = String(body.ruta || '').toUpperCase();
       if (!u) return res.status(401).json({ error: 'Inicia sesión' });
-      if (!/^J\d{3}$/.test(ruta)) return res.status(400).json({ error: 'ruta inválida' });
+      if (!/^(J\d{3}|SUP[12])$/.test(ruta)) return res.status(400).json({ error: 'ruta inválida' });
       return res.json(await guardarUbicacion(ruta, body, 'web'));
     }
     if (accion === 'almacen_inicio') {
