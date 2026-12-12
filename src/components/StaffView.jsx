@@ -41,7 +41,8 @@ import FacturasView from "./FacturasView";
 import FacturasAdminView from "./FacturasAdminView";
 import FacturaKioskoView from "./FacturaKioskoView";
 import CargaOtcView from "./CargaOtcView";
-import GpsRutasView, { rutasGpsPara } from "./GpsRutasView";
+import GpsRutasView, { rutasGpsPara, idGpsDe } from "./GpsRutasView";
+import { useRastreoWeb } from "../rastreoWeb";
 import NominaView from "./NominaView";
 import SinVisitaView from "./SinVisitaView";
 import SinVisitaPwstView from "./SinVisitaPwstView";
@@ -198,6 +199,8 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
   const esSupervisor2 = puesto === "supervisor2";
   const esSupervisor1 = puesto === "supervisor";
   // 🛰️ GPS RUTAS: a Supervisor 1 y 2 solo les sale si el Gerente se los activó (en el mismo módulo)
+  // 🛰️ El celular de Supervisor 1 / 2 también aparece en GPS RUTAS (con la app abierta, cada 5 min)
+  useRastreoWeb(idGpsDe(puesto));
   const ajustarTabsGps = (lista) => {
     if (!(esSupervisor1 || esSupervisor2)) return lista;
     const sin = lista.filter((t) => t.key !== "gps_rutas");
@@ -819,7 +822,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
               </a>
             </div>
           ) : objTab === "gps_rutas" ? (
-            <GpsRutasView data={data} persistFresco={persistFresco} puesto={esUsuarioApp ? "usuario" : puesto} />
+            <GpsRutasView data={data} persistFresco={persistFresco} puesto={esUsuarioApp ? "usuario" : puesto} quien={revisorNombre} />
           ) : objTab === "carga_otc" ? (
             <AlmacenView
               data={data}

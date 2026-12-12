@@ -5,18 +5,34 @@
 // Config: data.gpsConfig = { supervisor: { activo, rutas: [] }, supervisor2: { activo, rutas: [] } }
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabaseClient";
+import { appNativa, activarPush, pedirPermisoNativo, configurarGpsNativo } from "../push";
 
 export const RUTAS_GPS = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
+const SUPS_GPS = ["SUP1", "SUP2"]; // celulares de Supervisor 1 y Supervisor 2
+const ETIQUETA = { SUP1: "Supervisor 1", SUP2: "Supervisor 2" };
+const etiqueta = (r) => ETIQUETA[r] || r;
 const CLO = [20.638263, -105.225495];
-const COLORES = { J201: "#f59e0b", J202: "#38bdf8", J203: "#a78bfa", J204: "#f472b6", J205: "#34d399", J206: "#fb923c", J207: "#60a5fa" };
+const COLORES = { J201: "#f59e0b", J202: "#38bdf8", J203: "#a78bfa", J204: "#f472b6", J205: "#34d399", J206: "#fb923c", J207: "#60a5fa", SUP1: "#ef4444", SUP2: "#e879f9" };
 const SUPERVISORES = [["supervisor", "Supervisor 1"], ["supervisor2", "Supervisor 2"]];
 
 // ¿Qué rutas ve este usuario? (null = no tiene acceso)
 export function rutasGpsPara(data, puesto) {
-  if (puesto === "gerente") return RUTAS_GPS;
+  if (puesto === "gerente") return [...RUTAS_GPS, ...SUPS_GPS];
   const c = data?.gpsConfig?.[puesto];
-  if (puesto === "supervisor" || puesto === "supervisor2") return c?.activo ? (c.rutas?.length ? c.rutas : RUTAS_GPS) : null;
-  return RUTAS_GPS; // usuarios con el permiso GPS RUTAS dado en Permisos
+  if (puesto === "supervisor" || puesto === "supervisor2") return c?.activo ? [...(c.rutas?.length ? c.rutas : RUTAS_GPS), puesto === "supervisor" ? "SUP1" : "SUP2"] : null;
+  return [...RUTAS_GPS, ...SUPS_GPS]; // usuarios con el permiso GPS RUTAS dado en Permisos
+}
+
+// 🛰️ Rastreo del celular del SUPERVISOR (app abierta cada 5 min; con el APK v1.16 también con la app cerrada)
+export function idGpsDe(puesto) { return puesto === "supervisor" ? "SUP1" : puesto === "supervisor2" ? "SUP2" : null; }
+export async function activarRastreoSupervisor({ quien, puesto }) {
+  const N = appNativa();
+  if (!N) return "✅ Con la app abierta se manda tu ubicación cada 5 min (instala la app de Android para que funcione cerrada).";
+  await activarPush({ quien, puesto });
+  await pedirPermisoNativo("ubicacion");
+  await pedirPermisoNativo("ubicacionSiempre");
+  const r = await configurarGpsNativo();
+  return r?.ok ? "✅ Rastreo activo en este celular, aunque cierres la app." : `⚠️ Falta: ${r?.motivo || "permiso de ubicación todo el tiempo"}`;
 }
 
 let leafletPromesa = null;
@@ -42,7 +58,7 @@ const estadoDe = (m) => (m <= 15 ? { t: "En línea", c: "#22c55e" } : m <= 60 ? 
 const horaTxt = (iso) => new Date(iso).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" });
 const inicioHoy = () => { const f = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" }); return new Date(`${f}T00:00:00-06:00`).toISOString(); };
 
-export default function GpsRutasView({ data, persistFresco, puesto }) {
+export default function GpsRutasView({ data, persistFresco, puesto, quien = "" }) {
   const esGerente = puesto === "gerente";
   const misRutas = rutasGpsPara(data, puesto) || [];
   const nombres = data?.almacen?.cargaOtc?.meta || {};
@@ -51,6 +67,8 @@ export default function GpsRutasView({ data, persistFresco, puesto }) {
   const [sel, setSel] = useState(null);
   const [recorrido, setRecorrido] = useState([]);
   const [verConfig, setVerConfig] = useState(false);
+  const [msgRastreo, setMsgRastreo] = useState("");
+  const miId = idGpsDe(puesto);
   const [, setTick] = useState(0);
   const cajaMapa = useRef(null);
   const mapa = useRef(null);
@@ -107,10 +125,10 @@ export default function GpsRutasView({ data, persistFresco, puesto }) {
       const min = minutosDesde(u.en), est = estadoDe(min);
       const color = min > 60 ? "#64748b" : COLORES[ruta] || "#22c55e";
       const html = `<div style="display:flex;flex-direction:column;align-items:center;transform:translateY(-6px)">
-        <div style="background:${color};color:#0b1220;border:2px solid #fff;border-radius:10px;padding:2px 7px;font:900 12px sans-serif;box-shadow:0 2px 6px #0008;white-space:nowrap">${ruta}${sel === ruta ? " ●" : ""}</div>
+        <div style="background:${color};color:#0b1220;border:2px solid #fff;border-radius:10px;padding:2px 7px;font:900 12px sans-serif;box-shadow:0 2px 6px #0008;white-space:nowrap">${ETIQUETA[ruta] ? (ruta === "SUP1" ? "👔 Sup 1" : "👔 Sup 2") : ruta}${sel === ruta ? " ●" : ""}</div>
         <div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:8px solid ${color}"></div></div>`;
       const icon = L.divIcon({ className: "", html, iconAnchor: [24, 30] });
-      const popup = `<b>${ruta}</b>${nombres[ruta]?.vendedor ? ` · ${nombres[ruta].vendedor}` : ""}<br>${est.t} · ${haceTxt(min)} (${horaTxt(u.en)})${u.velocidad != null ? `<br>Velocidad: ${u.velocidad} km/h` : ""}${u.bateria != null ? `<br>Batería: ${u.bateria}%` : ""}${u.precision != null ? `<br>Precisión: ±${u.precision} m` : ""}<br><a href="https://www.google.com/maps?q=${u.lat},${u.lng}" target="_blank" rel="noopener">Abrir en Google Maps</a>`;
+      const popup = `<b>${etiqueta(ruta)}</b>${nombres[ruta]?.vendedor ? ` · ${nombres[ruta].vendedor}` : ""}<br>${est.t} · ${haceTxt(min)} (${horaTxt(u.en)})${u.velocidad != null ? `<br>Velocidad: ${u.velocidad} km/h` : ""}${u.bateria != null ? `<br>Batería: ${u.bateria}%` : ""}${u.precision != null ? `<br>Precisión: ±${u.precision} m` : ""}<br><a href="https://www.google.com/maps?q=${u.lat},${u.lng}" target="_blank" rel="noopener">Abrir en Google Maps</a>`;
       const prev = capas.current.marcas[ruta];
       if (prev) { prev.setLatLng([u.lat, u.lng]); prev.setIcon(icon); prev.setPopupContent(popup); }
       else {
@@ -199,6 +217,13 @@ export default function GpsRutasView({ data, persistFresco, puesto }) {
         </div>
       )}
 
+      {miId && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 12px", borderRadius: 12, background: "#0f172a", border: `1px solid ${COLORES[miId]}55`, marginBottom: 10, fontSize: 13 }}>
+          <span>👔 Tu celular aparece en el mapa como <b style={{ color: COLORES[miId] }}>{etiqueta(miId)}</b>.</span>
+          <button className="btn-ghost" style={{ fontSize: 12.5 }} onClick={async () => { setMsgRastreo("Activando…"); try { setMsgRastreo(await activarRastreoSupervisor({ quien, puesto })); } catch (e) { setMsgRastreo("❌ " + e.message); } }}>📍 Activar rastreo en este celular</button>
+          {msgRastreo && <span style={{ color: msgRastreo.startsWith("✅") ? "#86efac" : "#fcd34d" }}>{msgRastreo}</span>}
+        </div>
+      )}
       {error && <div style={{ color: "#FF6B6B", fontSize: 13, marginBottom: 10 }}>❌ {error}</div>}
 
       <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 6, marginBottom: 10 }}>
@@ -207,7 +232,7 @@ export default function GpsRutasView({ data, persistFresco, puesto }) {
           const act = sel === ruta;
           return (
             <button key={ruta} onClick={() => (u ? centrar(ruta) : setSel(ruta))} style={{ flex: "0 0 auto", minWidth: 92, textAlign: "left", padding: "8px 10px", borderRadius: 12, cursor: "pointer", background: act ? `${COLORES[ruta]}33` : "#141b2c", border: `1px solid ${act ? COLORES[ruta] : "#1E2A42"}`, color: "#E8EDF5" }}>
-              <div style={{ fontWeight: 900, display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 9, height: 9, borderRadius: 9, background: est ? est.c : "#334155" }} />{ruta}</div>
+              <div style={{ fontWeight: 900, display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 9, height: 9, borderRadius: 9, background: est ? est.c : "#334155" }} />{ETIQUETA[ruta] ? (ruta === "SUP1" ? "👔 Sup 1" : "👔 Sup 2") : ruta}</div>
               <div style={{ fontSize: 10.5, color: "#94a3b8", whiteSpace: "nowrap" }}>{u ? haceTxt(min) : "sin datos"}{u?.bateria != null ? ` · 🔋${u.bateria}%` : ""}</div>
             </button>
           );
@@ -218,10 +243,10 @@ export default function GpsRutasView({ data, persistFresco, puesto }) {
 
       {sel && (
         <div style={{ marginTop: 10, fontSize: 13, color: "#cbd5e1", display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-          <b style={{ color: COLORES[sel] }}>{sel}</b>
+          <b style={{ color: COLORES[sel] }}>{etiqueta(sel)}</b>
           {nombres[sel]?.vendedor && <span>{nombres[sel].vendedor}</span>}
           <span>Recorrido de hoy: {recorrido.length} puntos{recorrido.length > 1 ? ` · ~${kmRecorrido.toFixed(1)} km · desde ${horaTxt(recorrido[0].en)}` : ""}</span>
-          {!ubic[sel] && <span style={{ color: "#f59e0b" }}>Esta ruta todavía no manda ubicación: el vendedor debe abrir la app con la ubicación activada.</span>}
+          {!ubic[sel] && <span style={{ color: "#f59e0b" }}>{ETIQUETA[sel] ? `${etiqueta(sel)} todavía no manda ubicación: debe entrar a GPS RUTAS en su celular y tocar "Activar rastreo".` : "Esta ruta todavía no manda ubicación: el vendedor debe abrir la app con la ubicación activada."}</span>}
           <button className="btn-ghost" style={{ fontSize: 12, marginLeft: "auto" }} onClick={() => setSel(null)}>Quitar recorrido</button>
         </div>
       )}
