@@ -119,6 +119,7 @@ const META = {
   rutas:             { icon: "map",      color: "#2dd4bf", fam: "📋 Operación" },
   tepic:             { icon: "pin",      color: "#60a5fa", fam: "📋 Operación" },
   tiempos:           { icon: "clock",    color: "#7dd3fc", fam: "📋 Operación" },
+  gps_rutas:         { icon: "map",      color: "#34d399", fam: "📋 Operación" },
   actividad:         { icon: "checklist",color: "#a3e635", fam: "📋 Operación" },
   actividades_dia:   { icon: "checklist",color: "#4ade80", fam: "📋 Operación" },
   actividades_semana:{ icon: "checklist",color: "#38bdf8", fam: "📋 Operación" },

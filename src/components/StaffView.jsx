@@ -41,6 +41,7 @@ import FacturasView from "./FacturasView";
 import FacturasAdminView from "./FacturasAdminView";
 import FacturaKioskoView from "./FacturaKioskoView";
 import CargaOtcView from "./CargaOtcView";
+import GpsRutasView, { rutasGpsPara } from "./GpsRutasView";
 import NominaView from "./NominaView";
 import SinVisitaView from "./SinVisitaView";
 import SinVisitaPwstView from "./SinVisitaPwstView";
@@ -196,6 +197,13 @@ function TablaPorVendedorObjetivo({ porVendedor, objTab, objUnit, marcas, marcas
 export default function StaffView({ data, persist, persistFresco, persistCargas, persistRevisionUnidad, persistConfigUnidades, stats, puesto, staffUsername, onFile, fileInputRef, onDownloadTemplate, status, onObjetivosFile, objFileInputRef, onDownloadObjetivosTemplate, objStatus, onObjetivoVisitasFile, objetivoVisitasFileInputRef, onDownloadObjetivoVisitasTemplate, objetivoVisitasStatus, onObjetivoVisitasTexto, onAvanceDiaFile, avanceDiaFileInputRef, avanceDiaStatus, onAvanceDiaTexto, onOtcDiaFile, otcDiaFileInputRef, otcDiaStatus, onOtcDiaTexto, onPedidosDiaFile, pedidosDiaFileInputRef, pedidosDiaStatus, onPedidosDiaTexto, onVentasPeriodoFile, ventasPeriodoFileInputRef, ventasPeriodoStatus, onVentasPeriodoTexto, onBorrarTodoVentasPeriodo, onMesaControlFile, mesaControlFileInputRef, mesaControlStatus, onMesaControlTexto, onOtcSemanalTexto, onVisitasNurTexto, visitasNurStatus, onCargasFile, cargasFileInputRef, cargasStatus, onDescargarCargas, bloqueoPendienteCargas, onReintentarBloqueoCargas, onActivarCarga, onEliminarCarga, onRegistrarEvento, onRefresh, refrescando, onLogout, asignarFoliosTickets, ventasPeriodo }) {
   const esSupervisor2 = puesto === "supervisor2";
   const esSupervisor1 = puesto === "supervisor";
+  // 🛰️ GPS RUTAS: a Supervisor 1 y 2 solo les sale si el Gerente se los activó (en el mismo módulo)
+  const ajustarTabsGps = (lista) => {
+    if (!(esSupervisor1 || esSupervisor2)) return lista;
+    const sin = lista.filter((t) => t.key !== "gps_rutas");
+    const tabGps = OBJETIVO_TABS.find((t) => t.key === "gps_rutas");
+    return rutasGpsPara(data, puesto) && tabGps ? [...sin, tabGps] : sin;
+  };
   const esSuplente1 = puesto === "suplente1";
   const esUsuarioApp = !!puesto && !PUESTOS_FIJOS.includes(puesto);
 
@@ -511,7 +519,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
             <NeonObjetivoTabs
               tab={objTab}
               setTab={(k) => { setObjTab(k); setPantallaAbierta(true); }}
-              tabs={
+              tabs={ajustarTabsGps(
                 esUsuarioApp
                   ? OBJETIVO_TABS.filter((t) => t.key !== "usuarios" && (data.permisosPersonalizados?.[staffUsername] || (puesto === "almacen" ? ["almacen", "carga_otc"] : [])).includes(t.key))
                   : (esSuplente1 || esSuplente2)
@@ -523,7 +531,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
                   : esSupervisor1
                   ? OBJETIVO_TABS.filter((t) => t.key !== "actividades_semana" && t.key !== "actividades_mes" && t.key !== "cotizador" && t.key !== "creditos" && t.key !== "tepic" && t.key !== "actividad" && t.key !== "km" && t.key !== "alta_cliente" && t.key !== "reset_pin" && t.key !== "permisos" && t.key !== "promociones_coach" && t.key !== "whatsapp_bot" && t.key !== "usuarios")
                   : OBJETIVO_TABS.filter((t) => (t.key !== "km" || puesto === "gerente") && t.key !== "alta_cliente")
-              }
+              )}
               estadoTabs={estadoTabsActividades}
               conteos={{ pedidos_otc: pedidosOtcNuevos, cartera_vencida: (puesto === "supervisor" || puesto === "gerente") ? conteoCarteraVencida : 0 }}
               usuarioFavoritos={staffUsername || puesto}
@@ -810,6 +818,8 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
                 Abrir cotizador
               </a>
             </div>
+          ) : objTab === "gps_rutas" ? (
+            <GpsRutasView data={data} persistFresco={persistFresco} puesto={esUsuarioApp ? "usuario" : puesto} />
           ) : objTab === "carga_otc" ? (
             <AlmacenView
               data={data}

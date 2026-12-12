@@ -21,6 +21,7 @@ import RelojClo from "./RelojClo";
 import AvisosVendedor from "./AvisosVendedor";
 import RobotinaMotiva from "./RobotinaMotiva";
 import CargaOtcView from "./CargaOtcView";
+import { useRastreoWeb } from "../rastreoWeb";
 import MesaControlView from "./MesaControlView";
 import CuponeraView from "./CuponeraView";
 import RallyOtcView from "./RallyOtcView";
@@ -97,6 +98,8 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
   // pedidos OTC sin surtir de esta ruta: el botón se pone verde y destella
   const { nuevos: pedidosOtcNuevos } = usePedidosOtcNuevos(vendedor ? vendedor.name.replace("RUTA ", "").trim() : null);
 
+  // 🛰️ GPS RUTAS: con la app abierta se manda la ubicación de la ruta cada 5 min
+  useRastreoWeb(vendedor?.name ? vendedor.name.replace("RUTA ", "").trim() : null);
   if (!vendedor) return (
     <div style={{ padding: 24 }}>
       <div style={{ marginBottom: 10 }}>No se encontró tu ruta en la lista de vendedores activos.</div>
@@ -191,7 +194,7 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
               ? OBJETIVO_TABS.filter((t) => t.key === "carga_otc" || data.permisosPersonalizados[vendedor.name].includes(t.key))
               : OBJETIVO_TABS.filter((t) => {
                   if (t.key === "km") return RUTAS_CON_KM.includes(vendedor.name);
-                  return !["tiempos", "rutas", "actividades_dia", "actividades_semana", "actividades_mes", "cotizador", "pwst", "tepic", "actividad", "creditos", "altas_cliente"].includes(t.key);
+                  return !["gps_rutas", "tiempos", "rutas", "actividades_dia", "actividades_semana", "actividades_mes", "cotizador", "pwst", "tepic", "actividad", "creditos", "altas_cliente"].includes(t.key);
                 })
           }
           estadoTabs={{
