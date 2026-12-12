@@ -55,6 +55,7 @@ public final class GeoClo {
             GeofencingClient cli = LocationServices.getGeofencingClient(c);
             cli.removeGeofences(intento(c));
             cli.addGeofences(req, intento(c));
+            RastreoGps.iniciar(c); // 🛰️ también arranca el rastreo para el mapa GPS RUTAS
             return null;
         } catch (Exception e) {
             return "error: " + e.getMessage();
