@@ -2,7 +2,8 @@
 // 🧾 Factura en el kiosko de J&MARJUS desde SMART-TRACK.
 // Los clientes que siempre piden factura se guardan UNA vez (clientes_factura); luego solo se escribe
 // número de cliente + ticket, se revisa la vista previa y se genera. El PDF/XML se descarga o se envía por correo/WhatsApp.
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { leerCsf } from "../leerCsf";
 import { supabase } from "../supabaseClient";
 
 const REGIMENES = [
@@ -216,6 +217,27 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
   const [c, setC] = useState(inicial);
   const [msg, setMsg] = useState(null);
   const [guardando, setGuardando] = useState(false);
+  const [leyendoCsf, setLeyendoCsf] = useState(false);
+  const csfRef = useRef(null);
+  // 📄 Subir la Constancia de Situación Fiscal (PDF) y rellenar los datos solo
+  async function subirCsf(e) {
+    const file = e.target.files?.[0]; e.target.value = "";
+    if (!file) return;
+    setLeyendoCsf(true); setMsg(null);
+    try {
+      const { datos, faltaron } = await leerCsf(file);
+      setC((x) => {
+        const n = { ...x };
+        for (const [k, v] of Object.entries(datos)) if (v) n[k] = v; // solo llena lo que sí leyó
+        return n;
+      });
+      setMsg(faltaron.length
+        ? { tipo: "ok", t: `Datos cargados de la constancia. Revisa todo; no se pudo leer: ${faltaron.join(", ")}.` }
+        : { tipo: "ok", t: "Datos cargados de la constancia. Revísalos antes de guardar (el correo no viene en la constancia, agrégalo)." });
+    } catch (err) {
+      setMsg({ tipo: "error", t: err?.message || "No se pudo leer el PDF." });
+    } finally { setLeyendoCsf(false); }
+  }
   const nuevo = !existentes.some((x) => x.codigo_cliente === inicial.codigo_cliente) || !inicial.codigo_cliente;
   const set = (k) => (e) => setC((x) => ({ ...x, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
   const rfcOk = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(String(c.tax_id).toUpperCase());
@@ -242,6 +264,11 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
     <div className="card" style={{ ...card, border: "1px solid #22d3ee55" }}>
       <div style={{ fontWeight: 800, marginBottom: 10 }}>{nuevo ? "➕ Nuevo cliente con factura" : `✏️ ${inicial.legal_name}`}</div>
       <div style={{ fontSize: 12, color: "#9AA7BD", marginBottom: 10 }}>Copia los datos <b>exactamente</b> como vienen en su Constancia de Situación Fiscal; si no coinciden, el SAT rechaza la factura.</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12, padding: "10px 12px", borderRadius: 10, background: "#0b1220", border: "1px dashed #22d3ee66" }}>
+        <button className="btn" disabled={leyendoCsf} onClick={() => csfRef.current?.click()}>{leyendoCsf ? "Leyendo…" : "📄 Subir constancia (PDF) y rellenar"}</button>
+        <input ref={csfRef} type="file" accept="application/pdf,.pdf" style={{ display: "none" }} onChange={subirCsf} />
+        <span style={{ fontSize: 12, color: "#9AA7BD" }}>Sube la Constancia de Situación Fiscal del SAT y se llenan RFC, razón social, régimen, CP y domicilio. Revisa y agrega el correo.</span>
+      </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         <label style={{ flex: "1 1 160px" }}><span style={lbl}>Número de cliente *</span><input style={inp} value={c.codigo_cliente} disabled={!nuevo} onChange={(e) => setC((x) => ({ ...x, codigo_cliente: e.target.value.toUpperCase() }))} /></label>
         {campo("legal_name", "Razón social *", { flex: "2 1 280px" })}
