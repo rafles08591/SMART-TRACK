@@ -3,7 +3,7 @@
 // Los clientes que siempre piden factura se guardan UNA vez (clientes_factura); luego solo se escribe
 // número de cliente + ticket, se revisa la vista previa y se genera. El PDF/XML se descarga o se envía por correo/WhatsApp.
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { leerCsf } from "../leerCsf";
+import { leerArchivoFiscal } from "../leerCsf";
 import { supabase } from "../supabaseClient";
 
 const REGIMENES = [
@@ -218,26 +218,50 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
   const [msg, setMsg] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const [leyendoCsf, setLeyendoCsf] = useState(false);
+  const [progresoCsf, setProgresoCsf] = useState(0);
   const csfRef = useRef(null);
-  // 📄 Subir la Constancia de Situación Fiscal (PDF) y rellenar los datos solo
-  async function subirCsf(e) {
-    const file = e.target.files?.[0]; e.target.value = "";
-    if (!file) return;
-    setLeyendoCsf(true); setMsg(null);
+  // 📄/📷 Lee la constancia (PDF) o una captura/foto con los datos (OCR) y rellena
+  async function leerFiscal(fileOrBlob) {
+    if (!fileOrBlob) return;
+    const esImg = (fileOrBlob.type || "").startsWith("image/");
+    setLeyendoCsf(true); setProgresoCsf(0); setMsg(esImg ? { tipo: "ok", t: "Leyendo la imagen… (la primera vez baja el lector, tarda un poco)" } : null);
     try {
-      const { datos, faltaron } = await leerCsf(file);
+      const nombrePrev = c.codigo_cliente;
+      const { datos, faltaron } = await leerArchivoFiscal(fileOrBlob, (p) => setProgresoCsf(p));
       setC((x) => {
         const n = { ...x };
-        for (const [k, v] of Object.entries(datos)) if (v) n[k] = v; // solo llena lo que sí leyó
+        for (const [k, v] of Object.entries(datos)) if (v) {
+          if (k === "codigo_cliente" && (!nuevo || nombrePrev)) continue; // no piso el número ya escrito
+          n[k] = v;
+        }
         return n;
       });
       setMsg(faltaron.length
-        ? { tipo: "ok", t: `Datos cargados de la constancia. Revisa todo; no se pudo leer: ${faltaron.join(", ")}.` }
-        : { tipo: "ok", t: "Datos cargados de la constancia. Revísalos antes de guardar (el correo no viene en la constancia, agrégalo)." });
+        ? { tipo: "ok", t: `Datos cargados${esImg ? " de la imagen" : " de la constancia"}. Revisa TODO (sobre todo RFC y CP); no se leyó: ${faltaron.join(", ")}.` }
+        : { tipo: "ok", t: `Datos cargados${esImg ? " de la imagen. Como viene de una foto, revisa bien RFC y código postal antes de guardar." : ". Revísalos antes de guardar (el correo no viene en la constancia)."}` });
     } catch (err) {
-      setMsg({ tipo: "error", t: err?.message || "No se pudo leer el PDF." });
-    } finally { setLeyendoCsf(false); }
+      setMsg({ tipo: "error", t: err?.message || "No se pudo leer el archivo." });
+    } finally { setLeyendoCsf(false); setProgresoCsf(0); }
   }
+  async function subirCsf(e) { const file = e.target.files?.[0]; e.target.value = ""; await leerFiscal(file); }
+  // 📋 Pegar una imagen (Ctrl+V) con los datos
+  async function pegarImagen(e) {
+    const items = e.clipboardData?.items || [];
+    for (const it of items) {
+      if (it.type && it.type.startsWith("image/")) {
+        e.preventDefault();
+        const blob = it.getAsFile();
+        if (blob) await leerFiscal(blob);
+        return;
+      }
+    }
+  }
+  useEffect(() => {
+    const h = (e) => pegarImagen(e);
+    window.addEventListener("paste", h);
+    return () => window.removeEventListener("paste", h);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.codigo_cliente, nuevo]);
   const nuevo = !existentes.some((x) => x.codigo_cliente === inicial.codigo_cliente) || !inicial.codigo_cliente;
   const set = (k) => (e) => setC((x) => ({ ...x, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
   const rfcOk = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(String(c.tax_id).toUpperCase());
@@ -265,9 +289,9 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
       <div style={{ fontWeight: 800, marginBottom: 10 }}>{nuevo ? "➕ Nuevo cliente con factura" : `✏️ ${inicial.legal_name}`}</div>
       <div style={{ fontSize: 12, color: "#9AA7BD", marginBottom: 10 }}>Copia los datos <b>exactamente</b> como vienen en su Constancia de Situación Fiscal; si no coinciden, el SAT rechaza la factura.</div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12, padding: "10px 12px", borderRadius: 10, background: "#0b1220", border: "1px dashed #22d3ee66" }}>
-        <button className="btn" disabled={leyendoCsf} onClick={() => csfRef.current?.click()}>{leyendoCsf ? "Leyendo…" : "📄 Subir constancia (PDF) y rellenar"}</button>
-        <input ref={csfRef} type="file" accept="application/pdf,.pdf" style={{ display: "none" }} onChange={subirCsf} />
-        <span style={{ fontSize: 12, color: "#9AA7BD" }}>Sube la Constancia de Situación Fiscal del SAT y se llenan RFC, razón social, régimen, CP y domicilio. Revisa y agrega el correo.</span>
+        <button className="btn" disabled={leyendoCsf} onClick={() => csfRef.current?.click()}>{leyendoCsf ? (progresoCsf ? `Leyendo… ${progresoCsf}%` : "Leyendo…") : "📄 Subir constancia o 📷 captura y rellenar"}</button>
+        <input ref={csfRef} type="file" accept="application/pdf,.pdf,image/*" style={{ display: "none" }} onChange={subirCsf} />
+        <span style={{ fontSize: 12, color: "#9AA7BD" }}>Sube la <b>Constancia (PDF)</b> del SAT, o una <b>captura/foto</b> con los datos. También puedes <b>pegar la imagen con Ctrl+V</b>. Se llenan RFC, razón social, régimen, CP, domicilio y correos. Revisa antes de guardar.</span>
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         <label style={{ flex: "1 1 160px" }}><span style={lbl}>Número de cliente *</span><input style={inp} value={c.codigo_cliente} disabled={!nuevo} onChange={(e) => setC((x) => ({ ...x, codigo_cliente: e.target.value.toUpperCase() }))} /></label>
