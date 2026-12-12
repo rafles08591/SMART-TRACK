@@ -95,6 +95,28 @@ function decimales(n) {
 // El % de avance ahora se ve como una píldora de color (en vez de texto
 // plano) y las filas se alternan de fondo para que sea más fácil de leer
 // de un vistazo, sobre todo en la captura que se manda por WhatsApp.
+// Selector Tramo 1 / Tramo 2 / Mes (acumulado) — solo cuando hay dos objetivos activos
+function SelectorTramo({ dobleObjetivo, vista, onVista }) {
+  if (!dobleObjetivo?.activo) return null;
+  const et = (r) => `${r.inicio?.slice(8)}–${r.fin?.slice(8)}`;
+  const ops = [
+    ["t1", `Tramo 1 · ${et(dobleObjetivo.t1 || {})}`],
+    ["t2", `Tramo 2 · ${et(dobleObjetivo.t2 || {})}`],
+    ["mes", "Mes acumulado"],
+  ];
+  return (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
+      {ops.map(([k, l]) => {
+        const on = vista === k;
+        return (
+          <button key={k} onClick={() => onVista?.(k)} style={{ padding: "6px 14px", borderRadius: 999, cursor: "pointer", fontWeight: 800, fontSize: 12.5,
+            border: `1px solid ${on ? "#F2B134" : "#334155"}`, background: on ? "#F2B134" : "transparent", color: on ? "#111" : "#cbd5e1" }}>{l}</button>
+        );
+      })}
+    </div>
+  );
+}
+
 function TablaPorVendedorObjetivo({ porVendedor, objTab, objUnit, marcas, marcasSourceKey }) {
   // Qué ruta está expandida (una a la vez). Tocar el renglón de una ruta
   // despliega, marca por marca, el vendido exacto (con decimales — 0.5
@@ -201,7 +223,7 @@ function TablaPorVendedorObjetivo({ porVendedor, objTab, objUnit, marcas, marcas
   );
 }
 
-export default function StaffView({ data, persist, persistFresco, persistCargas, persistRevisionUnidad, persistConfigUnidades, stats, puesto, staffUsername, onFile, fileInputRef, onDownloadTemplate, status, onObjetivosFile, objFileInputRef, onDownloadObjetivosTemplate, objStatus, onObjetivoVisitasFile, objetivoVisitasFileInputRef, onDownloadObjetivoVisitasTemplate, objetivoVisitasStatus, onObjetivoVisitasTexto, onAvanceDiaFile, avanceDiaFileInputRef, avanceDiaStatus, onAvanceDiaTexto, onOtcDiaFile, otcDiaFileInputRef, otcDiaStatus, onOtcDiaTexto, onPedidosDiaFile, pedidosDiaFileInputRef, pedidosDiaStatus, onPedidosDiaTexto, onVentasPeriodoFile, ventasPeriodoFileInputRef, ventasPeriodoStatus, onVentasPeriodoTexto, onBorrarTodoVentasPeriodo, onMesaControlFile, mesaControlFileInputRef, mesaControlStatus, onMesaControlTexto, onOtcSemanalTexto, onVisitasNurTexto, visitasNurStatus, onCargasFile, cargasFileInputRef, cargasStatus, onDescargarCargas, bloqueoPendienteCargas, onReintentarBloqueoCargas, onActivarCarga, onEliminarCarga, onRegistrarEvento, onRefresh, refrescando, onLogout, asignarFoliosTickets, ventasPeriodo }) {
+export default function StaffView({ data, persist, persistFresco, persistCargas, persistRevisionUnidad, persistConfigUnidades, stats, puesto, staffUsername, onFile, fileInputRef, onDownloadTemplate, status, onObjetivosFile, objFileInputRef, onDownloadObjetivosTemplate, objStatus, onObjetivoVisitasFile, objetivoVisitasFileInputRef, onDownloadObjetivoVisitasTemplate, objetivoVisitasStatus, onObjetivoVisitasTexto, onAvanceDiaFile, avanceDiaFileInputRef, avanceDiaStatus, onAvanceDiaTexto, onOtcDiaFile, otcDiaFileInputRef, otcDiaStatus, onOtcDiaTexto, onPedidosDiaFile, pedidosDiaFileInputRef, pedidosDiaStatus, onPedidosDiaTexto, onVentasPeriodoFile, ventasPeriodoFileInputRef, ventasPeriodoStatus, onVentasPeriodoTexto, onBorrarTodoVentasPeriodo, onMesaControlFile, mesaControlFileInputRef, mesaControlStatus, onMesaControlTexto, onOtcSemanalTexto, onVisitasNurTexto, visitasNurStatus, onCargasFile, cargasFileInputRef, cargasStatus, onDescargarCargas, bloqueoPendienteCargas, onReintentarBloqueoCargas, onActivarCarga, onEliminarCarga, onRegistrarEvento, onRefresh, refrescando, onLogout, asignarFoliosTickets, ventasPeriodo, dobleObjetivo = { activo: false }, vistaObjetivo = "mes", onVistaObjetivo, onDobleObjetivo }) {
   const esSupervisor2 = puesto === "supervisor2";
   const esSupervisor1 = puesto === "supervisor";
   // 🛰️ GPS RUTAS: a Supervisor 1 y 2 solo les sale si el Gerente se los activó (en el mismo módulo)
@@ -374,10 +396,11 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
   function removeVendedor(id) {
     persistFresco((fresca) => ({ vendedores: (fresca.vendedores || []).filter((v) => v.id !== id) }));
   }
-  function updateObjetivo(id, field, val) {
+  function updateObjetivo(id, field, val, tramo = "t1") {
+    const campo = tramo === "t2" ? "objetivos2" : "objetivos";
     persistFresco((fresca) => ({
       vendedores: (fresca.vendedores || []).map((v) =>
-        v.id === id ? { ...v, objetivos: { ...v.objetivos, [field]: Number(val) || 0 } } : v
+        v.id === id ? { ...v, [campo]: { ...(v[campo] || {}), [field]: Number(val) || 0 } } : v
       ),
     }));
   }
@@ -1020,6 +1043,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
             </div>
           ) : (
             <>
+              <SelectorTramo dobleObjetivo={dobleObjetivo} vista={vistaObjetivo} onVista={onVistaObjetivo} />
               <RoadProgress pct={stats.total.tabs[objTab].avancePct} />
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#9AA7BD", marginBottom: 20 }}>
                 <span>{fmt(objUnit, stats.total.tabs[objTab].avance)} {objUnit==="units" ? "vendidos" : "vendido"}</span>
@@ -1309,6 +1333,37 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
             Los días hábiles considerados van de <b>lunes a sábado</b> (los domingos ya se descuentan automáticamente). Si hay un día festivo o un descanso extraordinario entre semana, agrégalo abajo para que también se reste del conteo.
           </p>
 
+          {/* 🎯 DOS OBJETIVOS EN EL MES */}
+          <div style={{ border: "1px solid #1E2A42", borderRadius: 12, padding: 14, marginBottom: 16, background: "#0E1626" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 800, cursor: "pointer" }}>
+              <input type="checkbox" checked={!!dobleObjetivo.activo} onChange={(e) => onDobleObjetivo?.({ activo: e.target.checked })} />
+              🎯 Dos objetivos en el mes (ej. 1–22 y 23–fin)
+            </label>
+            {dobleObjetivo.activo ? (
+              <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+                <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+                  <div>
+                    <div style={{ fontSize: 11.5, color: "#F2B134", fontWeight: 800, marginBottom: 4 }}>TRAMO 1</div>
+                    <input type="date" value={dobleObjetivo.t1?.inicio || ""} onChange={(e) => onDobleObjetivo?.({ t1: { inicio: e.target.value } })} />
+                    <span style={{ color: "#6C7A96", margin: "0 6px" }}>a</span>
+                    <input type="date" value={dobleObjetivo.t1?.fin || ""} onChange={(e) => onDobleObjetivo?.({ t1: { fin: e.target.value } })} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11.5, color: "#F2B134", fontWeight: 800, marginBottom: 4 }}>TRAMO 2</div>
+                    <input type="date" value={dobleObjetivo.t2?.inicio || ""} onChange={(e) => onDobleObjetivo?.({ t2: { inicio: e.target.value } })} />
+                    <span style={{ color: "#6C7A96", margin: "0 6px" }}>a</span>
+                    <input type="date" value={dobleObjetivo.t2?.fin || ""} onChange={(e) => onDobleObjetivo?.({ t2: { fin: e.target.value } })} />
+                  </div>
+                </div>
+                <div style={{ fontSize: 12, color: "#9AA7BD" }}>
+                  Cada tramo tiene su propia meta por vendedor. En las pantallas de Objetivos cambias entre <b>Tramo 1</b>, <b>Tramo 2</b> y <b>Mes acumulado</b> con los botones de arriba. En enero, apágalo y todo vuelve a un solo objetivo del mes.
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 8 }}>Apagado: un solo objetivo para todo el mes (como siempre).</div>
+            )}
+          </div>
+
           <div className="display" style={{ fontSize: 14, color: "#9AA7BD", marginBottom: 10 }}>DÍAS FESTIVOS / DESCANSOS EXTRAORDINARIOS</div>
           {(data.diasNoLaborables || []).length === 0 && (
             <div style={{ fontSize: 13, color: "#9AA7BD", marginBottom: 10 }}>No hay festivos registrados.</div>
@@ -1335,7 +1390,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
           </div>
           <input ref={objFileInputRef} type="file" accept=".xlsx,.xls,.csv" style={{ display: "none" }} onChange={onObjetivosFile} />
           <p style={{ fontSize: 12, color: "#9AA7BD", marginTop: 6 }}>
-            Columnas: RUTA, OPEN, CHAMPIONS, MAX, VISITAS_EFECTIVAS, ICE MIX, BLOSS MIX, SUMM MIX, FARONET, CHAM_ICE, CHAM_BLOSS-SUMM, CHAM_FARONET, OTC, OTC_DIA.
+            Columnas: RUTA, TRAMO (1 o 2; solo si usas dos objetivos en el mes), OPEN, CHAMPIONS, MAX, VISITAS_EFECTIVAS, ICE MIX, BLOSS MIX, SUMM MIX, FARONET, CHAM_ICE, CHAM_BLOSS-SUMM, CHAM_FARONET, OTC, OTC_DIA.
             OPEN, CHAMPIONS y las marcas van en paquetes. OTC va en dinero ($ acumulado del periodo); OTC_DIA es el objetivo diario en $ (por defecto $1,600 si se omite).
             Se cruza por RUTA; si una ruta no existe, se crea.
           </p>
@@ -1367,22 +1422,32 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
           </div>
 
           <div className="display" style={{ fontSize: 14, color: "#9AA7BD", marginBottom: 10, marginTop: 8 }}>VENDEDORES Y OBJETIVOS</div>
+          <SelectorTramo dobleObjetivo={dobleObjetivo} vista={vistaObjetivo} onVista={onVistaObjetivo} />
+          {dobleObjetivo.activo && vistaObjetivo === "mes" && (
+            <div style={{ fontSize: 12, color: "#F2B134", marginBottom: 8 }}>Estás viendo el mes acumulado (suma de los dos tramos). Para editar, elige Tramo 1 o Tramo 2.</div>
+          )}
           <div style={{ display: "flex", gap: 10, fontSize: 11, color: "#9AA7BD", padding: "0 0 6px", paddingLeft: 4 }}>
-            <span style={{ flex: 1 }}>Vendedor</span>
+            <span style={{ flex: 1 }}>Vendedor{dobleObjetivo.activo && vistaObjetivo !== "mes" ? ` · ${vistaObjetivo === "t2" ? "Tramo 2" : "Tramo 1"}` : ""}</span>
             <span style={{ width: 110 }}>OPEN</span>
             <span style={{ width: 110 }}>CHAMPIONS</span>
             <span style={{ width: 90 }}>MAX</span>
             <span style={{ width: 30 }} />
           </div>
           {data.vendedores.map((v) => {
-            const open = v.objetivos?.open || 0;
-            const champions = v.objetivos?.champions || 0;
+            const tramoEdit = vistaObjetivo === "t2" ? "t2" : "t1";
+            const soloLectura = dobleObjetivo.activo && vistaObjetivo === "mes";
+            const obj = !dobleObjetivo.activo ? (v.objetivos || {})
+              : vistaObjetivo === "t2" ? (v.objetivos2 || {})
+              : vistaObjetivo === "mes" ? { open: (v.objetivos?.open || 0) + (v.objetivos2?.open || 0), champions: (v.objetivos?.champions || 0) + (v.objetivos2?.champions || 0) }
+              : (v.objetivos || {});
+            const open = obj.open || 0;
+            const champions = obj.champions || 0;
             const max = Math.max(open, champions);
             return (
               <div key={v.id} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
                 <span style={{ flex: 1 }}>{v.name}{NOMBRES[v.name] ? ` · ${NOMBRES[v.name]}` : ""}</span>
-                <input type="number" style={{ width: 110 }} value={open} onChange={(e) => updateObjetivo(v.id, "open", e.target.value)} />
-                <input type="number" style={{ width: 110 }} value={champions} onChange={(e) => updateObjetivo(v.id, "champions", e.target.value)} />
+                <input type="number" style={{ width: 110 }} value={open} disabled={soloLectura} onChange={(e) => updateObjetivo(v.id, "open", e.target.value, tramoEdit)} />
+                <input type="number" style={{ width: 110 }} value={champions} disabled={soloLectura} onChange={(e) => updateObjetivo(v.id, "champions", e.target.value, tramoEdit)} />
                 <span className="mono" style={{ width: 90, color: "#F2B134" }}>{unidades(max)}</span>
                 <button className="btn-ghost" onClick={() => removeVendedor(v.id)}><Trash2 size={14} /></button>
               </div>
