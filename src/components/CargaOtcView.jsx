@@ -133,11 +133,11 @@ function TarjetaFirma({ titulo, clave, info, puede, onGuardada, nombreSugerido }
           {!dibujar ? (
             <div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <button className="btn" disabled={guardando} onClick={() => fotoRef.current?.click()}>{guardando ? "Procesando…" : "📷 Subir foto de la firma"}</button>
+                <button className="btn" disabled={guardando} onClick={() => fotoRef.current?.click()}>{guardando ? "Procesando…" : "📷 Subir / tomar foto de la firma"}</button>
                 <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => setAbierta(false)}>Cancelar</button>
               </div>
-              <input ref={fotoRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={subirFoto} />
-              <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Toma o sube una foto de la firma sobre papel blanco. Se recorta sola. <button onClick={() => setDibujar(true)} style={{ background: "none", border: "none", color: "#60a5fa", cursor: "pointer", padding: 0, fontSize: 11.5, textDecoration: "underline" }}>o firma en pantalla</button></div>
+              <input ref={fotoRef} type="file" accept="image/*" style={{ display: "none" }} onChange={subirFoto} />
+              <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Elige una foto de la firma desde el teléfono o tómala con la cámara (papel blanco). Se recorta sola. <button onClick={() => setDibujar(true)} style={{ background: "none", border: "none", color: "#60a5fa", cursor: "pointer", padding: 0, fontSize: 11.5, textDecoration: "underline" }}>o firma en pantalla</button></div>
             </div>
           ) : (
             <div>
