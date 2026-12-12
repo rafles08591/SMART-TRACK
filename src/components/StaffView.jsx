@@ -153,8 +153,14 @@ function TablaPorVendedorObjetivo({ porVendedor, objTab, objUnit, marcas, marcas
                   <td>{fmt(objUnit, v.tabs[objTab].restaPorVender)}</td>
                   <td>{fmt(objUnit, v.tabs[objTab].ventaPorDiaNecesaria)}</td>
                   {marcas.map((m) => (
-                    <td key={m.key} style={{ color: metaColor(source[m.key].vendido, source[m.key].objetivo), fontVariantNumeric: "tabular-nums" }}>
-                      {unidades(source[m.key].vendido)} / {unidades(source[m.key].objetivo)}
+                    <td key={m.key} style={{ fontVariantNumeric: "tabular-nums" }}>
+                      <div style={{ color: metaColor(source[m.key].vendido, source[m.key].objetivo) }}>
+                        {unidades(source[m.key].vendido)} / {unidades(source[m.key].objetivo)}
+                      </div>
+                      {/* Objetivo por día de esa marca, en amarillo */}
+                      <div style={{ color: "#F2B134", fontSize: 11, marginTop: 2 }} title="Lo que necesita vender por día de esta marca">
+                        {decimales(source[m.key].ventaPorDiaNecesaria)}/día
+                      </div>
                     </td>
                   ))}
                 </tr>
