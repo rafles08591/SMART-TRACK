@@ -220,6 +220,7 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
   const [leyendoCsf, setLeyendoCsf] = useState(false);
   const [progresoCsf, setProgresoCsf] = useState(0);
   const csfRef = useRef(null);
+  const nuevo = !existentes.some((x) => x.codigo_cliente === inicial.codigo_cliente) || !inicial.codigo_cliente;
   // 📄/📷 Lee la constancia (PDF) o una captura/foto con los datos (OCR) y rellena
   async function leerFiscal(fileOrBlob) {
     if (!fileOrBlob) return;
@@ -262,7 +263,6 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
     return () => window.removeEventListener("paste", h);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [c.codigo_cliente, nuevo]);
-  const nuevo = !existentes.some((x) => x.codigo_cliente === inicial.codigo_cliente) || !inicial.codigo_cliente;
   const set = (k) => (e) => setC((x) => ({ ...x, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
   const rfcOk = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(String(c.tax_id).toUpperCase());
   const persona = String(c.tax_id).length === 12 ? "moral" : String(c.tax_id).length === 13 ? "física" : "";
