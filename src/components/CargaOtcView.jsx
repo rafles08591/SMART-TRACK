@@ -119,6 +119,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [resumen, setResumen] = useState(false);
   const [verRetro, setVerRetro] = useState(false);
   const [buscador, setBuscador] = useState(false);
+  const [filtro, setFiltro] = useState("");
   const [busca, setBusca] = useState("");
   const [cantBusca, setCantBusca] = useState({});
   const [avisoResumen, setAvisoResumen] = useState({ tiempo: "", inventario: "" });
@@ -309,6 +310,19 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     const lista = q ? catalogo.filter((p) => sinAcento(`${p.articulo} ${p.codigo} ${p.familia}`).includes(q)) : catalogo;
     return lista.slice(0, 60);
   }, [busca, catalogo]);
+
+  // 🔎 Buscador de la pantalla principal: filtra la tabla y busca en el INVENTARIO ACTUAL de la ruta (PowerStreet)
+  const qFiltro = sinAcento(filtro).trim();
+  const calcVisible = qFiltro ? calc.filter((x) => sinAcento(`${x.articulo} ${x.codigo} ${x.familia}`).includes(qFiltro)) : calc;
+  const invEncontrado = useMemo(() => {
+    if (!qFiltro) return [];
+    const enTabla = new Set(calc.flatMap((x) => codigos(x.codigo)));
+    return (stockRuta?.articulos || [])
+      .map((a) => ({ codigo: String(a.codigo || "").replace(/\D/g, "").replace(/^0+/, ""), articulo: String(a.articulo || "").trim(), saldo: Number(a.saldo) || 0 }))
+      .filter((a) => a.codigo && !enTabla.has(a.codigo) && sinAcento(`${a.articulo} ${a.codigo}`).includes(qFiltro))
+      .slice(0, 30);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qFiltro, stockRuta, calc.length]);
 
   const tot = calc.reduce((t, x) => ({
     basica: t.basica + x.basica, actual: t.actual + (x.actual || 0), aCargar: t.aCargar + (x.aCargar || 0), surtido: t.surtido + (x.surtido || 0),
@@ -694,6 +708,30 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         </div>
       )}
 
+      <div style={{ marginBottom: 10 }}>
+        <div style={{ position: "relative" }}>
+          <input value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="🔎 Buscar producto en la carga y en el inventario actual de la ruta…" style={{ width: "100%", boxSizing: "border-box", padding: "10px 36px 10px 12px", borderRadius: 10, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontSize: 14 }} />
+          {filtro && <button onClick={() => setFiltro("")} style={{ position: "absolute", right: 6, top: 6, border: "none", background: "transparent", color: "#94a3b8", fontSize: 16, cursor: "pointer" }}>✕</button>}
+        </div>
+        {qFiltro && (
+          <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 10, background: "#0f172a", border: "1px solid #1E2A42" }}>
+            <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: invEncontrado.length ? 6 : 0 }}>
+              En la carga: {calcVisible.length} · En el inventario de {ruta} (fuera de su carga básica): {stockRuta ? invEncontrado.length : "sin inventario"}
+            </div>
+            {invEncontrado.map((a) => {
+              const x = calc.find((c) => c.codigo === a.codigo);
+              return (
+                <div key={a.codigo} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: "1px solid #1e2a42", fontSize: 13 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}><b>{a.articulo}</b> <span style={{ color: "#94a3b8", fontSize: 11.5 }}>· {a.codigo}</span></div>
+                  <div style={{ color: "#38bdf8", fontWeight: 800, whiteSpace: "nowrap" }}>trae {a.saldo}</div>
+                  {puedeEditar && !rutaFija && <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => { cargarProducto({ ...a, familia: "Inventario", unidad: "", precio: 0 }, (x?.surtido || 0) + 1); setEstado(`✅ ${a.articulo} agregado a la carga (adicional). Ajusta la cantidad en A cargar resumen y guarda.`); }}>➕ Cargar</button>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       <div style={{ overflowX: "auto", border: "1px solid #1E2A42", borderRadius: 12 }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
@@ -704,7 +742,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
             </tr>
           </thead>
           <tbody>
-            {calc.map((x) => {
+            {calcVisible.map((x) => {
               const falta = x.surtido != null && x.aCargar != null && x.surtido < x.aCargar;
               const sinCargar = (x.aCargar === 0 || x.aCargar == null) && !x.ok && !x.extra;
               return (

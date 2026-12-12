@@ -71,6 +71,38 @@ export default function ProtectorClo() {
   return <ProtectorCloPantalla />;
 }
 
+// Burbuja "X en CLO": se puede arrastrar a donde no estorbe (se recuerda la posición en este equipo)
+function BurbujaMovible({ alarma, onClick, children }) {
+  const leer = () => { try { const p = JSON.parse(localStorage.getItem("burbuja_clo_pos") || "null"); if (p && Number.isFinite(p.r) && Number.isFinite(p.b)) return p; } catch (e) {} return { r: 14, b: 18 }; };
+  const [pos, setPos] = useState(leer);
+  const arrastre = useRef(null);
+  const limitar = (p) => ({ r: Math.min(Math.max(4, p.r), window.innerWidth - 80), b: Math.min(Math.max(4, p.b), window.innerHeight - 50) });
+  const down = (e) => { arrastre.current = { x: e.clientX, y: e.clientY, r: pos.r, b: pos.b, movio: false }; e.currentTarget.setPointerCapture?.(e.pointerId); };
+  const move = (e) => {
+    const a = arrastre.current; if (!a) return;
+    const dx = e.clientX - a.x, dy = e.clientY - a.y;
+    if (!a.movio && Math.abs(dx) + Math.abs(dy) < 6) return;
+    a.movio = true;
+    setPos(limitar({ r: a.r - dx, b: a.b - dy }));
+  };
+  const up = () => {
+    const a = arrastre.current; arrastre.current = null;
+    if (!a) return;
+    if (a.movio) { try { localStorage.setItem("burbuja_clo_pos", JSON.stringify(pos)); } catch (e) {} return; }
+    onClick();
+  };
+  return (
+    <button onPointerDown={down} onPointerMove={move} onPointerUp={up} title="Vendedores en CLO · arrástrala para moverla (al tocar se silencia la alarma)" style={{
+      position: "fixed", right: pos.r, bottom: pos.b, zIndex: 9000, borderRadius: 30, padding: "10px 16px", fontWeight: 800, fontSize: 14, touchAction: "none", cursor: "grab",
+      background: alarma ? "#7f1d1d" : "#0b1220", color: "#fff", border: `2px solid ${alarma ? "#ef4444" : "#a78bfa"}`,
+      boxShadow: `0 0 16px -4px ${alarma ? "#ef4444" : "#a78bfa"}`, animation: alarma ? "cloAlarma 0.8s ease-in-out infinite" : undefined,
+    }}>
+      {children}
+      <style>{`@keyframes cloAlarma{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}`}</style>
+    </button>
+  );
+}
+
 function ProtectorCloPantalla() {
   const [rutas, setRutas] = useState({});
   const [ahora, setAhora] = useState(ahoraServidor());
@@ -162,14 +194,9 @@ function ProtectorCloPantalla() {
 
   if (!visible) {
     return (
-      <button onClick={() => { silenciarTodo(); setVisible(true); }} title="Vendedores en CLO (al tocar se silencia la alarma)" style={{
-        position: "fixed", right: 14, bottom: 18, zIndex: 9000, borderRadius: 30, padding: "10px 16px", fontWeight: 800, fontSize: 14,
-        background: alarmas.length ? "#7f1d1d" : "#0b1220", color: "#fff", border: `2px solid ${alarmas.length ? "#ef4444" : "#a78bfa"}`,
-        boxShadow: `0 0 16px -4px ${alarmas.length ? "#ef4444" : "#a78bfa"}`, animation: alarmas.length ? "cloAlarma 0.8s ease-in-out infinite" : undefined,
-      }}>
+      <BurbujaMovible alarma={alarmas.length > 0} onClick={() => { silenciarTodo(); setVisible(true); }}>
         ⏱️ {enClo.length} en CLO{alarmas.length ? ` · 🔇 Silenciar` : ""}
-        <style>{`@keyframes cloAlarma{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}`}</style>
-      </button>
+      </BurbujaMovible>
     );
   }
 
