@@ -53,6 +53,10 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
   const yaEnviado = !!cargaActiva?.enviosPorRuta?.[vendedorActual];
   const [rutaVistaStaff, setRutaVistaStaff] = useState(null);
   const [diaParaSubir, setDiaParaSubir] = useState(() => siguienteDiaHabil().dia);
+  const [nombreExtra, setNombreExtra] = useState("");
+  const esExtra = diaParaSubir === "__extra";
+  // Nombre que se muestra para cada carga (día de la semana o el de la extraordinaria)
+  const etiquetaDe = (dia) => cargasPorDia[dia]?.etiqueta || DIA_LABEL[dia] || dia;
   const [verPivote, setVerPivote] = useState(false);
   const [reactivando, setReactivando] = useState(null);
   // gerente y supervisores pueden regresarle a una ruta su carga para que la corrija y la vuelva a enviar
@@ -127,7 +131,14 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
   }
 
   function subirArchivo(e) {
-    onUpload(e, diaParaSubir);
+    if (esExtra) {
+      const nombre = (nombreExtra || "").trim();
+      if (!nombre) { e.target.value = ""; alert("Ponle un nombre a la carga extraordinaria (ej. \"Especial 15 dic\")."); return; }
+      onUpload(e, `extra-${Date.now()}`, nombre);
+      setNombreExtra("");
+    } else {
+      onUpload(e, diaParaSubir);
+    }
   }
 
   async function descargarExcel(bloquear = false) {
@@ -170,7 +181,8 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
     }
   }
 
-  const diasGuardados = DIAS_ORDEN.filter((dia) => cargasPorDia[dia]);
+  const extrasGuardadas = Object.keys(cargasPorDia).filter((k) => !DIAS_ORDEN.includes(k) && cargasPorDia[k]);
+  const diasGuardados = [...DIAS_ORDEN.filter((dia) => cargasPorDia[dia]), ...extrasGuardadas];
   const { dia: diaSugerido, fecha: fechaSugerida } = siguienteDiaHabil();
 
   return (
@@ -188,9 +200,16 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
                     {DIA_LABEL[dia]}
                   </button>
                 ))}
+                <button onClick={() => setDiaParaSubir("__extra")} className={esExtra ? "btn" : "btn-ghost"} style={{ fontSize: 12.5, padding: "6px 12px" }}>
+                  ➕ Extraordinaria
+                </button>
               </div>
+              {esExtra && (
+                <input value={nombreExtra} onChange={(e) => setNombreExtra(e.target.value)} placeholder="Nombre de la carga extraordinaria (ej. Especial 15 dic)"
+                  style={{ width: "100%", maxWidth: 360, padding: "8px 10px", borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", marginBottom: 10 }} />
+              )}
               <button className="btn" onClick={() => cargasFileInputRef.current?.click()}>
-                <Upload size={14} style={{ verticalAlign: "-2px" }} /> Subir archivo
+                <Upload size={14} style={{ verticalAlign: "-2px" }} /> Subir archivo{esExtra ? " extraordinario" : ""}
               </button>
               <input ref={cargasFileInputRef} type="file" accept=".xlsx,.xls,.xlsm" style={{ display: "none" }} onChange={subirArchivo} />
               {cargasStatus && <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 6 }}>{cargasStatus}</div>}
@@ -209,7 +228,7 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
                   <div key={dia} className="card" style={{ padding: 12, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, border: activa ? "1px solid #3DDC97" : undefined }}>
                     <div>
                       <div style={{ fontSize: 13, fontWeight: 700, color: "#E8EDF5" }}>
-                        {DIA_LABEL[dia]} {activa && <span style={{ color: "#3DDC97" }}>· ACTIVA</span>}
+                        {etiquetaDe(dia)} {cargasPorDia[dia]?.esExtra && <span style={{ color: "#F2B134", fontSize: 11 }}>· extraordinaria</span>} {activa && <span style={{ color: "#3DDC97" }}>· ACTIVA</span>}
                       </div>
                       <div style={{ fontSize: 11, color: "#9AA7BD" }}>
                         {c.items.length} artículos {c.bloqueado && <span style={{ color: "#FF6B6B" }}>· bloqueada</span>}
@@ -231,7 +250,7 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
             <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid #1E2A42" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 8 }}>
                 <div className="display" style={{ fontSize: 13, color: "#9AA7BD" }}>
-                  Carga activa · {DIA_LABEL[cargaActiva.dia]} {cargaActiva.bloqueado && <span style={{ color: "#FF6B6B" }}>· BLOQUEADA</span>}
+                  Carga activa · {etiquetaDe(cargaActiva.dia)} {cargaActiva.bloqueado && <span style={{ color: "#FF6B6B" }}>· BLOQUEADA</span>}
                   {cargaActiva.bloqueado && (cargaActiva.bloqueadoPor || cargaActiva.bloqueadoEn) && (
                     <span style={{ fontSize: 11, color: "#9AA7BD", fontFamily: "inherit" }}> (por {cargaActiva.bloqueadoPor || "?"}{cargaActiva.bloqueadoEn ? ` · ${formatFechaHora(cargaActiva.bloqueadoEn)}` : ""})</span>
                   )}
