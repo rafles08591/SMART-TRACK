@@ -37,7 +37,7 @@ const VENDEDOR_MEDIO_MAYOREO = "MEDIO MAYOREO";
 
 import { cacheLeer, cacheGuardar } from "./cacheLocal";
 import { enviarKmErp } from "./kmErp";
-import { supabase } from "./supabaseClient";
+import { supabase, hayInternet } from "./supabaseClient";
 import { paquetesACajetillas, infoProducto } from "./productosFacturables";
 import Login from "./components/Login";
 import VendorView from "./components/VendorView";
@@ -1083,15 +1083,16 @@ export default function App() {
   // una zona con mala señal, el guardado simplemente queda en espera y se
   // completa solo en cuanto hay red.
   function esperarConexion(maxEsperaMs = 180000) {
-    if (navigator.onLine !== false) return Promise.resolve(true);
     return new Promise((resolve) => {
-      const limpiar = () => {
-        clearTimeout(temporizador);
-        window.removeEventListener("online", alVolver);
-      };
-      const alVolver = () => { limpiar(); resolve(true); };
+      let listo = false;
+      const limpiar = () => { listo = true; clearInterval(sondeo); clearTimeout(temporizador); window.removeEventListener("online", alVolver); };
+      const alVolver = async () => { if (listo) return; if (await hayInternet()) { limpiar(); resolve(true); } };
+      // El evento "online" puede no dispararse nunca en el APK, así que además se
+      // sondea al servidor cada 4 s: en cuanto responde, se sigue solo.
+      const sondeo = setInterval(alVolver, 4000);
       const temporizador = setTimeout(() => { limpiar(); resolve(false); }, maxEsperaMs);
       window.addEventListener("online", alVolver);
+      alVolver();
     });
   }
 
@@ -1120,7 +1121,9 @@ export default function App() {
       for (let intento = 1; intento <= MAX_INTENTOS; intento++) {
         // Si no hay red, no tiene caso intentar: se queda esperando a que
         // vuelva la conexión (hasta 3 min) y entonces sigue solo.
-        if (navigator.onLine === false) {
+        // navigator.onLine miente a veces (con wifi marcaba "sin conexión"): solo si el
+        // servidor de verdad no responde se espera; si sí responde, se guarda normal.
+        if (navigator.onLine === false && !(await hayInternet())) {
           setEstadoGuardado("sin_conexion");
           await esperarConexion();
         }
