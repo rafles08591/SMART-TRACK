@@ -3,6 +3,7 @@
 //   POST {accion:'desuscribir', endpoint}                          (sesión)
 //   POST {accion:'probar'}                                         (sesión: manda una de prueba a sus celulares)
 //   POST {accion:'aviso_vendedor', ruta}                           (sesión, al marcar Ingreso a CLO): aviso inmediato al vendedor
+//   POST {accion:'ubicacion', token|ruta, lat, lng, precision, velocidad, bateria, ts}  (GPS del vendedor → mapa GPS RUTAS)
 //   POST {accion:'almacen_inicio', ruta, quien}                   (Carga OTC → A cargar resumen): arranca Almacén en Tiempos
 //   POST {accion:'llegada_gps', token}                            (app Android, geocerca del CLO): marca Ingreso a CLO solo
 //   POST {accion:'aviso_ruta', ruta, title, body, voz, clave?}     (robot / sin visita): aviso con voz a los vendedores de una ruta
@@ -308,6 +309,24 @@ async function revisarClo() {
   return { avisos, avisosVendedor, avisosManana, sinSalir };
 }
 
+// 🛰️ Ubicación de la ruta (GPS del celular del vendedor): se guarda la última por ruta y el recorrido del día
+async function guardarUbicacion(ruta, b, fuente) {
+  const lat = Number(b.lat), lng = Number(b.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) < 1 || Math.abs(lng) < 1) return { ok: false, motivo: 'coordenadas inválidas' };
+  const en = b.ts && Number(b.ts) > 1.6e12 && Number(b.ts) <= Date.now() + 120000 ? new Date(Number(b.ts)).toISOString() : new Date().toISOString();
+  const fila = {
+    ruta, lat, lng, en, fuente,
+    precision: Number.isFinite(Number(b.precision)) ? Math.round(Number(b.precision)) : null,
+    velocidad: Number.isFinite(Number(b.velocidad)) ? Math.round(Number(b.velocidad) * 3.6) : null, // m/s → km/h
+    bateria: Number.isFinite(Number(b.bateria)) ? Math.round(Number(b.bateria)) : null,
+  };
+  await sb('ubicaciones_rutas?on_conflict=ruta', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([fila]) });
+  await sb('ubicaciones_hist', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ ruta, lat, lng, en, precision: fila.precision, velocidad: fila.velocidad }]) });
+  // Limpieza de vez en cuando: solo se guardan 7 días de recorridos
+  if (Math.random() < 0.02) await sb(`ubicaciones_hist?en=lt.${new Date(Date.now() - 7 * 86400000).toISOString()}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
+  return { ok: true, ruta };
+}
+
 // 🛒 Almacén abrió "A cargar resumen" de una ruta en Carga OTC → arranca su tiempo de Almacén en Tiempos
 // (solo si la ruta ya regresó al CLO, no ha cerrado el día y Almacén no tenía entrada).
 async function almacenInicio(ruta, quien) {
@@ -348,6 +367,20 @@ export default async function handler(req, res) {
       const token = String(body.token || '');
       if (token.length < 20) return res.status(400).json({ error: 'token inválido' });
       return res.json(await llegadaGps(token));
+    }
+    if (accion === 'ubicacion') {
+      // App de Android (con su token de avisos, aunque esté cerrada) o la app web abierta (con sesión + ruta)
+      const token = String(body.token || '');
+      if (token.length >= 20) {
+        const [sub] = await sb(`push_suscripciones?endpoint=eq.${encodeURIComponent(`fcm:${token}`)}&select=ruta`);
+        if (!sub?.ruta) return res.json({ ok: false, motivo: 'celular sin ruta registrada' });
+        return res.json(await guardarUbicacion(String(sub.ruta).toUpperCase(), body, 'app'));
+      }
+      const u = await usuario(req);
+      const ruta = String(body.ruta || '').toUpperCase();
+      if (!u) return res.status(401).json({ error: 'Inicia sesión' });
+      if (!/^J\d{3}$/.test(ruta)) return res.status(400).json({ error: 'ruta inválida' });
+      return res.json(await guardarUbicacion(ruta, body, 'web'));
     }
     if (accion === 'almacen_inicio') {
       const u = await usuario(req);
