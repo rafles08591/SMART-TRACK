@@ -1376,6 +1376,7 @@ export default function App() {
 
   // Se recarga cada vez que cambia el rango del periodo, y se mantiene
   // sincronizada en tiempo real entre dispositivos.
+  const [vistaObjetivo, setVistaObjetivo] = useState(null); // null = automático (el tramo de hoy)
   useEffect(() => {
     const periodoActual = data?.periodo;
     if (!periodoActual?.inicio || !periodoActual?.fin) return;
@@ -1417,6 +1418,17 @@ export default function App() {
   const diasNoLaborables = data?.diasNoLaborables || [];
   const periodo = data?.periodo || { inicio: firstOfMonthISO(), fin: lastOfMonthISO() };
 
+  // 🎯 DOS OBJETIVOS EN EL MES (tramos ajustables, con interruptor para prender/apagar).
+  // Cada tramo tiene su propia meta por vendedor (objetivos = tramo 1, objetivos2 = tramo 2).
+  // "mes" = acumulado (suma de las dos metas sobre el mes completo). Apagado = todo igual que antes.
+  const dobleObjetivo = data?.dobleObjetivo || { activo: false };
+  const corteDefault = `${periodo.inicio.slice(0, 8)}22`;
+  const diaDespues = (iso) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+  const tramo1 = dobleObjetivo.t1 || { inicio: periodo.inicio, fin: corteDefault };
+  const tramo2 = dobleObjetivo.t2 || { inicio: diaDespues(corteDefault), fin: periodo.fin };
+  const hoyRefVista = todayISO();
+  const vistaEf = !dobleObjetivo.activo ? "mes" : (vistaObjetivo || (hoyRefVista >= tramo2.inicio ? "t2" : "t1"));
+
   // Mismo criterio combinado que ya usa OtcVentasView.jsx: la lista fija de
   // constants.js + lo que el Gerente haya agregado en tiempo real desde el
   // panel "Catálogo" (data.otcSinVualaExtra). Antes stats.porVendedor solo
@@ -1428,8 +1440,18 @@ export default function App() {
   );
 
   const stats = useMemo(() => {
-    const restantes = diasRestantes(periodo.fin, diasNoLaborables);
-    const diasLaborablesTotal = diasHabilesEntre(periodo.inicio, periodo.fin, diasNoLaborables);
+    const activoDoble = dobleObjetivo.activo;
+    const periodoEf = !activoDoble ? periodo : vistaEf === "t1" ? tramo1 : vistaEf === "t2" ? tramo2 : periodo;
+    // Meta efectiva de un vendedor para un campo, según el tramo elegido
+    const objOf = (v, k) => {
+      const a = Number(v.objetivos?.[k]) || 0;
+      if (!activoDoble || vistaEf === "t1") return a;
+      const b = Number(v.objetivos2?.[k]) || 0;
+      if (vistaEf === "t2") return b;
+      return a + b; // mes acumulado
+    };
+    const restantes = diasRestantes(periodoEf.fin, diasNoLaborables);
+    const diasLaborablesTotal = diasHabilesEntre(periodoEf.inicio, periodoEf.fin, diasNoLaborables);
     // "Días transcurridos" para la proyección se cuenta hasta la fecha del
     // ÚLTIMO dato que realmente se cargó (avanceDia/otcDia), no hasta "hoy"
     // en el calendario. Si hoy es viernes pero la venta de hoy aún no se ha
@@ -1439,8 +1461,8 @@ export default function App() {
     const fechaUltimoDato = fechasRef.length
       ? fechasRef.reduce((max, f) => (f > max ? f : max), fechasRef[0])
       : todayISO();
-    const hoyCapado = fechaUltimoDato > periodo.fin ? periodo.fin : fechaUltimoDato;
-    const diasTranscurridos = diasHabilesEntre(periodo.inicio, hoyCapado, diasNoLaborables);
+    const hoyCapado = fechaUltimoDato > periodoEf.fin ? periodoEf.fin : (fechaUltimoDato < periodoEf.inicio ? periodoEf.inicio : fechaUltimoDato);
+    const diasTranscurridos = diasHabilesEntre(periodoEf.inicio, hoyCapado, diasNoLaborables);
     function proyectar(avance) {
       return diasTranscurridos > 0 ? (avance / diasTranscurridos) * diasLaborablesTotal : avance;
     }
@@ -1466,7 +1488,7 @@ export default function App() {
       // hacía crecer el renglón de la base de datos sin límite.
       const propias = ventas.filter(
         (r) => r.vendedor.trim().toLowerCase() === v.name.trim().toLowerCase()
-          && r.fecha >= periodo.inicio && r.fecha <= periodo.fin
+          && r.fecha >= periodoEf.inicio && r.fecha <= periodoEf.fin
       );
       const volumenVentas = propias.reduce((s, r) => s + (Number(r.monto) || 0), 0);
       const paquetesTotal = propias.reduce((s, r) => s + (Number(r.paquetes) || 0), 0);
@@ -1491,7 +1513,7 @@ export default function App() {
         const vendido = propias
           .filter((r) => MARCA_KEYS[r.marca.trim().toLowerCase()] === m.key)
           .reduce((s, r) => s + (Number(r.paquetes) || 0), 0);
-        marcasOpen[m.key] = buildMarca(v.objetivos?.[m.key] || 0, vendido);
+        marcasOpen[m.key] = buildMarca(objOf(v, m.key), vendido);
       });
 
       // "Marcas estratégicas" = suma de paquetes vendidos de las 4 marcas
@@ -1505,9 +1527,9 @@ export default function App() {
         .reduce((s, r) => s + (Number(r.paquetes) || 0), 0);
 
       const marcasChampions = {
-        champIce: buildMarca(v.objetivos?.champIce || 0, marcasOpen.iceMix.vendido),
-        champBlossSumm: buildMarca(v.objetivos?.champBlossSumm || 0, marcasOpen.blossMix.vendido + marcasOpen.summMix.vendido + extraChampBlossSumm),
-        champFaronet: buildMarca(v.objetivos?.champFaronet || 0, marcasOpen.faronet.vendido),
+        champIce: buildMarca(objOf(v, "champIce"), marcasOpen.iceMix.vendido),
+        champBlossSumm: buildMarca(objOf(v, "champBlossSumm"), marcasOpen.blossMix.vendido + marcasOpen.summMix.vendido + extraChampBlossSumm),
+        champFaronet: buildMarca(objOf(v, "champFaronet"), marcasOpen.faronet.vendido),
       };
       const champVendido = marcasChampions.champIce.vendido + marcasChampions.champBlossSumm.vendido + marcasChampions.champFaronet.vendido;
 
@@ -1515,14 +1537,14 @@ export default function App() {
       const ventaOtcSemanal = otcSemanal
         .filter((r) => r.vendedor.trim().toLowerCase() === v.name.trim().toLowerCase())
         .reduce((s, r) => s + (Number(r.monto) || 0), 0);
-      const marcaOtc = buildMarca(v.objetivos?.otc || 0, ventaOtcSemanal);
-      const objetivoOtcParaComision = v.objetivos?.otc || 0;
+      const marcaOtc = buildMarca(objOf(v, "otc"), ventaOtcSemanal);
+      const objetivoOtcParaComision = objOf(v, "otc");
       const cumpleObjetivoOtc = objetivoOtcParaComision > 0 && ventaOtcSemanal >= objetivoOtcParaComision;
       const tasaComisionOtc = cumpleObjetivoOtc ? 0.07 : 0.056;
       const comisionOtc = ventaOtcSemanal * tasaComisionOtc;
 
-      const open = v.objetivos?.open || 0;
-      const champions = v.objetivos?.champions || 0;
+      const open = objOf(v, "open");
+      const champions = objOf(v, "champions");
       const maxObjetivo = Math.max(open, champions);
       const tabs = {
         max: tabMetrics(maxObjetivo, paquetesTotal),
@@ -1665,7 +1687,7 @@ export default function App() {
     // suman por separado a los totales de OPEN/CHAMPIONS/MAX más abajo —
     // si no, esas ventas simplemente desaparecerían de los reportes.
     const ventasMedioMayoreo = ventas.filter(
-      (r) => r.vendedor === VENDEDOR_MEDIO_MAYOREO && r.fecha >= periodo.inicio && r.fecha <= periodo.fin
+      (r) => r.vendedor === VENDEDOR_MEDIO_MAYOREO && r.fecha >= periodoEf.inicio && r.fecha <= periodoEf.fin
     );
     const marcasOpenMedioMayoreo = {};
     MARCAS_OPEN.forEach((m) => {
@@ -1829,7 +1851,7 @@ export default function App() {
     const bottom3Nombres = rankingDesempeno.slice(0, 3).map((v) => v.name);
 
     return { porVendedor, total, restantes, diasTranscurridos, diasLaborablesTotal, peorVendedorNombre, bottom3Nombres };
-  }, [vendedores, ventas, avanceDia, otcDia, otcSemanal, diasNoLaborables, periodo, data?.escaleraObjetivosManuales, codigosSinVuala]);
+  }, [vendedores, ventas, avanceDia, otcDia, otcSemanal, diasNoLaborables, periodo, dobleObjetivo, vistaEf, data?.escaleraObjetivosManuales, codigosSinVuala]);
 
   // ---- Snapshot para el bot de WhatsApp (tabla resumen_vendedores) ----
   // Mismos números que se ven en pantalla: MAX del periodo + avance del día
@@ -2008,11 +2030,14 @@ export default function App() {
         const rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
         const num = (v) => Number(v || 0) || 0;
 
+        // La columna TRAMO (1 o 2) dice a qué objetivo del mes va esa fila.
+        // Sin columna TRAMO, todo va al tramo 1 (igual que siempre).
         const byRuta = {};
         rows.forEach((r) => {
           const ruta = String(r.RUTA || r.Ruta || r.ruta || "").trim();
           if (!ruta) return;
-          byRuta[ruta.toLowerCase()] = {
+          const tramo = String(r.TRAMO || r.Tramo || r.tramo || "1").trim() === "2" ? "2" : "1";
+          const metas = {
             open: num(r.OPEN), champions: num(r.CHAMPIONS), max: num(r.MAX),
             visitasEfectivas: num(r.VISITAS_EFECTIVAS),
             iceMix: num(r["ICE MIX"]), blossMix: num(r["BLOSS MIX"]),
@@ -2020,6 +2045,9 @@ export default function App() {
             champIce: num(r.CHAM_ICE), champBlossSumm: num(r["CHAM_BLOSS-SUMM"]),
             champFaronet: num(r.CHAM_FARONET), otc: num(r.OTC), otcDiario: r.OTC_DIA !== undefined && r.OTC_DIA !== "" ? num(r.OTC_DIA) : 1600,
           };
+          const k = ruta.toLowerCase();
+          byRuta[k] = byRuta[k] || {};
+          byRuta[k][tramo] = metas;
         });
 
         if (Object.keys(byRuta).length === 0) {
@@ -2028,19 +2056,22 @@ export default function App() {
         }
 
         await persistParcialFresco((fresca) => {
+          const aplica = (prev, m) => ({
+            objetivos: m["1"] ? { ...blankObjetivos(), ...m["1"] } : (prev?.objetivos || blankObjetivos()),
+            objetivos2: m["2"] ? { ...blankObjetivos(), ...m["2"] } : (prev?.objetivos2 || blankObjetivos()),
+          });
           let vendedoresFrescos = (fresca.vendedores || []).map((v) => {
             const match = byRuta[v.name.trim().toLowerCase()];
             if (!match) return v;
             delete byRuta[v.name.trim().toLowerCase()];
-            return { ...v, objetivos: { ...blankObjetivos(), ...match } };
+            return { ...v, ...aplica(v, match) };
           });
-          // Rutas nuevas que no existían aún
           Object.entries(byRuta).forEach(([key, match]) => {
-            vendedoresFrescos.push({ id: "v" + Date.now() + Math.random(), name: key.toUpperCase(), objetivos: { ...blankObjetivos(), ...match } });
+            vendedoresFrescos.push({ id: "v" + Date.now() + Math.random(), name: key.toUpperCase(), ...aplica(null, match) });
           });
           return { vendedores: vendedoresFrescos };
         });
-        setObjStatus(`Objetivos actualizados para ${rows.length} rutas.`);
+        setObjStatus(`Objetivos actualizados para ${Object.keys(byRuta).length || rows.length} rutas.`);
       } catch (err) {
         setObjStatus("No se pudo leer el archivo. ¿Es un .xlsx o .csv válido?");
       }
@@ -2049,23 +2080,43 @@ export default function App() {
     e.target.value = "";
   }
 
+  // Config de los dos objetivos del mes (prender/apagar + fechas de cada tramo)
+  function updateDobleObjetivo(parcial) {
+    persistFresco((fresca) => {
+      const prev = fresca.dobleObjetivo || {};
+      const corte = `${(fresca.periodo?.inicio || firstOfMonthISO()).slice(0, 8)}22`;
+      const sigDia = (iso) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+      const base = {
+        activo: prev.activo || false,
+        t1: prev.t1 || { inicio: fresca.periodo?.inicio || firstOfMonthISO(), fin: corte },
+        t2: prev.t2 || { inicio: sigDia(corte), fin: fresca.periodo?.fin || lastOfMonthISO() },
+      };
+      return { dobleObjetivo: { ...base, ...parcial, t1: { ...base.t1, ...(parcial.t1 || {}) }, t2: { ...base.t2, ...(parcial.t2 || {}) } } };
+    });
+  }
+
   function downloadObjetivosTemplate() {
-    const filas = (data.vendedores || []).map((v) => ({
+    const activo = data?.dobleObjetivo?.activo;
+    const filaDe = (v, tramo, obj) => ({
       RUTA: v.name,
-      OPEN: v.objetivos?.open || 0,
-      CHAMPIONS: v.objetivos?.champions || 0,
-      MAX: v.objetivos?.max || 0,
-      VISITAS_EFECTIVAS: v.objetivos?.visitasEfectivas || 0,
-      "ICE MIX": v.objetivos?.iceMix || 0,
-      "BLOSS MIX": v.objetivos?.blossMix || 0,
-      "SUMM MIX": v.objetivos?.summMix || 0,
-      FARONET: v.objetivos?.faronet || 0,
-      CHAM_ICE: v.objetivos?.champIce || 0,
-      "CHAM_BLOSS-SUMM": v.objetivos?.champBlossSumm || 0,
-      CHAM_FARONET: v.objetivos?.champFaronet || 0,
-      OTC: v.objetivos?.otc || 0,
-      OTC_DIA: v.objetivos?.otcDiario || 0,
-    }));
+      TRAMO: tramo,
+      OPEN: obj?.open || 0,
+      CHAMPIONS: obj?.champions || 0,
+      MAX: obj?.max || 0,
+      VISITAS_EFECTIVAS: obj?.visitasEfectivas || 0,
+      "ICE MIX": obj?.iceMix || 0,
+      "BLOSS MIX": obj?.blossMix || 0,
+      "SUMM MIX": obj?.summMix || 0,
+      FARONET: obj?.faronet || 0,
+      CHAM_ICE: obj?.champIce || 0,
+      "CHAM_BLOSS-SUMM": obj?.champBlossSumm || 0,
+      CHAM_FARONET: obj?.champFaronet || 0,
+      OTC: obj?.otc || 0,
+      OTC_DIA: obj?.otcDiario || 0,
+    });
+    const filas = (data.vendedores || []).flatMap((v) =>
+      activo ? [filaDe(v, 1, v.objetivos), filaDe(v, 2, v.objetivos2)] : [filaDe(v, 1, v.objetivos)]
+    );
     const ws = XLSX.utils.json_to_sheet(filas);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Objetivos");
@@ -4040,6 +4091,10 @@ export default function App() {
           onObjetivosFile={handleObjetivosFile}
           objFileInputRef={objFileInputRef}
           onDownloadObjetivosTemplate={downloadObjetivosTemplate}
+          dobleObjetivo={dobleObjetivo}
+          vistaObjetivo={vistaEf}
+          onVistaObjetivo={setVistaObjetivo}
+          onDobleObjetivo={updateDobleObjetivo}
           objStatus={objStatus}
           onObjetivoVisitasFile={handleObjetivoVisitasFile}
           objetivoVisitasFileInputRef={objetivoVisitasFileInputRef}
