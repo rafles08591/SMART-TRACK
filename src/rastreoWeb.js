@@ -30,7 +30,7 @@ async function mandar(ruta) {
 
 export function useRastreoWeb(ruta) {
   useEffect(() => {
-    if (!/^J\d{3}$/.test(String(ruta || ""))) return;
+    if (!/^(J\d{3}|SUP[12])$/.test(String(ruta || ""))) return;
     mandar(ruta);
     const id = setInterval(() => mandar(ruta), CADA_MS);
     const vis = () => mandar(ruta);
