@@ -2082,7 +2082,7 @@ export default function App() {
 
   // Config de los dos objetivos del mes (prender/apagar + fechas de cada tramo)
   function updateDobleObjetivo(parcial) {
-    persistFresco((fresca) => {
+    persistParcialFresco((fresca) => {
       const prev = fresca.dobleObjetivo || {};
       const corte = `${(fresca.periodo?.inicio || firstOfMonthISO()).slice(0, 8)}22`;
       const sigDia = (iso) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
