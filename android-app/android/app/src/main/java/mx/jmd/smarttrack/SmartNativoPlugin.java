@@ -240,4 +240,62 @@ public class SmartNativoPlugin extends Plugin {
     private void pedirPermisoBt() {
         if (Build.VERSION.SDK_INT >= 31) ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.BLUETOOTH_CONNECT }, 4810);
     }
+
+    // ⬇️ Descarga el APK desde una liga y abre el instalador de Android.
+    @PluginMethod
+    public void instalarApk(final PluginCall call) {
+        final String url = call.getString("url", "");
+        if (url == null || url.isEmpty()) { call.reject("Falta la liga del APK."); return; }
+        final Context c = getContext();
+        if (Build.VERSION.SDK_INT >= 26 && !c.getPackageManager().canRequestPackageInstalls()) {
+            try { abrir(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()))); } catch (Exception ignored) {}
+            call.reject("Activa \"Instalar apps desconocidas\" para SMART-TRACK y vuelve a intentar.");
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                java.net.HttpURLConnection conn = null;
+                try {
+                    java.io.File out = new java.io.File(c.getCacheDir(), "update.apk");
+                    if (out.exists()) out.delete();
+                    String actual = url; int saltos = 0;
+                    while (true) {
+                        conn = (java.net.HttpURLConnection) new java.net.URL(actual).openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(30000);
+                        conn.setReadTimeout(60000);
+                        int code = conn.getResponseCode();
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                            String loc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            if (loc == null || ++saltos > 6) throw new Exception("Demasiadas redirecciones");
+                            actual = loc;
+                            continue;
+                        }
+                        if (code != 200) throw new Exception("La descarga falló (" + code + ")");
+                        break;
+                    }
+                    java.io.InputStream in = conn.getInputStream();
+                    java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                    fos.flush();
+                    fos.close();
+                    in.close();
+                    conn.disconnect();
+
+                    Uri uri = androidx.core.content.FileProvider.getUriForFile(c, c.getPackageName() + ".fileprovider", out);
+                    Intent i = new Intent(Intent.ACTION_VIEW);
+                    i.setDataAndType(uri, "application/vnd.android.package-archive");
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    c.startActivity(i);
+                    call.resolve();
+                } catch (Exception e) {
+                    if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
+                    call.reject("No se pudo actualizar: " + e.getMessage());
+                }
+            }
+        }).start();
+    }
 }
