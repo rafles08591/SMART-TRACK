@@ -11,12 +11,18 @@ import android.provider.Settings;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.firebase.messaging.FirebaseMessaging;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothSocket;
+import java.io.OutputStream;
+import java.util.UUID;
 
 /** Puente entre SMART-TRACK (web) y Android: permisos, token de avisos (FCM) y el reloj de CLO. */
 @CapacitorPlugin(name = "SmartNativo")
@@ -170,5 +176,68 @@ public class SmartNativoPlugin extends Plugin {
     public void detenerReloj(PluginCall call) {
         RelojService.detener(getContext());
         call.resolve();
+    }
+
+    // 🖨️ Lista las impresoras Bluetooth ya emparejadas (SPP clásico).
+    @PluginMethod
+    public void listarImpresoras(PluginCall call) {
+        if (!permisoBt()) { pedirPermisoBt(); call.reject("Concede el permiso de Bluetooth y vuelve a intentar."); return; }
+        BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+        if (ad == null) { call.reject("Este equipo no tiene Bluetooth."); return; }
+        if (!ad.isEnabled()) { call.reject("Enciende el Bluetooth."); return; }
+        JSArray arr = new JSArray();
+        try {
+            for (BluetoothDevice d : ad.getBondedDevices()) {
+                JSObject o = new JSObject();
+                o.put("name", d.getName());
+                o.put("address", d.getAddress());
+                arr.put(o);
+            }
+        } catch (SecurityException e) { call.reject("Falta el permiso de Bluetooth."); return; }
+        JSObject r = new JSObject();
+        r.put("dispositivos", arr);
+        call.resolve(r);
+    }
+
+    // 🖨️ Imprime texto (ESC/POS) en la impresora térmica por Bluetooth SPP.
+    @PluginMethod
+    public void imprimir(final PluginCall call) {
+        final String address = call.getString("address", "");
+        final String texto = call.getString("texto", "");
+        if (address == null || address.isEmpty()) { call.reject("Falta la impresora."); return; }
+        if (!permisoBt()) { pedirPermisoBt(); call.reject("Concede el permiso de Bluetooth y reintenta."); return; }
+        final BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+        if (ad == null || !ad.isEnabled()) { call.reject("Enciende el Bluetooth."); return; }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                BluetoothSocket sock = null;
+                try {
+                    BluetoothDevice dev = ad.getRemoteDevice(address);
+                    UUID spp = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+                    sock = dev.createRfcommSocketToServiceRecord(spp);
+                    try { ad.cancelDiscovery(); } catch (Exception ignored) {}
+                    sock.connect();
+                    OutputStream os = sock.getOutputStream();
+                    os.write(new byte[] { 0x1b, 0x40 });                                       // ESC @  reinicia
+                    os.write(texto == null ? new byte[0] : texto.getBytes("ISO-8859-1"));       // cuerpo
+                    os.write(new byte[] { 0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00 });                // avance + corte
+                    os.flush();
+                    Thread.sleep(400);
+                    call.resolve();
+                } catch (Exception e) {
+                    call.reject("No se pudo imprimir: " + e.getMessage());
+                } finally {
+                    if (sock != null) { try { sock.close(); } catch (Exception ignored) {} }
+                }
+            }
+        }).start();
+    }
+
+    private boolean permisoBt() {
+        if (Build.VERSION.SDK_INT < 31) return true;
+        return ContextCompat.checkSelfPermission(getContext(), Manifest.permission.BLUETOOTH_CONNECT) == 0;
+    }
+    private void pedirPermisoBt() {
+        if (Build.VERSION.SDK_INT >= 31) ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.BLUETOOTH_CONNECT }, 4810);
     }
 }
