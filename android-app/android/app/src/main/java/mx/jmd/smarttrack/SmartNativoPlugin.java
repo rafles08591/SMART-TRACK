@@ -13,10 +13,13 @@ import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import com.google.firebase.messaging.FirebaseMessaging;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -25,7 +28,12 @@ import java.io.OutputStream;
 import java.util.UUID;
 
 /** Puente entre SMART-TRACK (web) y Android: permisos, token de avisos (FCM) y el reloj de CLO. */
-@CapacitorPlugin(name = "SmartNativo")
+@CapacitorPlugin(
+    name = "SmartNativo",
+    permissions = {
+        @Permission(alias = "bluetooth", strings = { Manifest.permission.BLUETOOTH_CONNECT })
+    }
+)
 public class SmartNativoPlugin extends Plugin {
 
     @PluginMethod
@@ -181,7 +189,15 @@ public class SmartNativoPlugin extends Plugin {
     // 🖨️ Lista las impresoras Bluetooth ya emparejadas (SPP clásico).
     @PluginMethod
     public void listarImpresoras(PluginCall call) {
-        if (!permisoBt()) { pedirPermisoBt(); call.reject("Concede el permiso de Bluetooth y vuelve a intentar."); return; }
+        if (necesitaPermisoBt()) { requestPermissionForAlias("bluetooth", call, "cbListar"); return; }
+        doListar(call);
+    }
+    @PermissionCallback
+    private void cbListar(PluginCall call) {
+        if (!permisoBt()) { call.reject("Sin permiso de Bluetooth no puedo ver las impresoras."); return; }
+        doListar(call);
+    }
+    private void doListar(PluginCall call) {
         BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
         if (ad == null) { call.reject("Este equipo no tiene Bluetooth."); return; }
         if (!ad.isEnabled()) { call.reject("Enciende el Bluetooth."); return; }
@@ -202,10 +218,18 @@ public class SmartNativoPlugin extends Plugin {
     // 🖨️ Imprime texto (ESC/POS) en la impresora térmica por Bluetooth SPP.
     @PluginMethod
     public void imprimir(final PluginCall call) {
+        if (necesitaPermisoBt()) { requestPermissionForAlias("bluetooth", call, "cbImprimir"); return; }
+        doImprimir(call);
+    }
+    @PermissionCallback
+    private void cbImprimir(PluginCall call) {
+        if (!permisoBt()) { call.reject("Sin permiso de Bluetooth no puedo imprimir."); return; }
+        doImprimir(call);
+    }
+    private void doImprimir(final PluginCall call) {
         final String address = call.getString("address", "");
         final String texto = call.getString("texto", "");
         if (address == null || address.isEmpty()) { call.reject("Falta la impresora."); return; }
-        if (!permisoBt()) { pedirPermisoBt(); call.reject("Concede el permiso de Bluetooth y reintenta."); return; }
         final BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
         if (ad == null || !ad.isEnabled()) { call.reject("Enciende el Bluetooth."); return; }
         new Thread(new Runnable() {
@@ -237,8 +261,8 @@ public class SmartNativoPlugin extends Plugin {
         if (Build.VERSION.SDK_INT < 31) return true;
         return ContextCompat.checkSelfPermission(getContext(), Manifest.permission.BLUETOOTH_CONNECT) == 0;
     }
-    private void pedirPermisoBt() {
-        if (Build.VERSION.SDK_INT >= 31) ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.BLUETOOTH_CONNECT }, 4810);
+    private boolean necesitaPermisoBt() {
+        return Build.VERSION.SDK_INT >= 31 && getPermissionState("bluetooth") != PermissionState.GRANTED;
     }
 
     // ⬇️ Descarga el APK desde una liga y abre el instalador de Android.
