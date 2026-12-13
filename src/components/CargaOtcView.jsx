@@ -182,6 +182,81 @@ function TarjetaFirma({ titulo, clave, info, puede, onGuardada, nombreSugerido }
 }
 
 // rutaFija: versión del VENDEDOR (solo ve su ruta, sin editar): qué trae, qué le toca cargar y qué se le surtió.
+// ───────────── 🖨️ Impresora térmica Bluetooth (Web Bluetooth · ESC/POS)
+// Servicios serie más comunes en impresoras térmicas BLE (58/80mm).
+const BT_SERVICIOS = [
+  "000018f0-0000-1000-8000-00805f9b34fb",
+  "0000ff00-0000-1000-8000-00805f9b34fb",
+  "49535343-fe7d-4ae5-8fa9-9fafd205e455",
+  "e7810a71-73ae-499d-8c15-faa9aef0c3f2",
+];
+let BT = { device: null, car: null };
+async function vincularImpresoraBT() {
+  if (!navigator.bluetooth) throw new Error("Este navegador no soporta Bluetooth. Usa Chrome en Android (en el APK se necesita permiso de Bluetooth).");
+  const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BT_SERVICIOS });
+  const server = await device.gatt.connect();
+  let car = null;
+  for (const uuid of BT_SERVICIOS) {
+    try { const svc = await server.getPrimaryService(uuid); const cs = await svc.getCharacteristics(); car = cs.find((c) => c.properties.write || c.properties.writeWithoutResponse); if (car) break; } catch (e) {}
+  }
+  if (!car) {
+    const svcs = await server.getPrimaryServices();
+    for (const svc of svcs) { const cs = await svc.getCharacteristics(); const c = cs.find((x) => x.properties.write || x.properties.writeWithoutResponse); if (c) { car = c; break; } }
+  }
+  if (!car) throw new Error("No encontré una característica de impresión en esa impresora.");
+  BT = { device, car };
+  device.addEventListener("gattserverdisconnected", () => { BT.car = null; });
+  return device.name || "Impresora";
+}
+async function asegurarBT() {
+  if (BT.car) return BT.device?.name || "Impresora";
+  if (BT.device && BT.device.gatt && !BT.device.gatt.connected) {
+    try { await BT.device.gatt.connect(); } catch (e) {}
+  }
+  if (BT.car) return BT.device?.name || "Impresora";
+  return await vincularImpresoraBT();
+}
+const sinAcentoAscii = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\x20-\x7E\n]/g, " ");
+async function imprimirTextoBT(texto) {
+  if (!BT.car) throw new Error("Vincula primero la impresora.");
+  const enc = new TextEncoder();
+  const init = new Uint8Array([0x1b, 0x40]);                 // ESC @  reinicia
+  const cut = new Uint8Array([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]); // avance + corte
+  const body = enc.encode(sinAcentoAscii(texto));
+  const data = new Uint8Array([...init, ...body, ...cut]);
+  const chunk = 180;
+  for (let i = 0; i < data.length; i += chunk) {
+    const slice = data.slice(i, i + chunk);
+    if (BT.car.properties.writeWithoutResponse) await BT.car.writeValueWithoutResponse(slice);
+    else await BT.car.writeValue(slice);
+    await new Promise((r) => setTimeout(r, 18));
+  }
+}
+// Arma el ticket de 58mm (~32 caracteres) con lo que se va a cargar.
+function ticketCargaTxt({ ruta, fecha, vendedor, items, piezas, monto }) {
+  const W = 32;
+  const centro = (s) => { s = String(s); const n = Math.max(0, Math.floor((W - s.length) / 2)); return " ".repeat(n) + s; };
+  const linea = (l, r) => { l = String(l); r = String(r); const sp = Math.max(1, W - l.length - r.length); return l + " ".repeat(sp) + r; };
+  const sep = "-".repeat(W);
+  let t = "";
+  t += centro("J M D") + "\n";
+  t += centro("CARGA OTC - " + ruta) + "\n";
+  t += "Fecha: " + fecha + "\n";
+  if (vendedor) t += "Vend.: " + vendedor + "\n";
+  t += sep + "\n";
+  t += "CANT ARTICULO\n";
+  t += sep + "\n";
+  for (const it of items) {
+    const c = String(it.cantidad ?? 0).padStart(3, " ");
+    t += c + "  " + String(it.articulo).slice(0, 26) + "\n";
+  }
+  t += sep + "\n";
+  t += linea("Piezas:", piezas) + "\n";
+  if (monto) t += linea("Monto:", monto) + "\n";
+  t += "\n\nRecibe: ______________\n";
+  return t;
+}
+
 export default function CargaOtcView({ data, persistFresco, puedeEditar = true, quien = "", rutaFija = null, onRegresar = null, onRefrescar = null, refrescando = false }) {
   const co = data?.almacen?.cargaOtc || {};
   const base = co.base || BASE_INICIAL;
@@ -197,6 +272,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [estado, setEstado] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [panelMachote, setPanelMachote] = useState(false);
+  const [verRuta, setVerRuta] = useState(!!rutaFija); // almacén: primero elige ruta; al abrir una, solo se ve esa
+  const [impresora, setImpresora] = useState(BT.device?.name || null);
   const [resumen, setResumen] = useState(false);
   const [verRetro, setVerRetro] = useState(false);
   const [buscador, setBuscador] = useState(false);
@@ -560,6 +637,21 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const alertas = calc.filter((x) => x.diasSin >= DIAS_ALERTA && (x.actual || 0) > 0).sort((a, b) => b.diasSin - a.diasSin);
   const nCargar = calc.filter(enResumen).length;
 
+  // 🖨️ Vincular / imprimir en impresora térmica Bluetooth
+  const vincularImpresora = async () => {
+    try { setEstado("🔵 Elige tu impresora Bluetooth…"); const n = await vincularImpresoraBT(); setImpresora(n); setEstado(`✅ Impresora vinculada: ${n}`); }
+    catch (e) { if (e?.name === "NotFoundError") setEstado("Vinculación cancelada."); else setEstado("❌ " + (e?.message || e)); }
+  };
+  const imprimirCarga = async () => {
+    try {
+      const items = calc.filter(enResumen).map((x) => ({ cantidad: x.ok && x.surtido != null ? x.surtido : (x.aCargar || 0), articulo: x.articulo, codigo: x.codigo }));
+      if (!items.length) { setEstado("No hay nada que imprimir en esta ruta."); return; }
+      setEstado("🖨️ Imprimiendo…"); await asegurarBT(); setImpresora(BT.device?.name || "Impresora");
+      await imprimirTextoBT(ticketCargaTxt({ ruta, fecha, vendedor: meta[ruta]?.vendedor || "", items, piezas: tot.surtido, monto: money(tot.monto) }));
+      setEstado("✅ Enviado a la impresora.");
+    } catch (e) { if (e?.name === "NotFoundError") setEstado("Impresión cancelada."); else setEstado("❌ " + (e?.message || e)); }
+  };
+
   // ───────────── ⚙️ CONFIGURACIÓN
   if (vista === "config" && !rutaFija) {
     return (
@@ -598,15 +690,74 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
             {RUTAS_C.map((r) => <TarjetaFirma key={r} titulo={`🚚 Vendedor ${r} (recibe)`} clave={`vendedor_${r}`} info={firmas[`vendedor_${r}`]} nombreSugerido={meta[r]?.vendedor} puede={puedeEditar} onGuardada={guardarFirma(`vendedor_${r}`)} />)}
           </div>
         </div>
+        <div style={caja}>
+          <div style={{ fontWeight: 900, marginBottom: 4 }}>🖨️ Impresora térmica (Bluetooth)</div>
+          <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 10 }}>
+            Vincula una impresora térmica por Bluetooth para imprimir la carga de cada ruta como ticket. {impresora ? <>Actual: <b style={{ color: "#3DDC97" }}>{impresora}</b>.</> : "Ninguna vinculada."} Funciona en Chrome (Android); en el APK requiere permiso de Bluetooth.
+          </div>
+          <button className="btn-ghost" onClick={vincularImpresora}>🔵 {impresora ? "Cambiar impresora" : "Vincular impresora Bluetooth"}</button>
+        </div>
         {estado && <div style={{ fontSize: 13, color: estado.startsWith("❌") ? "#FF6B6B" : "#94a3b8" }}>{estado}</div>}
       </div>
     );
   }
 
-  // ───────────── 🛒 CARGA DEL DÍA
+  // ───────────── 🛒 CARGA DEL DÍA — selector de ruta (solo almacén; al abrir una, se ve solo esa)
+  if (!rutaFija && !verRuta) {
+    return (
+      <div style={{ textAlign: "left" }}>
+        {(puedeEditar || onRegresar || onRefrescar) && barra(puedeEditar)}
+        <div style={{ fontSize: 13.5, color: "#94a3b8", marginBottom: 12 }}>Elige una ruta para ver y surtir su carga.</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(104px, 1fr))", gap: 10, marginBottom: 16 }}>
+          {RUTAS_C.map((r) => {
+            const a = avanceRuta(r), completo = a.guardada && !a.faltan, sinG = !!borradores.current[`${fecha}|${r}`];
+            return (
+              <button key={r} onClick={() => { cambiar(r, fecha); setVerRuta(true); }} style={{
+                borderRadius: 14, padding: "16px 10px", cursor: "pointer", textAlign: "center",
+                background: "#141b2c", color: "#E8EDF5", border: `1px solid ${completo ? "#3DDC97" : a.faltan ? "#FF6B6B" : sinG ? "#F2B134" : "#1E2A42"}`,
+              }}>
+                <div style={{ fontWeight: 900, fontSize: 20 }}>{r}</div>
+                <div style={{ fontSize: 11, opacity: 0.85, marginTop: 4 }}>{sinG ? "✎ sin guardar" : !a.guardada ? `${a.n} SKUs` : a.faltan ? `⚠ ${a.faltan} sin surtir` : "✓ surtida"}</div>
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input type="date" value={fecha} onChange={(e) => cambiar(ruta, e.target.value || hoyISO())} style={{ ...inp, width: 150, textAlign: "left" }} />
+          <button className="btn" style={{ fontSize: 13 }} onClick={abrirPanelMachote}>📥 Machote de carga</button>
+          {impresora && <span style={{ fontSize: 12, color: "#64748b" }}>🖨️ {impresora}</span>}
+        </div>
+        {panelMachote && (
+          <div style={{ ...caja, border: "1px solid #F2B13466", marginTop: 12 }}>
+            <div style={{ fontWeight: 800, marginBottom: 8 }}>¿Qué rutas van en el machote del {fecha}?</div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+              {RUTAS_C.map((r) => {
+                const on = selMachote.includes(r), conf = confirmada(r);
+                return <button key={r} disabled={!conf} title={conf ? "" : "Aún no se confirma (guarda la carga de esta ruta)"} onClick={() => setSelMachote((s) => (on ? s.filter((x) => x !== r) : [...s, r].sort()))} style={{ padding: "7px 12px", borderRadius: 10, cursor: conf ? "pointer" : "not-allowed", fontWeight: 800, opacity: conf ? 1 : 0.5, border: `1px solid ${on ? "#3DDC97" : "#334155"}`, background: on ? "#3DDC9722" : "transparent", color: on ? "#3DDC97" : "#94a3b8" }}>{on ? "✓ " : ""}{r}{!conf ? " · sin confirmar" : ""}</button>;
+              })}
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button className="btn" disabled={!selMachote.length} onClick={machote}>⬇️ Descargar machote ({selMachote.length} {selMachote.length === 1 ? "ruta" : "rutas"})</button>
+              <button className="btn-ghost" onClick={() => setPanelMachote(false)}>Cancelar</button>
+            </div>
+            <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Solo entran las rutas confirmadas (guardadas) y de ellas solo lo marcado con ✓ (surtido total o parcial); lo que tiene ✕ no va. OTC y Carga PWST salen calculadas.</div>
+          </div>
+        )}
+        {estado && <div style={{ fontSize: 13, marginTop: 10, color: estado.startsWith("❌") ? "#FF6B6B" : "#94a3b8" }}>{estado}</div>}
+      </div>
+    );
+  }
+
+  // ───────────── 🛒 CARGA DEL DÍA — ruta abierta (solo lo de la ruta seleccionada)
   return (
     <div style={{ textAlign: "left" }}>
       {!rutaFija && (puedeEditar || onRegresar || onRefrescar) && barra(puedeEditar)}
+      {!rutaFija && (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 12 }}>
+          <button className="btn-ghost" style={{ fontWeight: 800 }} onClick={() => setVerRuta(false)} title="Volver a elegir ruta">‹ Rutas</button>
+          <div style={{ fontWeight: 900, fontSize: 18, color: "#F2B134" }}>🚚 {ruta}</div>
+        </div>
+      )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
         <input type="date" value={fecha} onChange={(e) => cambiar(ruta, e.target.value || hoyISO())} style={{ ...inp, width: 150, textAlign: "left" }} />
         {fecha !== hoyISO() && <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => cambiar(ruta, hoyISO())}>Hoy</button>}
@@ -622,29 +773,12 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           <style>{`@keyframes retroPulso{0%{box-shadow:0 0 0 0 #f59e0b99}70%{box-shadow:0 0 0 12px #f59e0b00}100%{box-shadow:0 0 0 0 #f59e0b00}}.retro-pulso{animation:retroPulso 1.6s infinite}`}</style>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {!rutaFija && <button className="btn" style={{ fontSize: 13 }} onClick={abrirPanelMachote}>📥 Machote de carga</button>}
+          <button className="btn-ghost" style={{ fontSize: 13 }} onClick={imprimirCarga} title="Imprimir la carga de esta ruta en la impresora térmica Bluetooth">🖨️ Imprimir</button>
           {rutaFija
             ? <button className="btn-ghost" style={{ fontSize: 13, opacity: guardado ? 1 : 0.55 }} disabled={!guardado} onClick={cargaFirmada} title={guardado ? "Tu hoja de carga de este día, firmada" : "Almacén aún no confirma tu carga de este día"}>{guardado ? `📄 Mi hoja de carga ${ruta}` : "📄 Hoja de carga: almacén aún no confirma"}</button>
             : <button className="btn-ghost" style={{ fontSize: 13 }} onClick={cargaFirmada} title="Formato CARGAS BÁSICAS OTC de esta ruta, lleno y firmado">📄 Carga básica {ruta} firmada</button>}
         </div>
       </div>
-
-      {panelMachote && !rutaFija && (
-        <div style={{ ...caja, border: "1px solid #F2B13466" }}>
-          <div style={{ fontWeight: 800, marginBottom: 8 }}>¿Qué rutas van en el machote del {fecha}?</div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-            {RUTAS_C.map((r) => {
-              const on = selMachote.includes(r), conf = confirmada(r);
-              return <button key={r} disabled={!conf} title={conf ? "" : "Aún no se confirma (guarda la carga de esta ruta)"} onClick={() => setSelMachote((s) => (on ? s.filter((x) => x !== r) : [...s, r].sort()))} style={{ padding: "7px 12px", borderRadius: 10, cursor: conf ? "pointer" : "not-allowed", fontWeight: 800, opacity: conf ? 1 : 0.5, border: `1px solid ${on ? "#3DDC97" : "#334155"}`, background: on ? "#3DDC9722" : "transparent", color: on ? "#3DDC97" : "#94a3b8" }}>{on ? "✓ " : ""}{r}{!conf ? " · sin confirmar" : ""}</button>;
-            })}
-          </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button className="btn" disabled={!selMachote.length} onClick={machote}>⬇️ Descargar machote ({selMachote.length} {selMachote.length === 1 ? "ruta" : "rutas"})</button>
-            <button className="btn-ghost" onClick={() => setPanelMachote(false)}>Cancelar</button>
-          </div>
-          <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Solo entran las rutas confirmadas (guardadas) y de ellas solo lo marcado con ✓ (surtido total o parcial); lo que tiene ✕ no va. OTC y Carga PWST salen calculadas.</div>
-        </div>
-      )}
 
       {rutaFija && (
         <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 12, background: "#0f172a", border: "1px solid #1E2A42", fontSize: 13, color: "#cbd5e1" }}>
@@ -652,20 +786,6 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           {!firmaV?.en && <div style={{ marginTop: 10 }}><TarjetaFirma titulo="✍️ Registra tu firma (una sola vez) para tus hojas de carga" clave={`vendedor_${ruta}`} info={firmaV} nombreSugerido={meta[ruta]?.vendedor} puede onGuardada={guardarFirma(`vendedor_${ruta}`)} /></div>}
         </div>
       )}
-      {!rutaFija && <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 6, marginBottom: 12 }}>
-        {RUTAS_C.map((r) => {
-          const a = avanceRuta(r), act = r === ruta, completo = a.guardada && !a.faltan;
-          return (
-            <button key={r} onClick={() => cambiar(r, fecha)} style={{
-              flex: "0 0 auto", borderRadius: 12, padding: "8px 12px", cursor: "pointer", textAlign: "center", minWidth: 74,
-              background: act ? "#F2B134" : "#141b2c", color: act ? "#111" : "#E8EDF5", border: `1px solid ${act ? "#F2B134" : completo ? "#3DDC97" : a.faltan ? "#FF6B6B" : "#1E2A42"}`,
-            }}>
-              <div style={{ fontWeight: 900, fontSize: 14 }}>{r}</div>
-              <div style={{ fontSize: 10.5, opacity: 0.8 }}>{(act ? sucio : !!borradores.current[`${fecha}|${r}`]) ? "✎ sin guardar" : !a.guardada ? `${a.n} SKUs` : a.faltan ? `⚠ ${a.faltan} sin surtir` : "✓ surtida"}</div>
-            </button>
-          );
-        })}
-      </div>}
 
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10, fontSize: 12.5, color: "#94a3b8" }}>
         {stockRuta ? (
