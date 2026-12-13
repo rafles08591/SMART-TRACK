@@ -191,6 +191,11 @@ const BT_SERVICIOS = [
   "e7810a71-73ae-499d-8c15-faa9aef0c3f2",
 ];
 let BT = { device: null, car: null };
+// En el APK (Capacitor) usamos el plugin nativo SmartNativo (Bluetooth SPP clásico); en Chrome, Web Bluetooth.
+const nativoBT = () => { const C = typeof window !== "undefined" ? window.Capacitor : null; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.SmartNativo ? C.Plugins.SmartNativo : null; };
+function guardarImpresora(imp) { try { localStorage.setItem("bt_impresora", JSON.stringify(imp || null)); } catch (e) {} }
+function impresoraGuardada() { try { return JSON.parse(localStorage.getItem("bt_impresora") || "null"); } catch (e) { return null; } }
+async function listarImpresorasNativo() { const N = nativoBT(); if (!N) return []; const r = await N.listarImpresoras(); return (r && r.dispositivos) || []; }
 async function vincularImpresoraBT() {
   if (!navigator.bluetooth) throw new Error("Este navegador no soporta Bluetooth. Usa Chrome en Android (en el APK se necesita permiso de Bluetooth).");
   const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BT_SERVICIOS });
@@ -206,6 +211,7 @@ async function vincularImpresoraBT() {
   if (!car) throw new Error("No encontré una característica de impresión en esa impresora.");
   BT = { device, car };
   device.addEventListener("gattserverdisconnected", () => { BT.car = null; });
+  guardarImpresora({ name: device.name || "Impresora", web: true });
   return device.name || "Impresora";
 }
 async function asegurarBT() {
@@ -231,6 +237,18 @@ async function imprimirTextoBT(texto) {
     else await BT.car.writeValue(slice);
     await new Promise((r) => setTimeout(r, 18));
   }
+}
+// Imprime en el APK (nativo SPP) o en Chrome (Web Bluetooth), según dónde corra.
+async function imprimirTicket(texto) {
+  const N = nativoBT();
+  if (N) {
+    const imp = impresoraGuardada();
+    if (!imp || !imp.address) throw new Error("Primero elige la impresora en ⚙️ Configuración → Impresora.");
+    await N.imprimir({ address: imp.address, texto: sinAcentoAscii(texto) });
+    return;
+  }
+  await asegurarBT();
+  await imprimirTextoBT(texto);
 }
 // Arma el ticket de 58mm (~32 caracteres) con lo que se va a cargar.
 function ticketCargaTxt({ ruta, fecha, vendedor, items, piezas, monto }) {
@@ -273,7 +291,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [guardando, setGuardando] = useState(false);
   const [panelMachote, setPanelMachote] = useState(false);
   const [verRuta, setVerRuta] = useState(!!rutaFija); // almacén: primero elige ruta; al abrir una, solo se ve esa
-  const [impresora, setImpresora] = useState(BT.device?.name || null);
+  const [impresora, setImpresora] = useState(impresoraGuardada()?.name || null);
+  const [listaBt, setListaBt] = useState(null); // APK: lista de impresoras Bluetooth emparejadas para elegir
   const [resumen, setResumen] = useState(false);
   const [verRetro, setVerRetro] = useState(false);
   const [buscador, setBuscador] = useState(false);
@@ -637,17 +656,29 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const alertas = calc.filter((x) => x.diasSin >= DIAS_ALERTA && (x.actual || 0) > 0).sort((a, b) => b.diasSin - a.diasSin);
   const nCargar = calc.filter(enResumen).length;
 
-  // 🖨️ Vincular / imprimir en impresora térmica Bluetooth
+  // 🖨️ Vincular / imprimir en impresora térmica Bluetooth (APK nativo o Chrome web)
   const vincularImpresora = async () => {
-    try { setEstado("🔵 Elige tu impresora Bluetooth…"); const n = await vincularImpresoraBT(); setImpresora(n); setEstado(`✅ Impresora vinculada: ${n}`); }
-    catch (e) { if (e?.name === "NotFoundError") setEstado("Vinculación cancelada."); else setEstado("❌ " + (e?.message || e)); }
+    try {
+      if (nativoBT()) { // APK: muestra las impresoras ya emparejadas en Android para elegir
+        setEstado("🔵 Buscando impresoras emparejadas…");
+        const ds = await listarImpresorasNativo();
+        if (!ds.length) { setEstado("No hay dispositivos Bluetooth emparejados. Empareja la impresora en Ajustes de Android y vuelve."); return; }
+        setListaBt(ds); setEstado("");
+      } else { // Chrome: diálogo de Web Bluetooth
+        setEstado("🔵 Elige tu impresora Bluetooth…");
+        const n = await vincularImpresoraBT(); setImpresora(n); setEstado(`✅ Impresora vinculada: ${n}`);
+      }
+    } catch (e) { if (e?.name === "NotFoundError") setEstado("Vinculación cancelada."); else setEstado("❌ " + (e?.message || e)); }
   };
+  const elegirImpresoraNativa = (d) => { guardarImpresora({ name: d.name || d.address, address: d.address }); setImpresora(d.name || d.address); setListaBt(null); setEstado(`✅ Impresora: ${d.name || d.address}`); };
   const imprimirCarga = async () => {
     try {
-      const items = calc.filter(enResumen).map((x) => ({ cantidad: x.ok && x.surtido != null ? x.surtido : (x.aCargar || 0), articulo: x.articulo, codigo: x.codigo }));
-      if (!items.length) { setEstado("No hay nada que imprimir en esta ruta."); return; }
-      setEstado("🖨️ Imprimiendo…"); await asegurarBT(); setImpresora(BT.device?.name || "Impresora");
-      await imprimirTextoBT(ticketCargaTxt({ ruta, fecha, vendedor: meta[ruta]?.vendedor || "", items, piezas: tot.surtido, monto: money(tot.monto) }));
+      // Solo lo que REALMENTE se surte (surtido > 0). Lo marcado ✕ / "falta de inventario" no va al ticket.
+      const items = calc.filter((x) => (x.surtido || 0) > 0).map((x) => ({ cantidad: x.surtido, articulo: x.articulo, codigo: x.codigo }));
+      if (!items.length) { setEstado("No hay piezas surtidas que imprimir en esta ruta."); return; }
+      setEstado("🖨️ Imprimiendo…");
+      await imprimirTicket(ticketCargaTxt({ ruta, fecha, vendedor: meta[ruta]?.vendedor || "", items, piezas: tot.surtido, monto: money(tot.monto) }));
+      setImpresora(impresoraGuardada()?.name || impresora);
       setEstado("✅ Enviado a la impresora.");
     } catch (e) { if (e?.name === "NotFoundError") setEstado("Impresión cancelada."); else setEstado("❌ " + (e?.message || e)); }
   };
@@ -693,9 +724,18 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         <div style={caja}>
           <div style={{ fontWeight: 900, marginBottom: 4 }}>🖨️ Impresora térmica (Bluetooth)</div>
           <div style={{ fontSize: 12.5, color: "#94a3b8", marginBottom: 10 }}>
-            Vincula una impresora térmica por Bluetooth para imprimir la carga de cada ruta como ticket. {impresora ? <>Actual: <b style={{ color: "#3DDC97" }}>{impresora}</b>.</> : "Ninguna vinculada."} Funciona en Chrome (Android); en el APK requiere permiso de Bluetooth.
+            Imprime la carga de cada ruta como ticket. {impresora ? <>Actual: <b style={{ color: "#3DDC97" }}>{impresora}</b>.</> : "Ninguna elegida."} En el <b>APK</b>: empareja primero la impresora en Ajustes de Android → Bluetooth, y aquí la eliges. En <b>Chrome</b> se vincula directo.
           </div>
-          <button className="btn-ghost" onClick={vincularImpresora}>🔵 {impresora ? "Cambiar impresora" : "Vincular impresora Bluetooth"}</button>
+          <button className="btn-ghost" onClick={vincularImpresora}>🔵 {impresora ? "Cambiar impresora" : "Elegir / vincular impresora"}</button>
+          {listaBt && (
+            <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
+              <div style={{ fontSize: 12, color: "#94a3b8" }}>Impresoras emparejadas — toca la tuya:</div>
+              {listaBt.map((d) => (
+                <button key={d.address} className="btn-ghost" style={{ textAlign: "left", fontSize: 13 }} onClick={() => elegirImpresoraNativa(d)}>🖨️ {d.name || "(sin nombre)"} <span style={{ color: "#64748b", fontSize: 11 }}>· {d.address}</span></button>
+              ))}
+              <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => setListaBt(null)}>Cancelar</button>
+            </div>
+          )}
         </div>
         {estado && <div style={{ fontSize: 13, color: estado.startsWith("❌") ? "#FF6B6B" : "#94a3b8" }}>{estado}</div>}
       </div>
