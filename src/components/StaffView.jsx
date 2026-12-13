@@ -41,6 +41,7 @@ import FacturasView from "./FacturasView";
 import FacturasAdminView from "./FacturasAdminView";
 import FacturaKioskoView from "./FacturaKioskoView";
 import CargaOtcView from "./CargaOtcView";
+import ActualizarAppView from "./ActualizarAppView";
 import GpsRutasView, { rutasGpsPara, idGpsDe, activarRastreoSupervisor } from "./GpsRutasView";
 import { useRastreoWeb } from "../rastreoWeb";
 import NominaView from "./NominaView";
@@ -74,6 +75,7 @@ const TABS_NUEVAS = [
   { key: "almacen", label: "ALMACÉN", unit: "" },
   { key: "carga_otc", label: "CARGA OTC", unit: "" },   // acceso directo a Almacén → Carga OTC
   { key: "usuarios", label: "USUARIOS", unit: "" }, // alta/baja/PIN de usuarios (solo Gerente)
+  { key: "actualizar", label: "ACTUALIZAR APP", unit: "" }, // descarga e instala el último APK
 ];
 const OBJETIVO_TABS = [...OBJETIVO_TABS_BASE, ...TABS_NUEVAS.filter((n) => !OBJETIVO_TABS_BASE.some((t) => t.key === n.key))];
 
@@ -584,7 +586,12 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
               refrescando={refrescando}
             />
           )}
-          {pantallaAbierta && objTab !== "carga_otc" && (
+          {pantallaAbierta && objTab === "actualizar" && (
+            <SwipeBackScreen title="Actualizar app" onBack={() => setPantallaAbierta(false)}>
+              <ActualizarAppView />
+            </SwipeBackScreen>
+          )}
+          {pantallaAbierta && objTab !== "carga_otc" && objTab !== "actualizar" && (
             <SwipeBackScreen
               title={OBJETIVO_TABS.find((t) => t.key === objTab)?.label || objTab}
               onBack={() => setPantallaAbierta(false)}
