@@ -128,6 +128,7 @@ const META = {
   pwst:              { icon: "box",      color: "#94a3b8", fam: "📋 Operación" },
   almacen:           { icon: "warehouse",color: "#f59e0b", fam: "📋 Operación" },
   usuarios:          { icon: "userplus", color: "#38bdf8", fam: "⚙️ Configuración" },
+  actualizar:        { icon: "rocket",   color: "#3DDC97", fam: "⚙️ Configuración" },
 
   avisos:            { icon: "bell",     color: "#f87171", fam: "🔔 Avisos" },
 

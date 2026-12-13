@@ -21,6 +21,7 @@ import RelojClo from "./RelojClo";
 import AvisosVendedor from "./AvisosVendedor";
 import RobotinaMotiva from "./RobotinaMotiva";
 import CargaOtcView from "./CargaOtcView";
+import ActualizarAppView from "./ActualizarAppView";
 import { useRastreoWeb } from "../rastreoWeb";
 import MesaControlView from "./MesaControlView";
 import CuponeraView from "./CuponeraView";
@@ -137,7 +138,7 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
     .map((p) => `${p.titulo} — ${p.precio}${p.detalle ? ` — ${p.detalle}` : ""}`)
     .join("\n");
 
-  const esTabEspecial = tab === "dia" || tab === "mesa" || tab === "cuponera" || tab === "rally_otc" || tab === "avisos" || tab === "cargas" || tab === "unidades" || tab === "km" || tab === "facturas" || tab === "nomina" || tab === "sin_visita" || tab === "reloj_checador" || tab === "mi_fondo" || tab === "escalera" || tab === "cartera_vencida" || tab === "alta_cliente" || tab === "otc_ventas" || tab === "pedidos_otc" || tab === "carga_otc" || tab === "carreras" || tab === "carrera_mes" || tab === "scorecard" || tab === "mural_campeones";
+  const esTabEspecial = tab === "dia" || tab === "mesa" || tab === "cuponera" || tab === "rally_otc" || tab === "avisos" || tab === "cargas" || tab === "unidades" || tab === "km" || tab === "facturas" || tab === "nomina" || tab === "sin_visita" || tab === "reloj_checador" || tab === "mi_fondo" || tab === "escalera" || tab === "cartera_vencida" || tab === "alta_cliente" || tab === "otc_ventas" || tab === "pedidos_otc" || tab === "carga_otc" || tab === "carreras" || tab === "carrera_mes" || tab === "scorecard" || tab === "mural_campeones" || tab === "actualizar";
   const m = !esTabEspecial ? vendedor.tabs[tab] : null;
   const unit = OBJETIVO_TABS.find((t) => t.key === tab).unit;
   const chartData = unit === "units" ? vendedor.ventaPorDiaUnidades : vendedor.ventaPorDia;
@@ -191,7 +192,7 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
           tabs={
             data.permisosPersonalizados?.[vendedor.name]
               // 🛒 CARGA OTC siempre le sale al vendedor (es su hoja de carga y su retro), aunque tenga permisos personalizados
-              ? OBJETIVO_TABS.filter((t) => t.key === "carga_otc" || data.permisosPersonalizados[vendedor.name].includes(t.key))
+              ? OBJETIVO_TABS.filter((t) => t.key === "carga_otc" || t.key === "actualizar" || data.permisosPersonalizados[vendedor.name].includes(t.key))
               : OBJETIVO_TABS.filter((t) => {
                   if (t.key === "km") return RUTAS_CON_KM.includes(vendedor.name);
                   return !["gps_rutas", "tiempos", "rutas", "actividades_dia", "actividades_semana", "actividades_mes", "cotizador", "pwst", "tepic", "actividad", "creditos", "altas_cliente"].includes(t.key);
@@ -261,6 +262,8 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
         <PedidosOtcView rol="vendedor" rutaPropia={rutaCodigo} identidad={nombre || vendedor.name} />
       ) : tab === "carga_otc" ? (
         <CargaOtcView data={data} persistFresco={persistFresco} puedeEditar={false} rutaFija={rutaCodigo} quien={nombre || vendedor.name} />
+      ) : tab === "actualizar" ? (
+        <ActualizarAppView />
       ) : tab === "scorecard" ? (
         <ScorecardSemanalView data={data} porVendedor={porVendedor} rol="vendedor" rutaPropia={rutaCodigo} ventasPeriodo={ventasPeriodo} />
       ) : tab === "mural_campeones" ? (
