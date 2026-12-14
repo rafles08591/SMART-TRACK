@@ -888,7 +888,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
           ) : objTab === "avisos" ? (
             <AvisosView data={data} persist={persist} persistFresco={persistFresco} puedeCrear={puesto === "gerente" || esSupervisor1 || esSupervisor2} revisorNombre={revisorNombre} viewerKey={puesto} />
           ) : objTab === "avisos_push" ? (
-            <AvisosPushView quien={revisorNombre} />
+            <AvisosPushView quien={revisorNombre} data={data} persistFresco={persistFresco} />
           ) : objTab === "facturas" ? (
             (puesto === "gerente" || esSupervisor1) ? (
               <div>
