@@ -70,6 +70,16 @@ function leerExcelBase(wb) {
 
 const caja = { padding: "14px 16px", borderRadius: 14, background: "#0f172a", border: "1px solid #1E2A42", marginBottom: 12 };
 
+// 🔎 Búsqueda flexible: todas las palabras deben aparecer (en cualquier orden) y los números
+//    coinciden con o sin ceros a la izquierda: "0297" encuentra 297 y "297" encuentra 0297.
+const sinAcentoM = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const coincide = (texto, q) => {
+  const base = sinAcentoM(texto);
+  const hay = `${base} ${base.replace(/(^|[^\d])0+(\d)/g, "$1$2")}`;
+  const pal = sinAcentoM(q).trim().split(/\s+/).filter(Boolean);
+  return pal.every((w) => hay.includes(w) || (/^\d+$/.test(w) && hay.includes(w.replace(/^0+/, "") || "0")));
+};
+
 // ✨ Interfaz móvil (APK): vibración corta al tocar, anillos de avance y animaciones
 const vibrar = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* sin vibración */ } };
 const CSS_COTC = `
@@ -346,6 +356,10 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   useBack(menu, () => setMenu(false));
   useBack(buscador, () => setBuscador(false));
   useBack(!!abierto, () => setAbierto(null));
+  const [pedir, setPedir] = useState(false); // vendedor: hoja para pedir adicionales
+  const [pedidoTmp, setPedidoTmp] = useState({});
+  const [buscaPed, setBuscaPed] = useState("");
+  useBack(pedir, () => setPedir(false));
   const [avisoResumen, setAvisoResumen] = useState({ tiempo: "", inventario: "" });
   const pedidoReciente = useRef(0);
   const [selMachote, setSelMachote] = useState([]);
@@ -531,19 +545,25 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const sinAcento = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const resultados = useMemo(() => {
     const q = sinAcento(busca).trim();
-    const lista = q ? catalogo.filter((p) => sinAcento(`${p.articulo} ${p.codigo} ${p.familia}`).includes(q)) : catalogo;
+    const lista = q ? catalogo.filter((p) => coincide(`${p.articulo} ${p.codigo} ${codigos(p.codigo).join(" ")} ${p.familia}`, q)) : catalogo;
     return lista.slice(0, 60);
   }, [busca, catalogo]);
+  // Buscador del pedido adicional del vendedor (misma coincidencia flexible)
+  const resultadosPed = useMemo(() => {
+    const q = buscaPed.trim();
+    const lista = q ? catalogo.filter((p) => coincide(`${p.articulo} ${p.codigo} ${codigos(p.codigo).join(" ")} ${p.familia}`, q)) : catalogo;
+    return lista.slice(0, 80);
+  }, [buscaPed, catalogo]);
 
   // 🔎 Buscador de la pantalla principal: filtra la tabla y busca en el INVENTARIO ACTUAL de la ruta (PowerStreet)
   const qFiltro = sinAcento(filtro).trim();
-  const calcVisible = qFiltro ? calc.filter((x) => sinAcento(`${x.articulo} ${x.codigo} ${x.familia}`).includes(qFiltro)) : calc;
+  const calcVisible = qFiltro ? calc.filter((x) => coincide(`${x.articulo} ${x.codigo} ${codigos(x.codigo).join(" ")} ${x.familia}`, qFiltro)) : calc;
   const invEncontrado = useMemo(() => {
     if (!qFiltro) return [];
     const enTabla = new Set(calc.flatMap((x) => codigos(x.codigo)));
     return (stockRuta?.articulos || [])
       .map((a) => ({ codigo: String(a.codigo || "").replace(/\D/g, "").replace(/^0+/, ""), articulo: String(a.articulo || "").trim(), saldo: Number(a.saldo) || 0 }))
-      .filter((a) => a.codigo && !enTabla.has(a.codigo) && sinAcento(`${a.articulo} ${a.codigo}`).includes(qFiltro))
+      .filter((a) => a.codigo && !enTabla.has(a.codigo) && coincide(`${a.articulo} ${a.codigo}`, qFiltro))
       .slice(0, 30);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qFiltro, stockRuta, calc.length]);
@@ -727,6 +747,64 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       setEstado("✅ Enviado a la impresora.");
     } catch (e) { if (e?.name === "NotFoundError") setEstado("Impresión cancelada."); else setEstado("❌ " + (e?.message || e)); }
   };
+  const guardarEImprimir = async () => {
+    if (sucio) { const ok = await guardar(); if (!ok) return; }
+    await imprimirCarga();
+  };
+
+  // ⏱️ Al abrir una ruta (almacén, día de hoy) arranca el tiempo de Almacén de esa ruta en Tiempos
+  const marcarInicioAlmacen = async (r) => {
+    if (rutaFija || !puedeEditar || fecha !== hoyISO()) return;
+    try {
+      const { data: ses } = await supabase.auth.getSession();
+      const resp = await fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${ses?.session?.access_token || ""}` }, body: JSON.stringify({ accion: "almacen_inicio", ruta: r, quien }) });
+      const j = await resp.json().catch(() => ({}));
+      const hora = (ts) => new Date(ts).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" });
+      if (j.ok && !j.ya) setEstado(`⏱️ Arrancó el tiempo de Almacén de ${r} (${hora(j.entrada)}).`);
+      else if (!j.ok) setEstado(`⏱️ Tiempos: ${j.motivo || j.error || "no se pudo marcar"}`);
+    } catch (e) { setEstado("⏱️ Tiempos: no se pudo marcar (" + e.message + ")"); }
+  };
+
+  // 📝 Pedido adicional: el vendedor pide productos extra; almacén los ve y los pasa a la carga
+  const pedidoGuardado = co.pedidos?.[clave] || null;
+  const itemsPedido = Object.entries(pedidoGuardado?.items || {});
+  const pedidoPasado = (cod) => !!pedidoGuardado && filas[cod]?.pedidoAt === pedidoGuardado.en;
+  const abrirPedir = () => { setPedidoTmp(pedidoGuardado?.items || {}); setBuscaPed(""); setPedir(true); };
+  const cantPed = (p, n) => setPedidoTmp((m) => {
+    const c = Math.max(0, Math.round(Number(n) || 0));
+    if (!c) { const { [p.codigo]: _, ...resto } = m; return resto; }
+    return { ...m, [p.codigo]: { articulo: p.articulo, familia: p.familia || "Adicional", unidad: p.unidad || "", precio: p.precio || 0, cantidad: c } };
+  });
+  async function enviarPedido() {
+    const items = Object.fromEntries(Object.entries(pedidoTmp).filter(([, v]) => (Number(v?.cantidad) || 0) > 0));
+    const n = Object.keys(items).length;
+    setGuardando(true);
+    try {
+      await persistFresco((fresca) => {
+        const prev = fresca.almacen?.cargaOtc || {};
+        const peds = { ...(prev.pedidos || {}) };
+        if (n) peds[clave] = { items, quien, en: new Date().toISOString() }; else delete peds[clave];
+        const limite = new Date(Date.now() - 45 * 86400000).toLocaleDateString("en-CA");
+        for (const k of Object.keys(peds)) if (k.slice(0, 10) < limite) delete peds[k];
+        return { almacen: { ...(fresca.almacen || {}), cargaOtc: { ...prev, pedidos: peds } } };
+      });
+      setPedir(false);
+      setEstado(n ? `✅ Pedido adicional enviado a almacén: ${n} producto${n === 1 ? "" : "s"}.` : "Pedido adicional cancelado.");
+    } catch (e) { setEstado("❌ No se pudo enviar el pedido: " + (e?.message || e)); } finally { setGuardando(false); }
+  }
+  const pasarPedidoACarga = () => {
+    if (!pedidoGuardado) return;
+    let n = 0;
+    for (const [cod, it] of itemsPedido) {
+      if (pedidoPasado(cod)) continue;
+      const x = calc.find((c) => c.codigo === cod);
+      const yaVa = x && x.ok ? x.surtido || 0 : 0;
+      cargarProducto({ codigo: cod, articulo: it.articulo, familia: it.familia || "Adicional", unidad: it.unidad || "", precio: it.precio || 0 }, yaVa + (Number(it.cantidad) || 0));
+      setFilas((f) => ({ ...f, [cod]: { ...(f[cod] || {}), pedidoAt: pedidoGuardado.en } }));
+      n++;
+    }
+    setEstado(n ? `✅ ${n} producto${n === 1 ? "" : "s"} del pedido pasado${n === 1 ? "" : "s"} a la carga. Revisa y guarda.` : "El pedido ya está en la carga.");
+  };
 
   // ───────────── ⚙️ CONFIGURACIÓN
   if (vista === "config" && !rutaFija) {
@@ -838,8 +916,11 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
             const pct = a.guardada ? (a.porSurtir ? Math.round(((a.porSurtir - a.faltan) / a.porSurtir) * 100) : 100) : 0;
             const color = sinG ? "#F2B134" : !a.guardada ? "#475569" : a.faltan ? "#FF6B6B" : "#3DDC97";
             const mi = minutosDe(stock[r]?.actualizado_en);
+            const ped = co.pedidos?.[`${fecha}|${r}`];
+            const filasR = co.registros?.[`${fecha}|${r}`]?.filas || {};
+            const pedPend = !!ped && Object.keys(ped.items || {}).some((c) => filasR[c]?.pedidoAt !== ped.en);
             return (
-              <button key={r} className="cotc-card cotc-tap cotc-in" onClick={() => { vibrar(); cambiar(r, fecha); setModo("cargar"); setAbierto(null); setFiltro(""); setVerRuta(true); }} style={{ animationDelay: `${i * 45}ms`, position: "relative", padding: 12, display: "flex", alignItems: "center", gap: 10, textAlign: "left", color: "#E8EDF5", cursor: "pointer", borderColor: a.guardada || sinG ? `${color}88` : "#1E2A42" }}>
+              <button key={r} className="cotc-card cotc-tap cotc-in" onClick={() => { vibrar(); cambiar(r, fecha); setModo("cargar"); setAbierto(null); setFiltro(""); setVerRuta(true); marcarInicioAlmacen(r); }} style={{ animationDelay: `${i * 45}ms`, position: "relative", padding: 12, display: "flex", alignItems: "center", gap: 10, textAlign: "left", color: "#E8EDF5", cursor: "pointer", borderColor: a.guardada || sinG ? `${color}88` : "#1E2A42" }}>
                 <Anillo pct={pct} color={color} size={50}>
                   <span className="cotc-num" style={{ fontSize: 11.5, fontWeight: 900, color: a.guardada ? color : "#64748b" }}>{a.guardada ? `${pct}%` : "—"}</span>
                 </Anillo>
@@ -848,6 +929,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
                   <div style={{ fontSize: 11, color: "#94a3b8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{meta[r]?.vendedor || `${a.n} SKUs`}</div>
                   <div style={{ fontSize: 11, fontWeight: 800, color, marginTop: 3 }}>{sinG ? "✎ Sin guardar" : !a.guardada ? "Pendiente" : a.faltan ? `⚠ ${a.faltan} faltante${a.faltan === 1 ? "" : "s"}` : "✓ Surtida"}</div>
                 </div>
+                {pedPend && <span className="cotc-pulse-amb" title="El vendedor pidió adicionales" style={{ position: "absolute", top: 5, right: 22, fontSize: 10, fontWeight: 900, color: "#e9d5ff", background: "#6d28d9", borderRadius: 999, padding: "2px 7px" }}>📝 pedido</span>}
                 <span title={mi == null ? "Sin inventario" : `Inventario de hace ${mi} min`} style={{ position: "absolute", top: 9, right: 9, width: 8, height: 8, borderRadius: "50%", background: mi == null ? "#475569" : mi <= FRESCO_MIN ? "#3DDC97" : "#F2B134" }} />
               </button>
             );
@@ -901,6 +983,11 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       </span>
     </button>
   );
+
+  const listaPed = buscaPed.trim()
+    ? resultadosPed
+    : [...Object.entries(pedidoTmp).map(([codigo, v]) => ({ codigo, ...v })), ...resultadosPed.filter((p) => !pedidoTmp[p.codigo])];
+  const nPedTmp = Object.keys(pedidoTmp).length;
 
   const renderFila = (x, i) => {
     const necesita = !!x.aCargar || !!x.extra;
@@ -1010,6 +1097,30 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           </div>
         </div>
       </div>
+
+      {/* 📝 Pedido adicional del vendedor */}
+      {itemsPedido.length > 0 && (
+        <div className="cotc-card cotc-in" style={{ padding: 12, marginBottom: 10, borderColor: "#a78bfa77", background: "linear-gradient(135deg,#1c1638,#111a2e)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+            <div style={{ flex: 1, fontWeight: 900, color: "#c4b5fd" }}>📝 {rutaFija ? "Tu pedido adicional" : "Pedido adicional del vendedor"} · {itemsPedido.length}</div>
+            <span style={{ fontSize: 11, color: "#94a3b8" }}>{new Date(pedidoGuardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}</span>
+          </div>
+          {itemsPedido.map(([cod, it]) => {
+            const ya = pedidoPasado(cod);
+            return (
+              <div key={cod} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: "1px solid #2a2350", fontSize: 13 }}>
+                <div style={{ flex: 1, minWidth: 0 }}><b>{it.articulo}</b> <span style={{ color: "#94a3b8", fontSize: 11 }}>· {cod}</span></div>
+                <b className="cotc-num" style={{ color: "#c4b5fd", fontSize: 15 }}>{it.cantidad}</b>
+                <span style={{ fontSize: 11, fontWeight: 800, color: ya ? "#3DDC97" : "#fcd34d", minWidth: 72, textAlign: "right" }}>{ya ? "✓ en carga" : "pendiente"}</span>
+              </div>
+            );
+          })}
+          {puedeEditar && !rutaFija && itemsPedido.some(([cod]) => !pedidoPasado(cod)) && (
+            <button className="cotc-tap" onClick={() => { vibrar(20); pasarPedidoACarga(); }} style={{ width: "100%", marginTop: 8, padding: 12, borderRadius: 12, border: "none", background: "linear-gradient(135deg,#a78bfa,#8b5cf6)", color: "#fff", fontWeight: 900, fontSize: 14.5, cursor: "pointer" }}>➕ Pasar el pedido a la carga</button>
+          )}
+          {rutaFija && <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 6 }}>{itemsPedido.every(([cod]) => pedidoPasado(cod)) ? "✅ Almacén ya lo agregó a tu carga." : "Almacén lo verá al surtir tu ruta. Lo puedes cambiar mientras no lo agreguen."}</div>}
+        </div>
+      )}
 
       {/* Inventario · retro · agregar */}
       <div className="cotc-scroll-x" style={{ marginBottom: 10 }}>
@@ -1176,6 +1287,46 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         </div>
       )}
 
+      {/* ➕ Pedir adicional (vendedor) */}
+      {pedir && (
+        <div onClick={() => setPedir(false)} style={{ position: "fixed", inset: 0, zIndex: 8300, background: "#000c", display: "flex", alignItems: "flex-end", justifyContent: "center", animation: "cotcFade .2s ease" }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "min(600px, 100%)", height: "92vh", display: "flex", flexDirection: "column", background: "#0f172a", border: "1px solid #a78bfa55", borderBottom: "none", borderRadius: "22px 22px 0 0", padding: "10px 14px calc(12px + env(safe-area-inset-bottom))", animation: "cotcSheet .28s cubic-bezier(.2,.8,.2,1)" }}>
+            <div style={{ width: 42, height: 4, borderRadius: 2, background: "#334155", margin: "0 auto 10px" }} />
+            <div style={{ display: "flex", alignItems: "center", marginBottom: 10 }}>
+              <div style={{ fontWeight: 900, fontSize: 17, flex: 1 }}>➕ Pedir adicional · {ruta}</div>
+              <button className="btn-ghost" onClick={() => setPedir(false)} style={{ padding: "6px 12px" }}>✕</button>
+            </div>
+            <div style={{ position: "relative", marginBottom: 10 }}>
+              <span style={{ position: "absolute", left: 12, top: 12, opacity: 0.6, pointerEvents: "none" }}>🔎</span>
+              <input autoFocus value={buscaPed} onChange={(e) => setBuscaPed(e.target.value)} placeholder="Nombre o código (0297 o 297)…" style={{ width: "100%", boxSizing: "border-box", padding: "12px 42px 12px 36px", borderRadius: 12, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontSize: 15.5 }} />
+              {buscaPed && <button onClick={() => setBuscaPed("")} style={{ position: "absolute", right: 6, top: 7, width: 32, height: 32, border: "none", borderRadius: 8, background: "#1e293b", color: "#cbd5e1", cursor: "pointer", padding: 0 }}>✕</button>}
+            </div>
+            <div style={{ flex: 1, overflowY: "auto" }}>
+              {listaPed.map((p, i) => {
+                const c = pedidoTmp[p.codigo]?.cantidad || 0;
+                const trae = saldoDe(p.codigo);
+                return (
+                  <div key={p.codigo} className="cotc-in" style={{ animationDelay: `${Math.min(i, 12) * 18}ms`, display: "flex", alignItems: "center", gap: 8, padding: 10, marginBottom: 6, borderRadius: 12, background: c ? "#1c1638" : "#0b1220", border: `1px solid ${c ? "#a78bfa88" : "#1E2A42"}` }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, fontSize: 14 }}>{p.articulo}</div>
+                      <div style={{ fontSize: 11, color: "#94a3b8" }}>{p.codigo} · {p.familia}{trae != null ? ` · traes ${trae}` : ""}</div>
+                    </div>
+                    {c > 0 && <button className="cotc-tap" onClick={() => { vibrar(8); cantPed(p, c - 1); }} style={stepBtn}>−</button>}
+                    {c > 0 && <div key={`c-${c}`} className="cotc-num cotc-pop" style={{ minWidth: 26, textAlign: "center", fontWeight: 900, fontSize: 18, color: "#c4b5fd" }}>{c}</div>}
+                    <button className="cotc-tap" onClick={() => { vibrar(10); cantPed(p, c + 1); }} style={{ ...stepBtn, background: c ? "#8b5cf6" : "#0f172a", borderColor: c ? "#8b5cf6" : "#334155", color: "#fff" }}>+</button>
+                  </div>
+                );
+              })}
+              {!listaPed.length && <div style={{ color: "#94a3b8", textAlign: "center", padding: 24 }}>Sin resultados para “{buscaPed}”</div>}
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", paddingTop: 10, borderTop: "1px solid #1E2A42" }}>
+              <div style={{ flex: 1, fontSize: 12.5, color: "#94a3b8" }}>{nPedTmp} producto{nPedTmp === 1 ? "" : "s"} · <b className="cotc-num" style={{ color: "#c4b5fd" }}>{Object.values(pedidoTmp).reduce((t, v) => t + (Number(v?.cantidad) || 0), 0)}</b> pzs</div>
+              <button className="cotc-tap" disabled={guardando} onClick={() => { vibrar(20); if (!nPedTmp && !pedidoGuardado) setPedir(false); else enviarPedido(); }} style={{ padding: "13px 18px", borderRadius: 14, border: "none", background: nPedTmp ? "linear-gradient(135deg,#a78bfa,#8b5cf6)" : "#1e293b", color: nPedTmp ? "#fff" : "#cbd5e1", fontWeight: 900, fontSize: 15, cursor: "pointer" }}>{guardando ? "Enviando…" : nPedTmp ? "📨 Enviar a almacén" : pedidoGuardado ? "🗑️ Cancelar pedido" : "Cerrar"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Hoja de acciones (⋮) */}
       {menu && (
         <div onClick={() => setMenu(false)} style={{ position: "fixed", inset: 0, zIndex: 8200, background: "#000b", display: "flex", alignItems: "flex-end", justifyContent: "center", animation: "cotcFade .2s ease" }}>
@@ -1183,6 +1334,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
             <div style={{ width: 42, height: 4, borderRadius: 2, background: "#334155", margin: "0 auto 12px" }} />
             <div style={{ fontWeight: 900, fontSize: 15, padding: "0 10px 8px" }}>🚚 {ruta} · {fmtFecha(fecha)}</div>
             {accion("🖨️", "Imprimir ticket", impresora ? `En ${impresora}` : "Primero elige la impresora en Configuración", imprimirCarga)}
+            {accion("📋", `Resumen a cargar · ${nCargar}`, "La lista de lo que se carga, con ✓ / ✕", abrirResumen)}
             {rutaFija
               ? accion("📄", `Mi hoja de carga ${ruta}`, guardado ? "Tu hoja de carga del día, firmada" : "Almacén aún no confirma tu carga", cargaFirmada, !guardado)
               : accion("📄", `Carga básica ${ruta} firmada`, "Formato CARGAS BÁSICAS OTC lleno y firmado", cargaFirmada)}
@@ -1199,18 +1351,24 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         </div>
       )}
 
-      {/* Barra fija inferior: resumen + guardar */}
+      {/* Barra fija inferior: almacén guarda/imprime · vendedor pide adicional */}
       <div style={{ position: "sticky", bottom: 0, zIndex: 40, marginTop: 10, padding: "12px 0 calc(8px + env(safe-area-inset-bottom))", background: "linear-gradient(180deg,#0B122000,#0B1220 30%)" }}>
         {avisoEstado}
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="cotc-tap" onClick={() => { vibrar(); abrirResumen(); }} style={{ flex: 1, padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#F2B134,#f59e0b)", color: "#111", fontWeight: 900, fontSize: 15.5, cursor: "pointer", boxShadow: "0 8px 22px #F2B13433" }}>
-            📋 A cargar · <span className="cotc-num">{nCargar}</span>
-          </button>
-          {puedeEditar && (
-            <button className={`cotc-tap ${sucio && !guardando ? "cotc-pulse" : ""}`} onClick={() => { vibrar(20); guardar(); }} disabled={guardando || !sucio} style={{ padding: "14px 18px", borderRadius: 14, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, fontSize: 15, cursor: sucio ? "pointer" : "default", whiteSpace: "nowrap" }}>
-              {guardando ? "Guardando…" : sucio ? "💾 Guardar" : "✓ Guardado"}
+          {puedeEditar ? (
+            <>
+              <button className={`cotc-tap ${sucio && !guardando ? "cotc-pulse" : ""}`} onClick={() => { vibrar(20); guardar(); }} disabled={guardando || !sucio} style={{ padding: "14px 16px", borderRadius: 14, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, fontSize: 15, cursor: sucio ? "pointer" : "default", whiteSpace: "nowrap" }}>
+                {guardando ? "…" : sucio ? "💾 Guardar" : "✓ Guardado"}
+              </button>
+              <button className="cotc-tap" onClick={() => { vibrar(20); guardarEImprimir(); }} disabled={guardando} style={{ flex: 1, padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#F2B134,#f59e0b)", color: "#111", fontWeight: 900, fontSize: 15.5, cursor: "pointer", boxShadow: "0 8px 22px #F2B13433", whiteSpace: "nowrap" }}>
+                {guardando ? "Guardando…" : sucio ? "💾🖨️ Guardar e imprimir" : "🖨️ Imprimir"}
+              </button>
+            </>
+          ) : rutaFija ? (
+            <button className="cotc-tap" onClick={() => { vibrar(); abrirPedir(); }} style={{ flex: 1, padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#a78bfa,#8b5cf6)", color: "#fff", fontWeight: 900, fontSize: 15.5, cursor: "pointer", boxShadow: "0 8px 22px #8b5cf633" }}>
+              ➕ {itemsPedido.length ? `Mi pedido adicional · ${itemsPedido.length}` : "Pedir adicional"}
             </button>
-          )}
+          ) : null}
         </div>
         {!estado && guardado && (
           <div style={{ fontSize: 11, color: "#64748b", marginTop: 6, textAlign: "center" }}>Última captura: {guardado.quien || "—"} · {new Date(guardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}</div>
