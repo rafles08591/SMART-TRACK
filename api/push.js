@@ -449,6 +449,39 @@ export default async function handler(req, res) {
         : { title: `📦 Pedido adicional · ${ruta}`, body: `${vendedor || 'Vendedor'} pidió ${items} producto${items === 1 ? '' : 's'} (${piezas} pzs). Abre Carga OTC para surtirlo.`, tag: `ped-otc-${ruta}`, url: '/?pestana=carga_otc', fcm: { tipo: 'aviso' } });
       return res.json({ ok: true, enviados: n });
     }
+    // 📢 Aviso personalizado: gerente/supervisor envía notificación libre a vendedores/staff
+    if (accion === 'aviso_custom') {
+      // solo_conteo: devuelve cuántos dispositivos hay por grupo (para el UI)
+      if (body.solo_conteo) {
+        const todas = await sb('push_suscripciones?select=endpoint,ruta,tipo_clo');
+        const conteo = { total: todas.length, staff: 0, vendedores: 0, rutas: {} };
+        for (const s of todas) {
+          if (s.tipo_clo) conteo.staff++;
+          if (s.ruta) { conteo.vendedores++; conteo.rutas[s.ruta] = (conteo.rutas[s.ruta] || 0) + 1; }
+        }
+        return res.json({ ok: true, conteo });
+      }
+      const destArr = Array.isArray(body.destino) ? body.destino : [String(body.destino || '')];
+      const titulo = String(body.titulo || '').slice(0, 80);
+      const mensaje = String(body.mensaje || '').slice(0, 300);
+      const remitente = String(body.quien || '').slice(0, 40);
+      if (!titulo) return res.status(400).json({ error: 'Falta el título del aviso.' });
+      // Recopilar suscripciones según destino
+      let subs = [];
+      const yaVistos = new Set();
+      for (const d of destArr) {
+        let parcial = [];
+        if (d === 'todos') parcial = await sb('push_suscripciones?select=endpoint,keys');
+        else if (d === 'vendedores') parcial = await sb('push_suscripciones?ruta=not.is.null&select=endpoint,keys');
+        else if (d === 'staff') parcial = await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys');
+        else if (/^J\d{3}$/i.test(d)) parcial = await sb(`push_suscripciones?ruta=eq.${d.toUpperCase()}&select=endpoint,keys`);
+        for (const s of parcial) { if (!yaVistos.has(s.endpoint)) { yaVistos.add(s.endpoint); subs.push(s); } }
+      }
+      if (!subs.length) return res.json({ ok: true, enviados: 0, nota: 'Sin dispositivos registrados para ese destino.' });
+      const bodyText = mensaje ? `${mensaje}\n— ${remitente || 'Gerencia'}` : `— ${remitente || 'Gerencia'}`;
+      const n = await enviar(subs, { title: `📢 ${titulo}`, body: bodyText, tag: 'aviso-custom-' + Date.now(), url: '/', fcm: { tipo: 'aviso' } });
+      return res.json({ ok: true, enviados: n });
+    }
     return res.status(400).json({ error: 'Acción no válida.' });
   } catch (e) {
     return res.status(500).json({ error: String(e.message || e).slice(0, 300) });
