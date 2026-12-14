@@ -49,6 +49,7 @@ export const OBJETIVO_TABS = [
   { key: "cotizador", label: "COTIZADOR", unit: "special" },
   { key: "rally_otc", label: "RALLY OTC", unit: "special" },
   { key: "avisos", label: "AVISOS", unit: "special" },
+  { key: "avisos_push", label: "📢 NOTIFICACIONES", unit: "special" },
   { key: "facturas", label: "FACTURAS", unit: "special" },
   { key: "creditos", label: "CRÉDITOS", unit: "special" },
   { key: "cargas", label: "CARGAS", unit: "special" },
