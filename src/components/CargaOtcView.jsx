@@ -394,6 +394,18 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [esperando, cargarStock]);
 
+  // 🔄 Auto-refresh para almacén: cada 30 s refresca datos cuando tiene una ruta abierta
+  const autoRefreshRef = useRef(null);
+  useEffect(() => {
+    // Solo para almacén (no vendedor), solo cuando tiene ruta abierta
+    if (rutaFija || !verRuta || !onRefrescar) return;
+    clearInterval(autoRefreshRef.current);
+    autoRefreshRef.current = setInterval(() => {
+      if (document.visibilityState === "visible") onRefrescar();
+    }, 30000);
+    return () => clearInterval(autoRefreshRef.current);
+  }, [rutaFija, verRuta, onRefrescar]);
+
   const saldoEn = (r, cod) => {
     const st = stock[r];
     if (!st?.articulos) return null;
@@ -790,7 +802,29 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       });
       setPedir(false);
       setEstado(n ? `✅ Pedido adicional enviado a almacén: ${n} producto${n === 1 ? "" : "s"}.` : "Pedido adicional cancelado.");
+      // 📲 Push al staff (almacén) — fire and forget, no bloquea al vendedor
+      try {
+        const pzs = Object.values(items).reduce((s, v) => s + (Number(v?.cantidad) || 0), 0);
+        fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: "pedido_carga_otc", ruta, items: n, piezas: pzs, quien, cancelado: !n }) }).catch(() => {});
+      } catch (_) {}
     } catch (e) { setEstado("❌ No se pudo enviar el pedido: " + (e?.message || e)); } finally { setGuardando(false); }
+  }
+  // 🚫 Almacén marca un producto del pedido como "sin inventario"
+  async function marcarSinStock(cod, sinStock) {
+    if (!pedidoGuardado) return;
+    try {
+      await persistFresco((fresca) => {
+        const prev = fresca.almacen?.cargaOtc || {};
+        const peds = { ...(prev.pedidos || {}) };
+        const ped = peds[clave];
+        if (!ped) return fresca; // ya no existe
+        const nuevoItems = { ...ped.items };
+        if (nuevoItems[cod]) nuevoItems[cod] = { ...nuevoItems[cod], sinStock: !!sinStock };
+        peds[clave] = { ...ped, items: nuevoItems };
+        return { almacen: { ...(fresca.almacen || {}), cargaOtc: { ...prev, pedidos: peds } } };
+      });
+      setEstado(sinStock ? `⚠️ ${cod} marcado como sin inventario.` : `✅ ${cod} disponible de nuevo.`);
+    } catch (e) { setEstado("❌ Error: " + (e?.message || e)); }
   }
   const pasarPedidoACarga = () => {
     if (!pedidoGuardado) return;
@@ -1107,11 +1141,21 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           </div>
           {itemsPedido.map(([cod, it]) => {
             const ya = pedidoPasado(cod);
+            const noHay = !!it.sinStock;
             return (
-              <div key={cod} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: "1px solid #2a2350", fontSize: 13 }}>
-                <div style={{ flex: 1, minWidth: 0 }}><b>{it.articulo}</b> <span style={{ color: "#94a3b8", fontSize: 11 }}>· {cod}</span></div>
-                <b className="cotc-num" style={{ color: "#c4b5fd", fontSize: 15 }}>{it.cantidad}</b>
-                <span style={{ fontSize: 11, fontWeight: 800, color: ya ? "#3DDC97" : "#fcd34d", minWidth: 72, textAlign: "right" }}>{ya ? "✓ en carga" : "pendiente"}</span>
+              <div key={cod} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: "1px solid #2a2350", fontSize: 13, opacity: noHay ? 0.6 : 1 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <b>{it.articulo}</b> <span style={{ color: "#94a3b8", fontSize: 11 }}>· {cod}</span>
+                  {noHay && <div style={{ fontSize: 11, color: "#FF6B6B", fontWeight: 800, marginTop: 2 }}>⚠️ Sin inventario</div>}
+                </div>
+                <b className="cotc-num" style={{ color: noHay ? "#FF6B6B" : "#c4b5fd", fontSize: 15, textDecoration: noHay ? "line-through" : "none" }}>{it.cantidad}</b>
+                {/* Almacén: botón para marcar/desmarcar sin inventario */}
+                {puedeEditar && !rutaFija && !ya && (
+                  <button onClick={() => { vibrar(10); marcarSinStock(cod, !noHay); }} style={{ padding: "4px 8px", borderRadius: 8, border: `1px solid ${noHay ? "#3DDC9755" : "#FF6B6B55"}`, background: noHay ? "#0a2a1a" : "#2a0a0a", color: noHay ? "#3DDC97" : "#FF6B6B", fontSize: 10.5, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}>
+                    {noHay ? "✓ Hay" : "✕ No hay"}
+                  </button>
+                )}
+                <span style={{ fontSize: 11, fontWeight: 800, color: ya ? "#3DDC97" : noHay ? "#FF6B6B" : "#fcd34d", minWidth: 60, textAlign: "right" }}>{ya ? "✓ en carga" : noHay ? "sin stock" : "pendiente"}</span>
               </div>
             );
           })}
