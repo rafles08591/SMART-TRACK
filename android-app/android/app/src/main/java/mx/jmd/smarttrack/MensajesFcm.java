@@ -46,6 +46,17 @@ public class MensajesFcm extends FirebaseMessagingService {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setContentIntent(pi);
+        // 🔊 Android 7 y anteriores (la Alcatel A3 es Android 6) no tienen canales: el sonido y la
+        //    vibración se ponen en cada notificación; si no, llega en silencio. En 8+ los pone el canal.
+        if (android.os.Build.VERSION.SDK_INT < 26) {
+            if (intensa) {
+                b.setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM), android.media.AudioManager.STREAM_ALARM)
+                 .setVibrate(new long[] { 0, 800, 200, 800, 200, 800, 200, 800 });
+            } else {
+                b.setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION))
+                 .setVibrate(new long[] { 0, 300, 150, 300, 150, 300 });
+            }
+        }
         if (intensa) b.setFullScreenIntent(pi, true).setOngoing(false);
         String tag = d.get("tag");
         android.app.Notification n = b.build();
