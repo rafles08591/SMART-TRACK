@@ -31,8 +31,35 @@
 // al supervisor de cada pedido hecho en la página) · OTC_CATALOGO_URL (por defecto <este dominio>/catalogo.html)
 
 import { autorizado } from './_wa-lib.js';
+import { enviarAviso, fcmConfigurado } from './_fcm-lib.js';
 
 export const config = { runtime: 'edge' };
+
+// 📱 APP DE CLIENTES "Marjus · Pedidos" (Play Store). Entra con su CÓDIGO DE CLIENTE + un código que le llega por
+// WhatsApp al teléfono registrado en clientes_otc. Al verificar recibe el mismo "c" firmado que usa /catalogo.html,
+// así que el catálogo, el pedido, el rascadito y la ruleta usan las mismas acciones de siempre.
+//   POST { accion:'app_codigo', codigo }                     → manda el código por WhatsApp (plantilla de autenticación)
+//   POST { accion:'app_verificar', codigo, otp }             → { c, cliente }
+//   GET  ?accion=catalogo&app=1&c=…                          → igual que la web pero SIN las categorías de OTC_APP_EXCLUIR
+//   POST { accion:'pedido_web', app:true, c, items }         → origen 'app' (rechaza productos excluidos)
+//   GET  ?accion=app_pedidos&c=…                             → sus pedidos de los últimos 60 días
+//   POST { accion:'app_cancelar', c, folio } · { accion:'app_modificar', c, folio, items:[{id,cantidad}] }  (solo pedidos NUEVOS)
+//   POST { accion:'app_token', c, token }                    → registra el celular para notificaciones
+//   POST { accion:'app_eliminar', c }                        → elimina su cuenta de la app (requisito de Google Play)
+// SESIÓN de SMART-TRACK o BOT:
+//   POST { accion:'app_aviso', titulo, cuerpo, ruta? }        → notificación a todos los clientes con la app (o de una ruta)
+//   POST { accion:'app_aviso_pedido', id }                   → avisa al cliente que su pedido se entregó / canceló
+// Variables: OTC_PLANTILLA_CODIGO (plantilla de AUTENTICACIÓN aprobada en Meta, por defecto 'codigo_acceso'),
+//   OTC_APP_EXCLUIR (categorías que NO salen en la app, por defecto 'Cigarros' — Google Play prohíbe vender tabaco),
+//   OTC_APP_DEMO ('CODIGO:123456' → cuenta de prueba para el revisor de Google, no manda WhatsApp).
+const PLANTILLA_CODIGO = process.env.OTC_PLANTILLA_CODIGO || 'codigo_acceso';
+const APP_EXCLUIR = String(process.env.OTC_APP_EXCLUIR || 'Cigarros').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
+const APP_DEMO = String(process.env.OTC_APP_DEMO || '').split(':').map((x) => x.trim());
+// 🗄️ Para no exceder el egress del Supabase principal, las tablas propias de la app (otc_app_*) pueden ir en OTRA
+// cuenta/proyecto de Supabase: OTC_APP_SUPABASE_URL + OTC_APP_SUPABASE_KEY (service role). Si no están, usa el principal.
+// Clientes, catálogo y pedidos se quedan en el principal porque SMART-TRACK los usa.
+const APP_SB_URL = (process.env.OTC_APP_SUPABASE_URL || '').replace(/\/+$/, '');
+const APP_SB_KEY = process.env.OTC_APP_SUPABASE_KEY || '';
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -57,6 +84,17 @@ async function rest(path, opciones = {}) {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...opciones, headers: headers(opciones.headers) });
   const t = await r.text();
   if (!r.ok) throw new Error(`Supabase ${r.status}: ${t}`);
+  return t ? JSON.parse(t) : null;
+}
+
+// Tablas otc_app_* (pueden estar en el 2º proyecto de Supabase)
+async function restApp(path, opciones = {}) {
+  if (!APP_SB_URL || !APP_SB_KEY) return rest(path, opciones);
+  const h = { apikey: APP_SB_KEY, 'Content-Type': 'application/json', ...(opciones.headers || {}) };
+  if (!APP_SB_KEY.startsWith('sb_')) h.Authorization = `Bearer ${APP_SB_KEY}`;
+  const r = await fetch(`${APP_SB_URL}/rest/v1/${path}`, { ...opciones, headers: h });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`Supabase app ${r.status}: ${t}`);
   return t ? JSON.parse(t) : null;
 }
 
@@ -441,6 +479,82 @@ async function estadoRasca(tel, hoy) {
   } catch { return null; } // si las tablas aún no existen, el catálogo sigue normal
 }
 
+// ======================= 📱 APP DE CLIENTES (helpers) =======================
+const excluidoApp = (p) => APP_EXCLUIR.includes(String(p?.categoria || '').trim().toUpperCase());
+async function sha256(t) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const hashCodigo = (codigo, otp) => sha256(`${codigo}|${otp}|${SECRETO || 'smart-track'}`);
+async function clientePorCodigo(codigo) {
+  const v = codigoVariantes(codigo);
+  if (!v.length) return null;
+  const [c] = await rest(`clientes_otc?codigo_cliente=${enLista(v)}&select=telefono,nombre,ruta,dia_visita,codigo_cliente&limit=1`);
+  return c || null;
+}
+async function enBaja(tel) {
+  try { return !!(await restApp(`otc_app_bajas?telefono=eq.${tel}&select=telefono`))[0]; } catch { return false; }
+}
+// Plantilla de categoría AUTENTICACIÓN (Meta): cuerpo con el código + botón "Copiar código"
+async function enviarCodigoWA(tel, otp) {
+  if (!WA_TOKEN) return { ok: false, error: 'Falta WHATSAPP_TOKEN en Vercel.' };
+  const r = await fetch(`https://graph.facebook.com/v22.0/${WA_PHONE_ID}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', to: tel, type: 'template', template: {
+      name: PLANTILLA_CODIGO, language: { code: 'es_MX' }, components: [
+        { type: 'body', parameters: [{ type: 'text', text: otp }] },
+        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] },
+      ] } }),
+  });
+  const j = await r.json().catch(() => ({}));
+  return r.ok ? { ok: true } : { ok: false, error: j?.error?.error_data?.details || j?.error?.message || String(r.status) };
+}
+// Productos del pedido con precios del servidor (igual que pedido_web). items: [{ id, cantidad }]
+async function armarProductos(items, hoy, soloApp) {
+  const pedidos = (Array.isArray(items) ? items : []).slice(0, 80)
+    .map((i) => ({ id: Number(i.id), cantidad: Math.floor(Number(i.cantidad)) }))
+    .filter((i) => i.id && i.cantidad > 0 && i.cantidad <= 999);
+  if (!pedidos.length) return [];
+  const prods = await rest(`catalogo_otc?id=in.(${[...new Set(pedidos.map((i) => i.id))].join(',')})&activo=eq.true&select=*`);
+  const porId = new Map(prods.map((p) => [p.id, p]));
+  const productos = [];
+  for (const i of pedidos) {
+    const p = porId.get(i.id);
+    if (!p || !(Number(p.precio) > 0) || (soloApp && excluidoApp(p))) continue;
+    const pr = precioPara(p, i.cantidad, hoy);
+    productos.push({ id: p.id, codigo: p.codigo || null, producto: p.nombre + (p.presentacion ? ` (${p.presentacion})` : ''), cantidad: i.cantidad,
+      precio: pr.precio, precio_normal: pr.normal, promo: pr.promo, regalo: pr.regalo || 0, importe: redondea(pr.precio * i.cantidad) });
+  }
+  return productos;
+}
+const textoProductos = (productos) => productos.map((p) => `${p.cantidad} x ${p.producto} · $${p.importe}${p.regalo ? ` + ${p.regalo} de regalo 🎁` : p.promo ? ' (promo)' : ''}`).join('\n');
+// Notificación a una lista de celulares; borra los tokens vencidos
+async function avisarTokens(filas, aviso) {
+  let enviados = 0, fallidos = 0;
+  for (const f of filas) {
+    const r = await enviarAviso(f.token, aviso).catch(() => 'error');
+    if (r === 'ok') enviados += 1;
+    else {
+      fallidos += 1;
+      if (r === 'vencido') await restApp(`otc_app_tokens?token=eq.${encodeURIComponent(f.token)}`, { method: 'DELETE' }).catch(() => {});
+    }
+  }
+  return { enviados, fallidos };
+}
+async function avisoPedido(id) {
+  const [p] = await rest(`pedidos_otc?id=eq.${Number(id)}&select=id,telefono,estado,total,origen`);
+  if (!p || !['entregado', 'cancelado'].includes(p.estado)) return { enviados: 0, nota: 'sin aviso para ese estado' };
+  const tokens = await restApp(`otc_app_tokens?telefono=eq.${p.telefono}&select=token`).catch(() => []);
+  if (!tokens.length) return { enviados: 0, nota: 'el cliente no tiene la app' };
+  const aviso = p.estado === 'entregado'
+    ? { titulo: `✅ Tu pedido #${p.id} fue entregado`, cuerpo: `Total $${p.total ?? ''}. ¡Gracias por tu compra!`, datos: { tipo: 'pedido', folio: p.id } }
+    : { titulo: `Tu pedido #${p.id} fue cancelado`, cuerpo: 'Si fue un error, vuelve a hacerlo desde la app.', datos: { tipo: 'pedido', folio: p.id } };
+  const r = await avisarTokens(tokens, aviso);
+  await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo: aviso.titulo, cuerpo: aviso.cuerpo, telefono: p.telefono, tipo: 'pedido', ...r }) }).catch(() => {});
+  return r;
+}
+
 export default async function handler(req) {
   const url = new URL(req.url);
   if (req.method === 'OPTIONS') return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'GET,POST' } });
@@ -452,18 +566,113 @@ export default async function handler(req) {
     // ======================= PÚBLICO =======================
     if (req.method === 'GET' && accion === 'catalogo') {
       const hoy = hoyMX();
-      const tel = await telDeLink(url.searchParams.get('c'));
-      if (tel) await marcarEnvio(tel, 'abrio_en');
+      const esApp = url.searchParams.get('app') === '1';
+      let tel = await telDeLink(url.searchParams.get('c'));
+      if (tel && esApp && (await enBaja(tel))) return json({ error: 'Esta cuenta se eliminó de la app.', eliminada: true }, 401);
+      if (tel && !esApp) await marcarEnvio(tel, 'abrio_en');
       const [prods, cli] = await Promise.all([
         productosActivos(),
         tel ? rest(`clientes_otc?telefono=eq.${tel}&select=nombre,ruta,dia_visita,codigo_cliente`) : Promise.resolve([]),
       ]);
+      // 📱 La app sin "c" pide solo los productos: se cachea 5 min en Vercel → casi no gasta egress de Supabase
+      const cache = esApp && !tel ? 'public, max-age=60, s-maxage=300, stale-while-revalidate=600' : 'no-store';
       return json({
-        productos: prods.map((p) => paraCliente(p, hoy)),
-        cliente: cli[0] ? { nombre: cli[0].nombre, ruta: normRuta(cli[0].ruta), dia_visita: cli[0].dia_visita } : null,
+        productos: prods.filter((p) => !esApp || !excluidoApp(p)).map((p) => paraCliente(p, hoy)),
+        cliente: cli[0] ? { nombre: cli[0].nombre, ruta: normRuta(cli[0].ruta), dia_visita: cli[0].dia_visita, codigo: cli[0].codigo_cliente || '' } : null,
         identificado: !!tel,
-        rasca: await estadoRasca(tel, hoy),
-      }, 200, 'no-store');
+        rasca: tel ? await estadoRasca(tel, hoy) : null,
+      }, 200, cache);
+    }
+
+    // ======================= 📱 APP DE CLIENTES =======================
+    if (req.method === 'POST' && accion === 'app_codigo') {
+      const codigo = String(body.codigo || '').trim();
+      const cli = await clientePorCodigo(codigo);
+      if (!cli?.telefono) return json({ error: 'No encontramos ese código de cliente. Revisa tu ticket o pregúntale a tu vendedor.' }, 404);
+      if (await enBaja(cli.telefono)) return json({ error: 'Esta cuenta se eliminó de la app. Pide a tu vendedor que la reactive.' }, 403);
+      const demo = APP_DEMO[0] && codigoVariantes(APP_DEMO[0]).includes(String(cli.codigo_cliente || '').toUpperCase());
+      if (!demo) {
+        const hace1h = new Date(Date.now() - 3600e3).toISOString();
+        const previos = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(cli.codigo_cliente)}&creado_en=gte.${hace1h}&select=creado_en&order=creado_en.desc`);
+        if (previos[0] && Date.now() - Date.parse(previos[0].creado_en) < 60e3) return json({ error: 'Ya te mandamos un código. Espera un minuto para pedir otro.' }, 429);
+        if (previos.length >= 5) return json({ error: 'Pediste muchos códigos. Inténtalo en una hora.' }, 429);
+        const otp = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+        const env = await enviarCodigoWA(cli.telefono, otp);
+        if (!env.ok) return json({ error: `No pudimos mandar el código por WhatsApp (${env.error}).` }, 502);
+        await restApp('otc_app_codigos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({
+          codigo_cliente: cli.codigo_cliente, telefono: cli.telefono, hash: await hashCodigo(cli.codigo_cliente, otp), expira_en: new Date(Date.now() + 10 * 60e3).toISOString() }) });
+      }
+      return json({ ok: true, tel: telOculto(cli.telefono), nombre: String(cli.nombre || '').split(/\s+/).slice(0, 2).join(' ') });
+    }
+
+    if (req.method === 'POST' && accion === 'app_verificar') {
+      const cli = await clientePorCodigo(body.codigo);
+      const otp = String(body.otp || '').replace(/\D/g, '');
+      if (!cli?.telefono || otp.length !== 6) return json({ error: 'Código incorrecto.' }, 400);
+      if (await enBaja(cli.telefono)) return json({ error: 'Esta cuenta se eliminó de la app. Pide a tu vendedor que la reactive.' }, 403);
+      const demo = APP_DEMO[0] && APP_DEMO[1] && codigoVariantes(APP_DEMO[0]).includes(String(cli.codigo_cliente || '').toUpperCase()) && otp === APP_DEMO[1];
+      if (!demo) {
+        const [fila] = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(cli.codigo_cliente)}&select=*&order=creado_en.desc&limit=1`);
+        if (!fila || Date.parse(fila.expira_en) < Date.now()) return json({ error: 'El código ya venció. Pide uno nuevo.' }, 400);
+        if (fila.intentos >= 5) return json({ error: 'Demasiados intentos. Pide un código nuevo.' }, 429);
+        if (fila.hash !== (await hashCodigo(cli.codigo_cliente, otp))) {
+          await restApp(`otc_app_codigos?id=eq.${fila.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ intentos: fila.intentos + 1 }) });
+          return json({ error: 'Código incorrecto.' }, 400);
+        }
+        await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(cli.codigo_cliente)}`, { method: 'DELETE' }).catch(() => {});
+      }
+      return json({ ok: true, c: `${cli.telefono}.${await firma(cli.telefono)}`,
+        cliente: { nombre: cli.nombre || '', ruta: normRuta(cli.ruta), dia_visita: cli.dia_visita || '', codigo: cli.codigo_cliente || '' } });
+    }
+
+    if (req.method === 'GET' && accion === 'app_pedidos') {
+      const tel = await telDeLink(url.searchParams.get('c'));
+      if (!tel) return json({ error: 'Vuelve a entrar con tu código de cliente.' }, 401);
+      const desde = new Date(Date.now() - 60 * 86400000).toISOString();
+      const lista = await rest(`pedidos_otc?telefono=eq.${tel}&creado_en=gte.${desde}&select=id,creado_en,estado,productos,total,dia_visita,origen&order=creado_en.desc&limit=40`);
+      return json({ pedidos: lista.map((p) => ({ folio: p.id, fecha: p.creado_en, estado: p.estado, total: Number(p.total) || 0, dia_visita: p.dia_visita || '',
+        productos: (p.productos || []).map((x) => ({ id: x.id || null, producto: x.producto, cantidad: x.cantidad, importe: x.importe ?? null, regalo: x.regalo || 0 })) })) });
+    }
+
+    if (req.method === 'POST' && (accion === 'app_cancelar' || accion === 'app_modificar')) {
+      const tel = await telDeLink(body.c);
+      if (!tel) return json({ error: 'Vuelve a entrar con tu código de cliente.' }, 401);
+      const folio = Number(body.folio);
+      const [p] = await rest(`pedidos_otc?id=eq.${folio}&select=*`);
+      if (!p || p.telefono !== tel) return json({ error: 'Ese pedido no es tuyo.' }, 404);
+      if (p.estado !== 'nuevo') return json({ error: `El pedido #${folio} ya está ${p.estado} y no se puede cambiar.` }, 409);
+      const ahora = new Date().toISOString();
+      const nota = (extra) => [p.nota, extra].filter(Boolean).join(' · ');
+      if (accion === 'app_cancelar') {
+        await rest(`pedidos_otc?id=eq.${folio}`, { method: 'PATCH', body: JSON.stringify({ estado: 'cancelado', actualizado_por: 'Cliente (app)', actualizado_en: ahora, nota: nota('Cancelado por el cliente en la app') }) });
+        return json({ ok: true, folio, estado: 'cancelado' });
+      }
+      const productos = await armarProductos(body.items, hoyMX(), true);
+      if (!productos.length) return json({ error: 'El pedido quedó vacío. Si ya no quieres nada, cancélalo.' }, 400);
+      const total = redondea(productos.reduce((s, x) => s + x.importe, 0));
+      await rest(`pedidos_otc?id=eq.${folio}`, { method: 'PATCH', body: JSON.stringify({ productos, total, texto: textoProductos(productos),
+        actualizado_por: 'Cliente (app)', actualizado_en: ahora, nota: nota('Modificado por el cliente en la app') }) });
+      return json({ ok: true, folio, total });
+    }
+
+    if (req.method === 'POST' && accion === 'app_token') {
+      const tel = await telDeLink(body.c);
+      const token = String(body.token || '').trim();
+      if (!tel || token.length < 20) return json({ error: 'datos incompletos' }, 400);
+      const [cli] = await rest(`clientes_otc?telefono=eq.${tel}&select=codigo_cliente,ruta`);
+      await restApp('otc_app_tokens?on_conflict=token', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ token, telefono: tel, codigo_cliente: cli?.codigo_cliente || null, ruta: cli?.ruta ? normRuta(cli.ruta) : null, plataforma: 'android', actualizado_en: new Date().toISOString() }]) });
+      return json({ ok: true });
+    }
+
+    if (req.method === 'POST' && accion === 'app_eliminar') {
+      const tel = await telDeLink(body.c);
+      if (!tel) return json({ error: 'Vuelve a entrar con tu código de cliente.' }, 401);
+      const [cli] = await rest(`clientes_otc?telefono=eq.${tel}&select=codigo_cliente`);
+      await restApp(`otc_app_tokens?telefono=eq.${tel}`, { method: 'DELETE' }).catch(() => {});
+      await restApp('otc_app_bajas?on_conflict=telefono', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ telefono: tel, codigo_cliente: cli?.codigo_cliente || null, pedida_en: new Date().toISOString() }]) });
+      return json({ ok: true });
     }
 
     if (req.method === 'POST' && accion === 'ruleta') {
@@ -555,6 +764,8 @@ export default async function handler(req) {
       // El cliente se identifica SOLO con el link firmado del botón de WhatsApp (el teléfono que tenemos registrado).
       if (!telLink) return json({ error: 'Abre el catálogo desde el botón CATÁLOGO del WhatsApp que te enviamos.' }, 401);
       const tel = telLink;
+      const esApp = body.app === true;
+      if (esApp && (await enBaja(tel))) return json({ error: 'Esta cuenta se eliminó de la app.', eliminada: true }, 401);
       const nombreEscrito = String(body.nombre || '').trim().slice(0, 80);
       const pedidos = (Array.isArray(body.items) ? body.items : []).slice(0, 80)
         .map((i) => ({ id: Number(i.id), cantidad: Math.floor(Number(i.cantidad)) }))
@@ -566,7 +777,7 @@ export default async function handler(req) {
       const productos = [];
       for (const i of pedidos) {
         const p = porId.get(i.id);
-        if (!p || !(Number(p.precio) > 0)) continue;
+        if (!p || !(Number(p.precio) > 0) || (esApp && excluidoApp(p))) continue;
         const pr = precioPara(p, i.cantidad, hoy);
         productos.push({ id: p.id, codigo: p.codigo || null, producto: p.nombre + (p.presentacion ? ` (${p.presentacion})` : ''), cantidad: i.cantidad,
           precio: pr.precio, precio_normal: pr.normal, promo: pr.promo, regalo: pr.regalo || 0, importe: redondea(pr.precio * i.cantidad) });
@@ -600,7 +811,7 @@ export default async function handler(req) {
         nombre: cli.nombre || nombreEscrito || null,
         ruta: cli.ruta ? normRuta(cli.ruta) : null,
         dia_visita: cli.dia_visita || null,
-        origen: 'web',
+        origen: esApp ? 'app' : 'web',
         productos,
         texto: productos.map((p) => `${p.cantidad} x ${p.producto} · $${p.importe}${p.regalo ? ` + ${p.regalo} de regalo 🎁` : p.promo ? ' (promo)' : ''}`).join('\n') + lineaPremio,
         total,
@@ -611,13 +822,29 @@ export default async function handler(req) {
         await rest(`otc_rascas?telefono=eq.${tel}&semana=eq.${rasca.semana}`, { method: 'PATCH', body: JSON.stringify({ usado_en: new Date().toISOString(), pedido_id: pedido.id }) }).catch(() => {});
       }
       await avisar(pedido);
-      await marcarEnvio(tel, 'pedido_en');
+      if (!esApp) await marcarEnvio(tel, 'pedido_en');
       return json({ ok: true, folio: pedido.id, total, ahorro, regalos, dia_visita: pedido.dia_visita, registrado: !!cli.telefono,
         nombre: pedido.nombre, c: cli.telefono ? `${tel}.${await firma(tel)}` : null, premio: premioAplicado, premio_aviso: premioAviso,
         ruleta: rasca?.premio?.tipo === 'nada' && !rasca.ruleta_en ? !!premiosValidos(await rascaConfig(), 'ruleta').length : false });
     }
 
     // ======================= SESIÓN o BOT =======================
+    if (req.method === 'POST' && (accion === 'app_aviso' || accion === 'app_aviso_pedido')) {
+      if (!autorizado(req) && !(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      if (!fcmConfigurado()) return json({ error: 'Falta FIREBASE_SERVICE_ACCOUNT en Vercel.' }, 500);
+      if (accion === 'app_aviso_pedido') return json({ ok: true, ...(await avisoPedido(body.id)) });
+      const titulo = String(body.titulo || '').trim().slice(0, 120);
+      const cuerpo = String(body.cuerpo || '').trim().slice(0, 500);
+      if (!titulo) return json({ error: 'Escribe el título del aviso.' }, 400);
+      if (/cigarr|tabaco|cajetilla|marlboro|camel|pall mall|delicados|vape|nicotin/i.test(`${titulo} ${cuerpo}`))
+        return json({ error: 'La app no puede anunciar tabaco (regla de Google Play). Quita esa parte del aviso.' }, 400);
+      const ruta = body.ruta ? normRuta(body.ruta) : null;
+      const tokens = await restApp(`otc_app_tokens?select=token${ruta ? `&ruta=eq.${encodeURIComponent(ruta)}` : ''}&limit=5000`);
+      const r = await avisarTokens(tokens, { titulo, cuerpo, datos: { tipo: 'promo' }, imagen: body.imagen || null });
+      await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo, cuerpo, ruta, tipo: 'promo', por: String(body.por || '').slice(0, 60) || null, ...r }) }).catch(() => {});
+      return json({ ok: true, celulares: tokens.length, ...r });
+    }
+
     if (req.method === 'GET' && accion === 'link') {
       if (!autorizado(req) && !(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
       const tel = normTel(url.searchParams.get('telefono'));

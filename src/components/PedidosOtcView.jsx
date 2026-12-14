@@ -154,6 +154,15 @@ async function mandarInvitacion(telefono) {
   } catch (e) { return { ok: false, error: e?.message || String(e) }; }
 }
 
+// 📱 Notificación a la app de clientes cuando su pedido cambia de estado (si no tiene la app, no pasa nada)
+async function avisarApp(id) {
+  try {
+    const { data } = await supabase.auth.getSession();
+    await fetch("/api/otc", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${data?.session?.access_token || ""}` },
+      body: JSON.stringify({ accion: "app_aviso_pedido", id }) });
+  } catch { /* el estado ya se guardó; el aviso es extra */ }
+}
+
 // 🔔 Clientes que VISITAS HOY a los que ayer les llegó la promoción de OTC y no hicieron nada
 // (no abrieron el catálogo, no contestaron, no pidieron): el vendedor se lo recuerda en la visita.
 const DIAS_SEMANA = ["DOMINGO", "LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"];
@@ -607,7 +616,9 @@ export default function PedidosOtcView({ rol = "vendedor", rutaPropia, identidad
     const cambio = { estado, actualizado_por: identidad || puesto || "SMART-TRACK", actualizado_en: new Date().toISOString() };
     setPedidos((l) => l.map((x) => (x.id === p.id ? { ...x, ...cambio } : x)));
     const { error: err } = await supabase.from("pedidos_otc").update(cambio).eq("id", p.id);
-    if (err) { setError("No se pudo guardar: " + err.message); cargar(true); }
+    if (err) { setError("No se pudo guardar: " + err.message); cargar(true); return; }
+    // 📱 Si el cliente tiene la app Marjus · Pedidos, le llega la notificación (entregado / cancelado)
+    if (estado === "entregado" || estado === "cancelado") avisarApp(p.id);
   }
 
   const visibles = useMemo(() => pedidos.filter((p) =>
