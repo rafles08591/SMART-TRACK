@@ -779,9 +779,10 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
 
   // 📝 Pedido adicional: el vendedor pide productos extra; almacén los ve y los pasa a la carga
   const pedidoGuardado = co.pedidos?.[clave] || null;
+  const pedidoConfirmado = !!pedidoGuardado?.confirmado;
   const itemsPedido = Object.entries(pedidoGuardado?.items || {});
   const pedidoPasado = (cod) => !!pedidoGuardado && filas[cod]?.pedidoAt === pedidoGuardado.en;
-  const abrirPedir = () => { setPedidoTmp(pedidoGuardado?.items || {}); setBuscaPed(""); setPedir(true); };
+  const abrirPedir = () => { if (pedidoConfirmado) { setEstado("🔒 Tu pedido ya fue confirmado por almacén. No se puede modificar."); return; } setPedidoTmp(pedidoGuardado?.items || {}); setBuscaPed(""); setPedir(true); };
   const cantPed = (p, n) => setPedidoTmp((m) => {
     const c = Math.max(0, Math.round(Number(n) || 0));
     if (!c) { const { [p.codigo]: _, ...resto } = m; return resto; }
@@ -805,7 +806,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       // 📲 Push al staff (almacén) — fire and forget, no bloquea al vendedor
       try {
         const pzs = Object.values(items).reduce((s, v) => s + (Number(v?.cantidad) || 0), 0);
-        fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: "pedido_carga_otc", ruta, items: n, piezas: pzs, quien, cancelado: !n }) }).catch(() => {});
+        const { data: { session: sess } } = await supabase.auth.getSession();
+        fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json", ...(sess?.access_token ? { Authorization: `Bearer ${sess.access_token}` } : {}) }, body: JSON.stringify({ accion: "pedido_carga_otc", ruta, items: n, piezas: pzs, quien, cancelado: !n }) }).catch(() => {});
       } catch (_) {}
     } catch (e) { setEstado("❌ No se pudo enviar el pedido: " + (e?.message || e)); } finally { setGuardando(false); }
   }
@@ -826,19 +828,44 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
       setEstado(sinStock ? `⚠️ ${cod} marcado como sin inventario.` : `✅ ${cod} disponible de nuevo.`);
     } catch (e) { setEstado("❌ Error: " + (e?.message || e)); }
   }
-  const pasarPedidoACarga = () => {
+  const pasarPedidoACarga = async () => {
     if (!pedidoGuardado) return;
     let n = 0;
     for (const [cod, it] of itemsPedido) {
-      if (pedidoPasado(cod)) continue;
+      if (pedidoPasado(cod) || it.sinStock) continue;
       const x = calc.find((c) => c.codigo === cod);
       const yaVa = x && x.ok ? x.surtido || 0 : 0;
       cargarProducto({ codigo: cod, articulo: it.articulo, familia: it.familia || "Adicional", unidad: it.unidad || "", precio: it.precio || 0 }, yaVa + (Number(it.cantidad) || 0));
       setFilas((f) => ({ ...f, [cod]: { ...(f[cod] || {}), pedidoAt: pedidoGuardado.en } }));
       n++;
     }
-    setEstado(n ? `✅ ${n} producto${n === 1 ? "" : "s"} del pedido pasado${n === 1 ? "" : "s"} a la carga. Revisa y guarda.` : "El pedido ya está en la carga.");
+    // 🔒 Marcar pedido como confirmado → el vendedor ya no lo puede modificar
+    try {
+      await persistFresco((fresca) => {
+        const prev = fresca.almacen?.cargaOtc || {};
+        const peds = { ...(prev.pedidos || {}) };
+        const ped = peds[clave];
+        if (ped) peds[clave] = { ...ped, confirmado: true, confirmadoPor: quien, confirmadoEn: new Date().toISOString() };
+        return { almacen: { ...(fresca.almacen || {}), cargaOtc: { ...prev, pedidos: peds } } };
+      });
+    } catch (_) {}
+    setEstado(n ? `✅ ${n} producto${n === 1 ? "" : "s"} del pedido pasado${n === 1 ? "" : "s"} a la carga. Pedido bloqueado.` : "El pedido ya está en la carga.");
   };
+
+  // 🔓 Almacén / gerente reactiva un pedido confirmado → el vendedor lo puede modificar de nuevo
+  async function reactivarPedido() {
+    if (!pedidoGuardado) return;
+    try {
+      await persistFresco((fresca) => {
+        const prev = fresca.almacen?.cargaOtc || {};
+        const peds = { ...(prev.pedidos || {}) };
+        const ped = peds[clave];
+        if (ped) { const { confirmado, confirmadoPor, confirmadoEn, ...resto } = ped; peds[clave] = resto; }
+        return { almacen: { ...(fresca.almacen || {}), cargaOtc: { ...prev, pedidos: peds } } };
+      });
+      setEstado("🔓 Pedido reactivado. El vendedor puede modificarlo.");
+    } catch (e) { setEstado("❌ Error: " + (e?.message || e)); }
+  }
 
   // ───────────── ⚙️ CONFIGURACIÓN
   if (vista === "config" && !rutaFija) {
@@ -1134,11 +1161,18 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
 
       {/* 📝 Pedido adicional del vendedor */}
       {itemsPedido.length > 0 && (
-        <div className="cotc-card cotc-in" style={{ padding: 12, marginBottom: 10, borderColor: "#a78bfa77", background: "linear-gradient(135deg,#1c1638,#111a2e)" }}>
+        <div className="cotc-card cotc-in" style={{ padding: 12, marginBottom: 10, borderColor: pedidoConfirmado ? "#3DDC9755" : "#a78bfa77", background: pedidoConfirmado ? "linear-gradient(135deg,#0a2a1a,#111a2e)" : "linear-gradient(135deg,#1c1638,#111a2e)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-            <div style={{ flex: 1, fontWeight: 900, color: "#c4b5fd" }}>📝 {rutaFija ? "Tu pedido adicional" : "Pedido adicional del vendedor"} · {itemsPedido.length}</div>
+            <div style={{ flex: 1, fontWeight: 900, color: pedidoConfirmado ? "#3DDC97" : "#c4b5fd" }}>
+              {pedidoConfirmado ? "🔒" : "📝"} {rutaFija ? "Tu pedido adicional" : "Pedido adicional del vendedor"} · {itemsPedido.length}
+            </div>
             <span style={{ fontSize: 11, color: "#94a3b8" }}>{new Date(pedidoGuardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}</span>
           </div>
+          {pedidoConfirmado && (
+            <div style={{ fontSize: 11.5, color: "#3DDC97", marginBottom: 6, padding: "4px 8px", borderRadius: 8, background: "#3DDC9710" }}>
+              ✅ Confirmado por {pedidoGuardado.confirmadoPor || "almacén"} · {pedidoGuardado.confirmadoEn ? new Date(pedidoGuardado.confirmadoEn).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" }) : ""}
+            </div>
+          )}
           {itemsPedido.map(([cod, it]) => {
             const ya = pedidoPasado(cod);
             const noHay = !!it.sinStock;
@@ -1149,8 +1183,8 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
                   {noHay && <div style={{ fontSize: 11, color: "#FF6B6B", fontWeight: 800, marginTop: 2 }}>⚠️ Sin inventario</div>}
                 </div>
                 <b className="cotc-num" style={{ color: noHay ? "#FF6B6B" : "#c4b5fd", fontSize: 15, textDecoration: noHay ? "line-through" : "none" }}>{it.cantidad}</b>
-                {/* Almacén: botón para marcar/desmarcar sin inventario */}
-                {puedeEditar && !rutaFija && !ya && (
+                {/* Almacén: botón para marcar/desmarcar sin inventario (solo si no está confirmado) */}
+                {puedeEditar && !rutaFija && !ya && !pedidoConfirmado && (
                   <button onClick={() => { vibrar(10); marcarSinStock(cod, !noHay); }} style={{ padding: "4px 8px", borderRadius: 8, border: `1px solid ${noHay ? "#3DDC9755" : "#FF6B6B55"}`, background: noHay ? "#0a2a1a" : "#2a0a0a", color: noHay ? "#3DDC97" : "#FF6B6B", fontSize: 10.5, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}>
                     {noHay ? "✓ Hay" : "✕ No hay"}
                   </button>
@@ -1159,10 +1193,27 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
               </div>
             );
           })}
-          {puedeEditar && !rutaFija && itemsPedido.some(([cod]) => !pedidoPasado(cod)) && (
-            <button className="cotc-tap" onClick={() => { vibrar(20); pasarPedidoACarga(); }} style={{ width: "100%", marginTop: 8, padding: 12, borderRadius: 12, border: "none", background: "linear-gradient(135deg,#a78bfa,#8b5cf6)", color: "#fff", fontWeight: 900, fontSize: 14.5, cursor: "pointer" }}>➕ Pasar el pedido a la carga</button>
+          {/* Almacén: botones de acción */}
+          {puedeEditar && !rutaFija && (
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              {!pedidoConfirmado && itemsPedido.some(([cod]) => !pedidoPasado(cod)) && (
+                <button className="cotc-tap" onClick={() => { vibrar(20); pasarPedidoACarga(); }} style={{ flex: 1, padding: 12, borderRadius: 12, border: "none", background: "linear-gradient(135deg,#a78bfa,#8b5cf6)", color: "#fff", fontWeight: 900, fontSize: 14.5, cursor: "pointer" }}>➕ Pasar a carga y confirmar</button>
+              )}
+              {pedidoConfirmado && (
+                <button className="cotc-tap" onClick={() => { vibrar(20); reactivarPedido(); }} style={{ flex: 1, padding: 12, borderRadius: 12, border: "1px solid #F2B13455", background: "#2a1a0a", color: "#fcd34d", fontWeight: 900, fontSize: 13.5, cursor: "pointer" }}>🔓 Reactivar pedido</button>
+              )}
+            </div>
           )}
-          {rutaFija && <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 6 }}>{itemsPedido.every(([cod]) => pedidoPasado(cod)) ? "✅ Almacén ya lo agregó a tu carga." : "Almacén lo verá al surtir tu ruta. Lo puedes cambiar mientras no lo agreguen."}</div>}
+          {/* Vendedor: mensaje de estado */}
+          {rutaFija && (
+            <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 6 }}>
+              {pedidoConfirmado
+                ? "🔒 Almacén confirmó tu pedido. Ya no se puede modificar."
+                : itemsPedido.every(([cod]) => pedidoPasado(cod))
+                  ? "✅ Almacén ya lo agregó a tu carga."
+                  : "Almacén lo verá al surtir tu ruta. Lo puedes cambiar mientras no lo confirmen."}
+            </div>
+          )}
         </div>
       )}
 
@@ -1409,9 +1460,15 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
               </button>
             </>
           ) : rutaFija ? (
-            <button className="cotc-tap" onClick={() => { vibrar(); abrirPedir(); }} style={{ flex: 1, padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#a78bfa,#8b5cf6)", color: "#fff", fontWeight: 900, fontSize: 15.5, cursor: "pointer", boxShadow: "0 8px 22px #8b5cf633" }}>
-              ➕ {itemsPedido.length ? `Mi pedido adicional · ${itemsPedido.length}` : "Pedir adicional"}
-            </button>
+            pedidoConfirmado ? (
+              <button disabled style={{ flex: 1, padding: 14, borderRadius: 14, border: "1px solid #3DDC9733", background: "#0a2a1a", color: "#3DDC97", fontWeight: 900, fontSize: 14.5, cursor: "default", opacity: 0.7 }}>
+                🔒 Pedido confirmado por almacén
+              </button>
+            ) : (
+              <button className="cotc-tap" onClick={() => { vibrar(); abrirPedir(); }} style={{ flex: 1, padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#a78bfa,#8b5cf6)", color: "#fff", fontWeight: 900, fontSize: 15.5, cursor: "pointer", boxShadow: "0 8px 22px #8b5cf633" }}>
+                ➕ {itemsPedido.length ? `Mi pedido adicional · ${itemsPedido.length}` : "Pedir adicional"}
+              </button>
+            )
           ) : null}
         </div>
         {!estado && guardado && (
