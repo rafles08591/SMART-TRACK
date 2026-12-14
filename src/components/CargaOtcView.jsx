@@ -299,7 +299,6 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   // Flecha atrás nativa: cierra el modal/pantalla de arriba (en vez de sacar de la app)
   useBack(resumen, () => setResumen(false));
   useBack(verRetro, () => setVerRetro(false));
-  useBack(dibujar, () => setDibujar(false));
   useBack(verRuta && !rutaFija, () => setVerRuta(false));
   const [buscador, setBuscador] = useState(false);
   const [filtro, setFiltro] = useState("");
