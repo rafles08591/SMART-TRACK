@@ -3,7 +3,7 @@
 // facturación, OTC) y las alertas. Cada cuadrito abre su módulo. Se refresca cada 10 minutos.
 import React, { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient";
-import { estadoPush, activarPush, probarPush, desactivarPush, esIphone, instaladaComoApp } from "../push";
+import { estadoPush, activarPush, probarPush, esIphone, instaladaComoApp } from "../push";
 import PermisosNativos from "./PermisosNativos";
 
 const hoyMX = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
@@ -42,7 +42,6 @@ function AvisosCelular({ quien, puesto }) {
         <>
           <span style={{ color: "#3DDC97" }}>🔔 Avisos activados en este dispositivo</span>
           <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => correr(() => probarPush(st.endpoint), "Te mandé una notificación de prueba.")}>Probar</button>
-          <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => correr(desactivarPush, "Avisos desactivados.")}>Desactivar</button>
         </>
       ) : st.nativo ? (
         <div style={{ flex: 1, minWidth: 240 }}>
