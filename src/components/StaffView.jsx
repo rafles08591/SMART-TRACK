@@ -42,6 +42,7 @@ import FacturasAdminView from "./FacturasAdminView";
 import FacturaKioskoView from "./FacturaKioskoView";
 import CargaOtcView from "./CargaOtcView";
 import ActualizarAppView from "./ActualizarAppView";
+import { useBack } from "../backNav";
 import GpsRutasView, { rutasGpsPara, idGpsDe, activarRastreoSupervisor } from "./GpsRutasView";
 import { useRastreoWeb } from "../rastreoWeb";
 import NominaView from "./NominaView";
@@ -291,6 +292,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
   // true cuando se abrió una tarjeta del grid (DÍA, ESCALERA, MAX...) y se
   // debe mostrar esa vista a pantalla completa en vez del grid.
   const [pantallaAbierta, setPantallaAbierta] = useState(false);
+  useBack(pantallaAbierta, () => setPantallaAbierta(false)); // flecha atrás: cierra el módulo y vuelve al menú
   // Detalle por ruta (con decimales) debajo del resumen de MARCAS · OPEN.
   const [detalleOpenAbierto, setDetalleOpenAbierto] = useState(false);
   const objUnit = OBJETIVO_TABS.find((t) => t.key === objTab).unit;
