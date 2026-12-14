@@ -3,6 +3,7 @@
 // Se monta en StaffView con: <AvisosView quien={nombre} onRegresar={() => ...} />
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../supabaseClient";
+import { estadoPush, activarPush, probarPush } from "../push";
 
 const RUTAS = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
 const META = {"J201":"FRANCISCO JAVIER MONTES","J202":"RIQUI MARTIN HERNANDEZ","J203":"ANA PAOLA MARQUEZ","J204":"NOEMA NATALIA ARREOLA","J205":"MANUEL SALVADOR HERRERA","J206":"BLANCA SELENE RODRIGUEZ","J207":"LUIS ALFREDO JUAREZ"};
@@ -37,7 +38,7 @@ const PLANTILLAS_DEFAULT = [
   { t: "📢 Aviso a supervisores", m: "Revisar pendientes del día antes de cerrar.", d: ["supervisor", "supervisor2"] },
 ];
 
-export default function AvisosPushView({ quien = "", onRegresar = null, data = null, persistFresco = null }) {
+export default function AvisosPushView({ quien = "", puesto = "", onRegresar = null, data = null, persistFresco = null }) {
   const [destino, setDestino] = useState([]);
   const [titulo, setTitulo] = useState("");
   const [mensaje, setMensaje] = useState("");
@@ -47,10 +48,32 @@ export default function AvisosPushView({ quien = "", onRegresar = null, data = n
   const [verDest, setVerDest] = useState(false);
   const [suscriptores, setSuscriptores] = useState(null);
   const [editandoPl, setEditandoPl] = useState(false);
-  const [plEditIdx, setPlEditIdx] = useState(null); // null = nueva, number = editando
+  const [plEditIdx, setPlEditIdx] = useState(null);
   const [plT, setPlT] = useState("");
   const [plM, setPlM] = useState("");
   const [plD, setPlD] = useState([]);
+  // Estado de push de este dispositivo
+  const [miPush, setMiPush] = useState(null); // { activo, endpoint }
+  const [pushMsg, setPushMsg] = useState("");
+  const [activandoPush, setActivandoPush] = useState(false);
+
+  useEffect(() => { estadoPush().then((e) => setMiPush(e)).catch(() => {}); }, []);
+  const activarMiPush = async () => {
+    setActivandoPush(true); setPushMsg("");
+    try {
+      const ep = await activarPush({ quien, puesto });
+      setMiPush({ activo: true, endpoint: ep });
+      setPushMsg("✅ Notificaciones activadas en este dispositivo.");
+      cargarSubs();
+    } catch (e) { setPushMsg("❌ " + (e?.message || e)); }
+    finally { setActivandoPush(false); }
+  };
+  const probarMiPush = async () => {
+    if (!miPush?.endpoint) return;
+    setPushMsg("");
+    try { await probarPush(miPush.endpoint); setPushMsg("✅ Notificación de prueba enviada."); }
+    catch { setPushMsg("❌ Error al enviar prueba."); }
+  };
 
   // Plantillas: se guardan en data.avisos_push.plantillas via persistFresco
   const plantillas = data?.avisos_push?.plantillas || PLANTILLAS_DEFAULT;
@@ -165,6 +188,28 @@ export default function AvisosPushView({ quien = "", onRegresar = null, data = n
           <div style={{ fontSize: 11.5, color: "#94a3b8" }}>Enviar notificaciones push al equipo</div>
         </div>
       </div>
+
+      {/* Estado de push de ESTE dispositivo */}
+      {miPush && !miPush.activo && (
+        <div className="av-card av-in" style={{ border: "1px solid #F2B13444", background: "#1a1500" }}>
+          <div style={{ fontWeight: 900, fontSize: 13, color: "#F2B134", marginBottom: 6 }}>⚠️ Este dispositivo no recibe avisos</div>
+          <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 8 }}>Activa las notificaciones para que te lleguen los avisos que envíen otros.</div>
+          <button className="av-tap" disabled={activandoPush} onClick={activarMiPush} style={{ padding: "10px 16px", borderRadius: 10, border: "none", background: "#F2B134", color: "#000", fontWeight: 900, fontSize: 13, cursor: "pointer", width: "100%" }}>
+            {activandoPush ? "Activando…" : "🔔 Activar notificaciones en este celular"}
+          </button>
+        </div>
+      )}
+      {miPush?.activo && (
+        <div className="av-card av-in" style={{ border: "1px solid #3DDC9733", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ fontSize: 12.5, color: "#3DDC97", fontWeight: 700 }}>🔔 Notificaciones activas</div>
+          <button className="av-tap" onClick={probarMiPush} style={{ padding: "5px 12px", borderRadius: 8, border: "1px solid #3DDC9744", background: "transparent", color: "#3DDC97", fontWeight: 700, fontSize: 11.5, cursor: "pointer" }}>Probar 🔊</button>
+        </div>
+      )}
+      {pushMsg && (
+        <div className="av-in" style={{ padding: "8px 12px", borderRadius: 10, background: pushMsg.startsWith("✅") ? "#0a2a1a" : "#2a0a0a", border: `1px solid ${pushMsg.startsWith("✅") ? "#3DDC9744" : "#FF6B6B44"}`, color: pushMsg.startsWith("✅") ? "#3DDC97" : "#FF6B6B", fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>
+          {pushMsg}
+        </div>
+      )}
 
       {/* Selector de destinatarios */}
       <div className="av-card av-in">
