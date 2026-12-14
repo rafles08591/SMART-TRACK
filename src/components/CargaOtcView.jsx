@@ -620,15 +620,13 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     setResumen(true);
     if (rutaFija || !puedeEditar) { setAvisoResumen({ tiempo: "", inventario: "" }); return; }
     const min = minutosDe(stockRuta?.actualizado_en);
-    let inventario = "";
-    if (min == null || min > FRESCO_MIN) {
-      if (Date.now() - pedidoReciente.current < 10 * 60000 || esperando) inventario = `⏳ Inventario de ${min == null ? "—" : `hace ${min} min`}: ya se pidió uno nuevo al robot, espera 1–3 min.`;
-      else {
-        pedidoReciente.current = Date.now();
-        try { const r = await pedirInventario(); inventario = r.ok ? `⚠️ El inventario es de ${min == null ? "ninguna hora" : `hace ${min} min`} (máx. ${FRESCO_MIN}). Ya se pidió uno nuevo al robot: en 1–3 min se actualiza solo.` : r.texto; if (r.ok) setEsperando(Date.now()); }
-        catch (e) { inventario = "❌ No se pudo pedir inventario nuevo: " + e.message; }
-      }
-    } else inventario = `✅ Inventario de hace ${min} min.`;
+    // El inventario se actualiza SOLO por el robot (5, 6, 7 y 8 pm). Al entrar a una ruta ya NO se pide:
+    // aquí solo se muestra su antigüedad. Para forzar uno, está el botón "🔄 Actualizar inventario ahora".
+    const inventario = min == null
+      ? "Sin inventario aún. El robot lo baja solo a las 5, 6, 7 y 8 pm (o usa 🔄 Actualizar inventario ahora)."
+      : min <= FRESCO_MIN
+        ? `✅ Inventario de hace ${min} min.`
+        : `ℹ️ Inventario de hace ${min} min. Se actualiza solo a las 5, 6, 7 y 8 pm (o 🔄 Actualizar inventario ahora).`;
     let tiempo = "";
     if (fecha === hoyISO()) {
       try {
@@ -944,6 +942,7 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 12, paddingTop: 12, borderTop: "1px solid #1E2A42" }}>
               <div style={{ fontSize: 13, color: "#cbd5e1" }}>Total a cargar: <b style={{ color: "#F2B134" }}>{tot.surtido}</b> pzs · {money(tot.monto)}</div>
               {puedeEditar && <button onClick={async () => { if (await guardar()) setResumen(false); }} disabled={guardando || !sucio} style={{ marginLeft: "auto", padding: "10px 18px", borderRadius: 12, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, cursor: "pointer" }}>{guardando ? "Guardando…" : sucio ? "💾 Guardar" : "Guardado"}</button>}
+              {puedeEditar && <button onClick={async () => { if (sucio) { const ok = await guardar(); if (!ok) return; } await imprimirCarga(); setResumen(false); }} disabled={guardando} style={{ padding: "10px 16px", borderRadius: 12, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0", fontWeight: 900, cursor: "pointer" }} title="Guarda la carga e imprime el ticket en la impresora térmica">💾🖨️ Guardar e imprimir</button>}
             </div>
           </div>
         </div>
