@@ -59,8 +59,8 @@ const APP_DEMO = String(process.env.OTC_APP_DEMO || '').split(':').map((x) => x.
 // 🗄️ Para no exceder el egress del Supabase principal, las tablas propias de la app (otc_app_*) pueden ir en OTRA
 // cuenta/proyecto de Supabase: OTC_APP_SUPABASE_URL + OTC_APP_SUPABASE_KEY (service role). Si no están, usa el principal.
 // Clientes, catálogo y pedidos se quedan en el principal porque SMART-TRACK los usa.
-const APP_SB_URL = (process.env.OTC_APP_SUPABASE_URL || '').replace(/\/+$/, '');
-const APP_SB_KEY = process.env.OTC_APP_SUPABASE_KEY || '';
+const APP_SB_URL = String(process.env.OTC_APP_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+const APP_SB_KEY = String(process.env.OTC_APP_SUPABASE_KEY || '').trim();
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -91,6 +91,8 @@ async function rest(path, opciones = {}) {
 // Tablas otc_app_* (pueden estar en el 2º proyecto de Supabase)
 async function restApp(path, opciones = {}) {
   if (!APP_SB_URL || !APP_SB_KEY) return rest(path, opciones);
+  // Una llave mal pegada (con •••, acentos o espacios en medio) truena con "Invalid header value": se avisa claro
+  if (!/^[\x21-\x7e]+$/.test(APP_SB_KEY)) throw new Error('OTC_APP_SUPABASE_KEY en Vercel tiene caracteres inválidos: vuelve a copiarla con el botón Copiar de Supabase y pégala sin espacios.');
   const h = { apikey: APP_SB_KEY, 'Content-Type': 'application/json', ...(opciones.headers || {}) };
   if (!APP_SB_KEY.startsWith('sb_')) h.Authorization = `Bearer ${APP_SB_KEY}`;
   const r = await fetch(`${APP_SB_URL}/rest/v1/${path}`, { ...opciones, headers: h });
