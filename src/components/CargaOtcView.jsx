@@ -70,6 +70,42 @@ function leerExcelBase(wb) {
 
 const caja = { padding: "14px 16px", borderRadius: 14, background: "#0f172a", border: "1px solid #1E2A42", marginBottom: 12 };
 
+// ✨ Interfaz móvil (APK): vibración corta al tocar, anillos de avance y animaciones
+const vibrar = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* sin vibración */ } };
+const CSS_COTC = `
+.cotc *{-webkit-tap-highlight-color:transparent}
+@keyframes cotcIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes cotcPop{0%{transform:scale(.7)}60%{transform:scale(1.12)}100%{transform:scale(1)}}
+@keyframes cotcPulse{0%{box-shadow:0 0 0 0 #22c55e99}70%{box-shadow:0 0 0 12px #22c55e00}100%{box-shadow:0 0 0 0 #22c55e00}}
+@keyframes cotcPulseAmb{0%,100%{opacity:1}50%{opacity:.35}}
+@keyframes cotcSheet{from{transform:translateY(100%)}to{transform:none}}
+@keyframes cotcFade{from{opacity:0}to{opacity:1}}
+@keyframes retroPulso{0%{box-shadow:0 0 0 0 #f59e0b99}70%{box-shadow:0 0 0 12px #f59e0b00}100%{box-shadow:0 0 0 0 #f59e0b00}}
+.cotc-in{animation:cotcIn .35s cubic-bezier(.2,.8,.2,1) both}
+.cotc-pop{animation:cotcPop .28s ease}
+.cotc-pulse{animation:cotcPulse 1.6s infinite}
+.cotc-pulse-amb{animation:cotcPulseAmb 1.2s infinite}
+.retro-pulso{animation:retroPulso 1.6s infinite}
+.cotc-tap{transition:transform .12s ease,background .2s,border-color .2s,color .2s}
+.cotc-tap:active{transform:scale(.95)}
+.cotc-card{background:#111a2e;border:1px solid #1E2A42;border-radius:16px}
+.cotc-num{font-variant-numeric:tabular-nums}
+.cotc-scroll-x{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.cotc-scroll-x::-webkit-scrollbar{display:none}
+`;
+function Anillo({ pct = 0, color = "#3DDC97", size = 52, grosor = 5, children }) {
+  const r = (size - grosor) / 2, c = 2 * Math.PI * r, off = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
+  return (
+    <div style={{ position: "relative", width: size, height: size, flex: "0 0 auto" }}>
+      <svg width={size} height={size} style={{ transform: "rotate(-90deg)", display: "block" }}>
+        <circle cx={size / 2} cy={size / 2} r={r} stroke="#1E2A42" strokeWidth={grosor} fill="none" />
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={color} strokeWidth={grosor} fill="none" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={off} style={{ transition: "stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1), stroke .3s" }} />
+      </svg>
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{children}</div>
+    </div>
+  );
+}
+
 // ✍️ Firma de una persona: muestra la que hay y deja capturar/cambiar
 // 📷 Convierte una FOTO de la firma (sobre papel) en un PNG limpio: recorta a la
 // firma, deja el fondo transparente y la tinta en negro. Así se ve bien en el Excel.
@@ -304,6 +340,12 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [filtro, setFiltro] = useState("");
   const [busca, setBusca] = useState("");
   const [cantBusca, setCantBusca] = useState({});
+  const [modo, setModo] = useState("cargar"); // lista: cargar · faltan · todo
+  const [abierto, setAbierto] = useState(null); // tarjeta de artículo expandida
+  const [menu, setMenu] = useState(false); // hoja de acciones (⋮)
+  useBack(menu, () => setMenu(false));
+  useBack(buscador, () => setBuscador(false));
+  useBack(!!abierto, () => setAbierto(null));
   const [avisoResumen, setAvisoResumen] = useState({ tiempo: "", inventario: "" });
   const pedidoReciente = useRef(0);
   const [selMachote, setSelMachote] = useState([]);
@@ -745,31 +787,75 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
     );
   }
 
+  // ───────────── piezas visuales compartidas
+  const fmtFecha = (f) => new Date(`${f}T12:00:00`).toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" });
+  const chipFecha = (texto, activo) => (
+    <label className="cotc-tap" style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 999, border: `1px solid ${activo ? "#F2B134" : "#1E2A42"}`, background: activo ? "#F2B134" : "#141b2c", color: activo ? "#111" : "#cbd5e1", fontWeight: 800, fontSize: 13, whiteSpace: "nowrap", cursor: "pointer", overflow: "hidden", flex: "0 0 auto" }}>
+      📅 {texto}
+      <input type="date" value={fecha} onChange={(e) => { vibrar(8); cambiar(ruta, e.target.value || hoyISO()); }} style={{ position: "absolute", inset: 0, opacity: 0, width: "100%", height: "100%", cursor: "pointer", border: "none", padding: 0, margin: 0 }} />
+    </label>
+  );
+  const btnIcono = { width: 42, height: 42, borderRadius: 12, border: "1px solid #1E2A42", background: "#141b2c", color: "#E8EDF5", fontWeight: 900, fontSize: 18, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "0 0 auto", padding: 0 };
+  const esErr = estado.startsWith("❌"), esOk = estado.startsWith("✅");
+  const avisoEstado = estado ? (
+    <div key={estado} className="cotc-in" style={{ fontSize: 12.5, marginBottom: 8, padding: "9px 12px", borderRadius: 12, background: esErr ? "#2a0f0f" : esOk ? "#0f2a20" : "#0f172a", border: `1px solid ${esErr ? "#FF6B6B55" : esOk ? "#3DDC9755" : "#1E2A42"}`, color: esErr ? "#FF9B9B" : esOk ? "#86efac" : "#cbd5e1" }}>{estado}</div>
+  ) : null;
+
   // ───────────── 🛒 CARGA DEL DÍA — selector de ruta (solo almacén; al abrir una, se ve solo esa)
   if (!rutaFija && !verRuta) {
+    const hoy = hoyISO();
+    const ayer = new Date(Date.now() - 86400000).toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+    const avances = RUTAS_C.map((r) => ({ r, a: avanceRuta(r) }));
+    const surtidas = avances.filter(({ a }) => a.guardada && !a.faltan).length;
+    const otroDia = fecha !== hoy && fecha !== ayer;
     return (
-      <div style={{ textAlign: "left" }}>
-        {(puedeEditar || onRegresar || onRefrescar) && barra(puedeEditar)}
-        <div style={{ fontSize: 13.5, color: "#94a3b8", marginBottom: 12 }}>Elige una ruta para ver y surtir su carga.</div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(104px, 1fr))", gap: 10, marginBottom: 16 }}>
-          {RUTAS_C.map((r) => {
-            const a = avanceRuta(r), completo = a.guardada && !a.faltan, sinG = !!borradores.current[`${fecha}|${r}`];
+      <div className="cotc" style={{ textAlign: "left" }}>
+        <style>{CSS_COTC}</style>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
+          {onRegresar && <button className="cotc-tap" style={btnIcono} onClick={onRegresar} title="Regresar al menú">‹</button>}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 900, fontSize: 20, lineHeight: 1.15 }}>🛒 Carga OTC</div>
+            <div style={{ fontSize: 12, color: "#94a3b8" }}>{surtidas} de {RUTAS_C.length} rutas surtidas</div>
+          </div>
+          {onRefrescar && <button className="cotc-tap" style={btnIcono} disabled={refrescando} onClick={() => { vibrar(); refrescar(); }} title="Refrescar">{refrescando ? "⏳" : "🔄"}</button>}
+          {puedeEditar && <button className="cotc-tap" style={btnIcono} onClick={() => { vibrar(); setVista("config"); }} title="Configuración">⚙️</button>}
+        </div>
+
+        <div className="cotc-scroll-x" style={{ marginBottom: 12 }}>
+          {[[hoy, "Hoy"], [ayer, "Ayer"]].map(([f, l]) => (
+            <button key={f} className="cotc-tap" onClick={() => { vibrar(8); cambiar(ruta, f); }} style={{ padding: "8px 16px", borderRadius: 999, border: `1px solid ${fecha === f ? "#F2B134" : "#1E2A42"}`, background: fecha === f ? "#F2B134" : "#141b2c", color: fecha === f ? "#111" : "#cbd5e1", fontWeight: 800, fontSize: 13, whiteSpace: "nowrap", cursor: "pointer", flex: "0 0 auto" }}>{l}</button>
+          ))}
+          {chipFecha(otroDia ? fmtFecha(fecha) : "Otro día", otroDia)}
+        </div>
+
+        <div style={{ height: 6, borderRadius: 999, background: "#1E2A42", overflow: "hidden", marginBottom: 14 }}>
+          <div style={{ height: "100%", width: `${(surtidas / RUTAS_C.length) * 100}%`, background: "linear-gradient(90deg,#3DDC97,#F2B134)", borderRadius: 999, transition: "width .6s cubic-bezier(.2,.8,.2,1)" }} />
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 10, marginBottom: 16 }}>
+          {avances.map(({ r, a }, i) => {
+            const sinG = !!borradores.current[`${fecha}|${r}`];
+            const pct = a.guardada ? (a.porSurtir ? Math.round(((a.porSurtir - a.faltan) / a.porSurtir) * 100) : 100) : 0;
+            const color = sinG ? "#F2B134" : !a.guardada ? "#475569" : a.faltan ? "#FF6B6B" : "#3DDC97";
+            const mi = minutosDe(stock[r]?.actualizado_en);
             return (
-              <button key={r} onClick={() => { cambiar(r, fecha); setVerRuta(true); }} style={{
-                borderRadius: 14, padding: "16px 10px", cursor: "pointer", textAlign: "center",
-                background: "#141b2c", color: "#E8EDF5", border: `1px solid ${completo ? "#3DDC97" : a.faltan ? "#FF6B6B" : sinG ? "#F2B134" : "#1E2A42"}`,
-              }}>
-                <div style={{ fontWeight: 900, fontSize: 20 }}>{r}</div>
-                <div style={{ fontSize: 11, opacity: 0.85, marginTop: 4 }}>{sinG ? "✎ sin guardar" : !a.guardada ? `${a.n} SKUs` : a.faltan ? `⚠ ${a.faltan} sin surtir` : "✓ surtida"}</div>
+              <button key={r} className="cotc-card cotc-tap cotc-in" onClick={() => { vibrar(); cambiar(r, fecha); setModo("cargar"); setAbierto(null); setFiltro(""); setVerRuta(true); }} style={{ animationDelay: `${i * 45}ms`, position: "relative", padding: 12, display: "flex", alignItems: "center", gap: 10, textAlign: "left", color: "#E8EDF5", cursor: "pointer", borderColor: a.guardada || sinG ? `${color}88` : "#1E2A42" }}>
+                <Anillo pct={pct} color={color} size={50}>
+                  <span className="cotc-num" style={{ fontSize: 11.5, fontWeight: 900, color: a.guardada ? color : "#64748b" }}>{a.guardada ? `${pct}%` : "—"}</span>
+                </Anillo>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontWeight: 900, fontSize: 18, lineHeight: 1.1 }}>{r}</div>
+                  <div style={{ fontSize: 11, color: "#94a3b8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{meta[r]?.vendedor || `${a.n} SKUs`}</div>
+                  <div style={{ fontSize: 11, fontWeight: 800, color, marginTop: 3 }}>{sinG ? "✎ Sin guardar" : !a.guardada ? "Pendiente" : a.faltan ? `⚠ ${a.faltan} faltante${a.faltan === 1 ? "" : "s"}` : "✓ Surtida"}</div>
+                </div>
+                <span title={mi == null ? "Sin inventario" : `Inventario de hace ${mi} min`} style={{ position: "absolute", top: 9, right: 9, width: 8, height: 8, borderRadius: "50%", background: mi == null ? "#475569" : mi <= FRESCO_MIN ? "#3DDC97" : "#F2B134" }} />
               </button>
             );
           })}
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <input type="date" value={fecha} onChange={(e) => cambiar(ruta, e.target.value || hoyISO())} style={{ ...inp, width: 150, textAlign: "left" }} />
-          <button className="btn" style={{ fontSize: 13 }} onClick={abrirPanelMachote}>📥 Machote de carga</button>
-          {impresora && <span style={{ fontSize: 12, color: "#64748b" }}>🖨️ {impresora}</span>}
-        </div>
+
+        <button className="cotc-tap" onClick={() => { vibrar(); abrirPanelMachote(); }} style={{ width: "100%", padding: 13, borderRadius: 14, border: "1px dashed #F2B13499", background: "#F2B13410", color: "#F2B134", fontWeight: 900, fontSize: 14.5, cursor: "pointer", marginBottom: 10 }}>📥 Machote de carga · {fecha === hoy ? "hoy" : fmtFecha(fecha)}</button>
+        {impresora && <div style={{ fontSize: 11.5, color: "#64748b", textAlign: "center", marginBottom: 8 }}>🖨️ Impresora: {impresora}</div>}
         {panelMachote && (
           <div style={{ ...caja, border: "1px solid #F2B13466", marginTop: 12 }}>
             <div style={{ fontWeight: 800, marginBottom: 8 }}>¿Qué rutas van en el machote del {fecha}?</div>
@@ -786,68 +872,205 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
             <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>Solo entran las rutas confirmadas (guardadas) y de ellas solo lo marcado con ✓ (surtido total o parcial); lo que tiene ✕ no va. OTC y Carga PWST salen calculadas.</div>
           </div>
         )}
-        {estado && <div style={{ fontSize: 13, marginTop: 10, color: estado.startsWith("❌") ? "#FF6B6B" : "#94a3b8" }}>{estado}</div>}
+        <div style={{ marginTop: 10 }}>{avisoEstado}</div>
       </div>
     );
   }
 
   // ───────────── 🛒 CARGA DEL DÍA — ruta abierta (solo lo de la ruta seleccionada)
-  return (
-    <div style={{ textAlign: "left" }}>
-      {!rutaFija && (puedeEditar || onRegresar || onRefrescar) && barra(puedeEditar)}
-      {!rutaFija && (
-        <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 12 }}>
-          <button className="btn-ghost" style={{ fontWeight: 800 }} onClick={() => setVerRuta(false)} title="Volver a elegir ruta">‹ Rutas</button>
-          <div style={{ fontWeight: 900, fontSize: 18, color: "#F2B134" }}>🚚 {ruta}</div>
-        </div>
-      )}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
-        <input type="date" value={fecha} onChange={(e) => cambiar(ruta, e.target.value || hoyISO())} style={{ ...inp, width: 150, textAlign: "left" }} />
-        {fecha !== hoyISO() && <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => cambiar(ruta, hoyISO())}>Hoy</button>}
-        <div style={{ flex: "1 1 auto", display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
-          <button onClick={abrirResumen} style={{ padding: "10px 20px", borderRadius: 14, border: "none", background: "linear-gradient(135deg,#F2B134,#f59e0b)", color: "#111", fontWeight: 900, fontSize: 14.5, cursor: "pointer", boxShadow: "0 6px 18px #F2B13433" }}>
-            📋 A cargar resumen · {nCargar}
-          </button>
-          {alertas.length > 0 && (
-            <button className="retro-pulso" onClick={() => setVerRetro(true)} style={{ padding: "10px 18px", borderRadius: 14, border: "1px solid #f59e0b", background: "#2a1a0a", color: "#fcd34d", fontWeight: 900, fontSize: 14.5, cursor: "pointer" }}>
-              ⚠️ {rutaFija ? "Mi retro" : "Retro"} · {alertas.length}
-            </button>
+  const listaCargar = calc.filter(enResumen);
+  const listaFaltan = calc.filter((x) => x.aCargar && !x.ok);
+  const sinInventario = calc.length > 0 && calc.every((x) => x.aCargar == null && !x.extra);
+  const listaVer = qFiltro ? calcVisible : modo === "faltan" ? listaFaltan : modo === "todo" ? calc : listaCargar;
+  const pctRuta = sinInventario ? 0 : tot.aCargar ? Math.min(100, Math.round((tot.surtido / tot.aCargar) * 100)) : 100;
+  const minInv = minutosDe(stockRuta?.actualizado_en);
+  const invFresco = minInv != null && minInv <= FRESCO_MIN;
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const stepBtn = { width: 34, height: 34, borderRadius: 10, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontWeight: 900, fontSize: 17, cursor: "pointer", padding: 0 };
+  const lbl = { fontSize: 11.5, color: "#94a3b8", fontWeight: 700 };
+  const inpF = { width: "100%", boxSizing: "border-box", padding: "10px 11px", borderRadius: 10, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0", fontSize: 15, marginTop: 4 };
+  const chip = (l, v, c) => (
+    <span key={l} style={{ display: "inline-flex", alignItems: "baseline", gap: 4, padding: "4px 9px", borderRadius: 999, background: `${c}14`, border: `1px solid ${c}33`, fontSize: 11.5, color: "#94a3b8", whiteSpace: "nowrap" }}>{l} <b className="cotc-num" style={{ color: c, fontSize: 13 }}>{v}</b></span>
+  );
+  const accion = (icono, titulo, sub, fn, deshab) => (
+    <button key={titulo} disabled={!!deshab} className="cotc-tap" onClick={() => { vibrar(); setMenu(false); fn(); }} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "11px 10px", marginBottom: 2, borderRadius: 12, border: "none", background: "transparent", color: deshab ? "#475569" : "#E8EDF5", textAlign: "left", cursor: deshab ? "not-allowed" : "pointer" }}>
+      <span style={{ width: 40, height: 40, borderRadius: 12, background: "#141b2c", border: "1px solid #1E2A42", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 18, flex: "0 0 auto" }}>{icono}</span>
+      <span style={{ minWidth: 0 }}>
+        <span style={{ display: "block", fontWeight: 800, fontSize: 14.5 }}>{titulo}</span>
+        {sub && <span style={{ display: "block", fontSize: 11.5, color: "#94a3b8" }}>{sub}</span>}
+      </span>
+    </button>
+  );
+
+  const renderFila = (x, i) => {
+    const necesita = !!x.aCargar || !!x.extra;
+    const sinCargar = !necesita && !x.ok;
+    const tachado = necesita && !x.ok;
+    const color = x.extra ? "#a78bfa" : necesita ? (x.ok ? "#3DDC97" : "#FF6B6B") : x.ok ? "#3DDC97" : x.aCargar == null ? "#475569" : "#2f4a3f";
+    const exp = abierto === x.codigo;
+    const falta = x.surtido != null && x.aCargar != null && x.surtido < x.aCargar;
+    const alerta = x.diasSin >= DIAS_ALERTA && (x.actual || 0) > 0;
+    const grande = necesita || x.ok ? (x.ok ? (x.surtido ?? 0) : 0) : x.aCargar == null ? "—" : "✓";
+    const etiqueta = x.extra ? "adicional" : necesita ? (x.ok ? (x.surtido !== x.aCargar ? `tocaba ${x.aCargar}` : "a cargar") : `faltó ${x.aCargar}`) : x.ok ? "agregado" : x.aCargar == null ? "sin inv." : "completo";
+    const abrir = () => { vibrar(6); setAbierto(exp ? null : x.codigo); };
+    return (
+      <div key={x.codigo} className="cotc-card cotc-in" style={{ animationDelay: `${Math.min(i, 14) * 22}ms`, marginBottom: 8, overflow: "hidden", borderLeft: `4px solid ${color}`, background: tachado ? "#1d1018" : necesita ? "#0f1f1c" : "#111a2e" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: 10 }}>
+          {sinCargar ? (
+            <div title="No hay que cargar este artículo" style={{ width: 40, height: 40, borderRadius: 12, border: "1px dashed #334155", color: "#475569", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, flex: "0 0 auto" }}>—</div>
+          ) : (
+            <button key={`ok-${x.ok}`} className="cotc-tap cotc-pop" disabled={!puedeEditar} onClick={() => { vibrar(x.ok ? 25 : 12); toggleOk(x); }} title={x.ok ? "Se surte. Quítala si no hubo producto." : "No se surtió (falta de inventario). Tócala para surtir."} style={{ width: 40, height: 40, borderRadius: 12, flex: "0 0 auto", cursor: puedeEditar ? "pointer" : "default", fontWeight: 900, fontSize: 19, border: `2px solid ${x.ok ? "#3DDC97" : "#FF6B6B"}`, background: x.ok ? "#3DDC97" : "transparent", color: x.ok ? "#04130a" : "#FF6B6B", padding: 0 }}>{x.ok ? "✓" : "✕"}</button>
           )}
-          <style>{`@keyframes retroPulso{0%{box-shadow:0 0 0 0 #f59e0b99}70%{box-shadow:0 0 0 12px #f59e0b00}100%{box-shadow:0 0 0 0 #f59e0b00}}.retro-pulso{animation:retroPulso 1.6s infinite}`}</style>
+          <div onClick={abrir} style={{ flex: 1, minWidth: 0, cursor: "pointer" }}>
+            <div style={{ fontWeight: 800, fontSize: 14.5, lineHeight: 1.25, textDecoration: tachado ? "line-through" : "none", color: tachado ? "#94a3b8" : "#E8EDF5" }}>{x.articulo}</div>
+            <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 3, display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <span>Básica <b style={{ color: "#cbd5e1" }}>{x.basica}</b></span>
+              <span>Trae <b style={{ color: "#38bdf8" }}>{x.actual ?? "—"}</b></span>
+              {x.venta ? <span>Vende <b style={{ color: "#a78bfa" }}>{x.venta}</b></span> : null}
+              {alerta && <span style={{ color: "#fbbf24", fontWeight: 800 }}>⚠ {x.diasSin}d sin venta</span>}
+              {tachado && <span style={{ color: "#FF9B9B" }}>{x.obs || OBS_FALTA}</span>}
+            </div>
+          </div>
+          {puedeEditar && x.ok && (necesita || (x.surtido || 0) > 0) && (
+            <div style={{ display: "flex", gap: 4, flex: "0 0 auto" }}>
+              <button className="cotc-tap" onClick={() => { vibrar(8); cargarProducto(x, (x.surtido || 0) - 1); }} style={stepBtn}>−</button>
+              <button className="cotc-tap" onClick={() => { vibrar(8); cargarProducto(x, (x.surtido || 0) + 1); }} style={stepBtn}>+</button>
+            </div>
+          )}
+          <div onClick={abrir} style={{ textAlign: "right", minWidth: 46, cursor: "pointer", flex: "0 0 auto" }}>
+            <div key={`n-${grande}`} className="cotc-num cotc-pop" style={{ fontSize: 22, fontWeight: 900, lineHeight: 1.1, color: tachado ? "#64748b" : necesita || x.ok ? "#F2B134" : x.aCargar == null ? "#475569" : "#3DDC97" }}>{grande}</div>
+            <div style={{ fontSize: 10, color: x.extra ? "#a78bfa" : "#94a3b8", whiteSpace: "nowrap" }}>{etiqueta}</div>
+          </div>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button className="btn-ghost" style={{ fontSize: 13 }} onClick={imprimirCarga} title="Imprimir la carga de esta ruta en la impresora térmica Bluetooth">🖨️ Imprimir</button>
-          {rutaFija
-            ? <button className="btn-ghost" style={{ fontSize: 13, opacity: guardado ? 1 : 0.55 }} disabled={!guardado} onClick={cargaFirmada} title={guardado ? "Tu hoja de carga de este día, firmada" : "Almacén aún no confirma tu carga de este día"}>{guardado ? `📄 Mi hoja de carga ${ruta}` : "📄 Hoja de carga: almacén aún no confirma"}</button>
-            : <button className="btn-ghost" style={{ fontSize: 13 }} onClick={cargaFirmada} title="Formato CARGAS BÁSICAS OTC de esta ruta, lleno y firmado">📄 Carga básica {ruta} firmada</button>}
+        {exp && (
+          <div className="cotc-in" style={{ padding: "10px 12px 12px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, borderTop: "1px dashed #1E2A42", background: "#0b1220" }}>
+            <label style={lbl}>Carga actual (trae)
+              <input style={inpF} inputMode="decimal" disabled={!puedeEditar} value={filas[x.codigo]?.actual ?? (rutaFija && x.actual != null ? String(x.actual) : "")} onFocus={(e) => e.target.select()} onChange={(e) => set(x.codigo, "actual", e.target.value)} placeholder={saldoDe(x.codigo) != null ? String(saldoDe(x.codigo)) : "—"} />
+            </label>
+            <label style={lbl}>Surtido real
+              <input style={{ ...inpF, borderColor: falta ? "#FF6B6B" : "#334155" }} inputMode="decimal" disabled={!puedeEditar} value={filas[x.codigo]?.surtido ?? (x.surtido != null ? String(x.surtido) : "")} onFocus={(e) => e.target.select()} onChange={(e) => set(x.codigo, "surtido", e.target.value)} placeholder={x.aCargar != null ? String(x.aCargar) : "—"} />
+            </label>
+            <label style={{ ...lbl, gridColumn: "1 / -1" }}>Observación
+              <input style={{ ...inpF, color: !x.ok && x.obs ? "#FF9B9B" : "#e2e8f0" }} disabled={!puedeEditar} value={filas[x.codigo]?.obs ?? x.obs} onChange={(e) => set(x.codigo, "obs", e.target.value)} placeholder={falta ? "¿por qué no se surtió?" : "Opcional"} />
+            </label>
+            <div style={{ gridColumn: "1 / -1", fontSize: 11, color: "#64748b" }}>
+              {x.familia} · {x.codigo}{x.unidad ? ` · ${x.unidad}` : ""}{x.ultimaVenta ? ` · última venta ${new Date(`${x.ultimaVenta}T12:00:00`).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}` : x.nuncaVendio ? " · sin venta en el periodo" : ""}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="cotc" style={{ textAlign: "left" }}>
+      <style>{CSS_COTC}</style>
+
+      {/* Encabezado fijo: regresar · ruta · fecha · más acciones */}
+      <div style={{ position: "sticky", top: 0, zIndex: 40, display: "flex", alignItems: "center", gap: 8, padding: "8px 0", marginBottom: 8, background: "#0B1220f2", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)" }}>
+        {!rutaFija
+          ? <button className="cotc-tap" style={btnIcono} onClick={() => { vibrar(); setVerRuta(false); setAbierto(null); }} title="Volver a las rutas">‹</button>
+          : onRegresar ? <button className="cotc-tap" style={btnIcono} onClick={onRegresar} title="Regresar">‹</button> : null}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 900, fontSize: 19, lineHeight: 1.15 }}>
+            🚚 {ruta}
+            {sucio && <span title="Cambios sin guardar" className="cotc-pulse-amb" style={{ width: 9, height: 9, borderRadius: "50%", background: "#F2B134", display: "inline-block" }} />}
+          </div>
+          <div style={{ fontSize: 11.5, color: "#94a3b8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{meta[ruta]?.vendedor || "Carga OTC"}</div>
+        </div>
+        {chipFecha(fecha === hoyISO() ? "Hoy" : fmtFecha(fecha), false)}
+        <button className="cotc-tap" style={btnIcono} onClick={() => { vibrar(); setMenu(true); }} title="Más acciones">⋮</button>
+      </div>
+
+      {rutaFija && !firmaV?.en && (
+        <div className="cotc-in" style={{ marginBottom: 10 }}>
+          <TarjetaFirma titulo="✍️ Registra tu firma (una sola vez) para tus hojas de carga" clave={`vendedor_${ruta}`} info={firmaV} nombreSugerido={meta[ruta]?.vendedor} puede onGuardada={guardarFirma(`vendedor_${ruta}`)} />
+        </div>
+      )}
+      {rutaFija && !guardado && (
+        <div className="cotc-in" style={{ marginBottom: 10, padding: "9px 12px", borderRadius: 12, background: "#2a1a0a", border: "1px solid #f59e0b55", color: "#fcd34d", fontSize: 12.5 }}>⏳ Almacén aún no confirma tu carga de este día.</div>
+      )}
+
+      {/* Tarjeta principal: avance de surtido + totales */}
+      <div className="cotc-card cotc-in" style={{ padding: 14, marginBottom: 10, display: "flex", gap: 14, alignItems: "center", background: "linear-gradient(135deg,#131d33,#0f172a)" }}>
+        <Anillo pct={pctRuta} color={sinInventario ? "#475569" : pctRuta >= 100 ? "#3DDC97" : "#F2B134"} size={84} grosor={8}>
+          <div style={{ textAlign: "center", lineHeight: 1 }}>
+            <div key={`t-${tot.surtido}`} className="cotc-num cotc-pop" style={{ fontSize: 22, fontWeight: 900 }}>{sinInventario ? "—" : tot.surtido}</div>
+            <div style={{ fontSize: 9.5, color: "#94a3b8", marginTop: 3 }}>{sinInventario ? "sin inv." : `de ${tot.aCargar} pzs`}</div>
+          </div>
+        </Anillo>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 11.5, color: "#94a3b8" }}>Monto surtido</div>
+          <div className="cotc-num" style={{ fontSize: 26, fontWeight: 900, color: "#3DDC97", lineHeight: 1.15 }}>{money(tot.monto)}</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+            {chip("Básica", tot.basica, "#cbd5e1")}
+            {chip("Trae", r2(tot.actual), "#38bdf8")}
+            {chip(hayOtcDelDia ? "Venta" : "Venta · sin OTC", tot.venta, "#a78bfa")}
+            {listaFaltan.length > 0 && chip("Faltan", listaFaltan.length, "#FF6B6B")}
+          </div>
         </div>
       </div>
 
-      {rutaFija && (
-        <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 12, background: "#0f172a", border: "1px solid #1E2A42", fontSize: 13, color: "#cbd5e1" }}>
-          🛒 <b>Tu carga OTC · {ruta}</b> — lo que debes traer (básica), lo que traes, lo que te toca cargar y lo que te surtió almacén.
-          {!firmaV?.en && <div style={{ marginTop: 10 }}><TarjetaFirma titulo="✍️ Registra tu firma (una sola vez) para tus hojas de carga" clave={`vendedor_${ruta}`} info={firmaV} nombreSugerido={meta[ruta]?.vendedor} puede onGuardada={guardarFirma(`vendedor_${ruta}`)} /></div>}
+      {/* Inventario · retro · agregar */}
+      <div className="cotc-scroll-x" style={{ marginBottom: 10 }}>
+        <button className="cotc-tap" onClick={() => { vibrar(8); setMenu(true); }} style={{ padding: "7px 12px", borderRadius: 999, border: `1px solid ${errStock ? "#FF6B6B55" : invFresco ? "#3DDC9755" : "#F2B13455"}`, background: "#0f172a", color: errStock ? "#FF9B9B" : invFresco ? "#86efac" : "#fcd34d", fontSize: 12, fontWeight: 700, whiteSpace: "nowrap", cursor: "pointer", flex: "0 0 auto" }}>
+          {errStock ? "❌ Inventario: error" : esperando ? "⏳ Esperando al robot…" : stockRuta ? `📦 Inventario ${minInv < 60 ? `hace ${minInv} min` : fechaCorta(stockRuta.actualizado_en)}` : "📦 Sin inventario aún"}
+        </button>
+        {alertas.length > 0 && (
+          <button className="retro-pulso cotc-tap" onClick={() => { vibrar(); setVerRetro(true); }} style={{ padding: "7px 12px", borderRadius: 999, border: "1px solid #f59e0b", background: "#2a1a0a", color: "#fcd34d", fontWeight: 900, fontSize: 12, whiteSpace: "nowrap", cursor: "pointer", flex: "0 0 auto" }}>⚠️ {rutaFija ? "Mi retro" : "Retro"} · {alertas.length}</button>
+        )}
+        {puedeEditar && (
+          <button className="cotc-tap" onClick={() => { vibrar(); setBuscador(true); setBusca(""); setCantBusca({}); }} style={{ padding: "7px 12px", borderRadius: 999, border: "1px dashed #F2B134", background: "#F2B13410", color: "#F2B134", fontWeight: 900, fontSize: 12, whiteSpace: "nowrap", cursor: "pointer", flex: "0 0 auto" }}>➕ Agregar producto</button>
+        )}
+      </div>
+
+      {/* Buscador */}
+      <div style={{ position: "relative", marginBottom: 10 }}>
+        <span style={{ position: "absolute", left: 12, top: 11, fontSize: 14, opacity: 0.6, pointerEvents: "none" }}>🔎</span>
+        <input value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Buscar en la carga o en el inventario…" style={{ width: "100%", boxSizing: "border-box", padding: "11px 40px 11px 36px", borderRadius: 12, border: "1px solid #1E2A42", background: "#0f172a", color: "#e2e8f0", fontSize: 14.5 }} />
+        {filtro && <button onClick={() => setFiltro("")} style={{ position: "absolute", right: 6, top: 6, width: 30, height: 30, border: "none", borderRadius: 8, background: "#1e293b", color: "#cbd5e1", cursor: "pointer", padding: 0 }}>✕</button>}
+      </div>
+      {qFiltro && (
+        <div className="cotc-in" style={{ marginBottom: 10, padding: "8px 12px", borderRadius: 12, background: "#0f172a", border: "1px solid #1E2A42" }}>
+          <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: invEncontrado.length ? 6 : 0 }}>
+            En la carga: {calcVisible.length} · En el inventario de {ruta} (fuera de su carga básica): {stockRuta ? invEncontrado.length : "sin inventario"}
+          </div>
+          {invEncontrado.map((a) => {
+            const x = calc.find((c) => c.codigo === a.codigo);
+            return (
+              <div key={a.codigo} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: "1px solid #1e2a42", fontSize: 13 }}>
+                <div style={{ flex: 1, minWidth: 0 }}><b>{a.articulo}</b> <span style={{ color: "#94a3b8", fontSize: 11.5 }}>· {a.codigo}</span></div>
+                <div style={{ color: "#38bdf8", fontWeight: 800, whiteSpace: "nowrap" }}>trae {a.saldo}</div>
+                {puedeEditar && !rutaFija && <button className="btn-ghost cotc-tap" style={{ fontSize: 12, padding: "5px 10px" }} onClick={() => { vibrar(); cargarProducto({ ...a, familia: "Inventario", unidad: "", precio: 0 }, (x?.surtido || 0) + 1); setEstado(`✅ ${a.articulo} agregado a la carga (adicional). Ajusta la cantidad y guarda.`); }}>➕ Cargar</button>}
+              </div>
+            );
+          })}
         </div>
       )}
 
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10, fontSize: 12.5, color: "#94a3b8" }}>
-        {stockRuta ? (
-          <>
-            <span>📦 Inventario PowerStreet (depósito {stockRuta.deposito}): {fechaCorta(stockRuta.actualizado_en)}</span>
-            {puedeEditar && <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={usarStock}>⬇️ Usar inventario de PowerStreet</button>}
-            {puedeEditar && <BotonActualizar onListo={setEstado} onPedido={() => setEsperando(Date.now())} />}
-          </>
-        ) : <><span>{errStock ? `❌ ${errStock}` : esperando ? "⏳ Esperando al robot…" : "📦 Aún no llega el inventario de PowerStreet de esta ruta."}</span>{puedeEditar && <BotonActualizar onListo={setEstado} onPedido={() => setEsperando(Date.now())} />}</>}
-      </div>
+      {/* Filtro rápido */}
+      {!qFiltro && (
+        <div style={{ display: "flex", gap: 4, background: "#0f172a", border: "1px solid #1E2A42", borderRadius: 14, padding: 4, marginBottom: 10 }}>
+          {[["cargar", "Por cargar", listaCargar.length], ["faltan", "Faltantes", listaFaltan.length], ["todo", "Todo", calc.length]].map(([k, l, n]) => (
+            <button key={k} onClick={() => { vibrar(8); setModo(k); setAbierto(null); }} style={{ flex: 1, padding: "9px 4px", borderRadius: 10, border: "none", background: modo === k ? (k === "faltan" ? "#FF6B6B" : "#F2B134") : "transparent", color: modo === k ? "#111" : "#cbd5e1", fontWeight: 800, fontSize: 13, cursor: "pointer", transition: "background .25s, color .25s" }}>
+              {l} <span className="cotc-num" style={{ opacity: 0.7 }}>{n}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8, marginBottom: 12 }}>
-        {[["Carga básica", tot.basica, "#cbd5e1"], ["Trae (actual)", tot.actual, "#38bdf8"], ["A cargar", tot.aCargar, "#F2B134"], ["Surtido real", tot.surtido, "#3DDC97"], ["Monto surtido", money(tot.monto), "#3DDC97"], [hayOtcDelDia ? "Venta del día" : "Venta del día (sin OTC aún)", tot.venta, "#a78bfa"]].map(([l, v, c]) => (
-          <div key={l} style={{ padding: "10px 12px", borderRadius: 12, background: "#0f172a", border: "1px solid #1E2A42" }}>
-            <div style={{ fontSize: 11, color: "#94a3b8" }}>{l}</div>
-            <div style={{ fontSize: 20, fontWeight: 900, color: c }}>{v}</div>
-          </div>
-        ))}
-      </div>
+      {/* Lista de artículos */}
+      <div>{listaVer.map(renderFila)}</div>
+      {!listaVer.length && (
+        <div className="cotc-in" style={{ textAlign: "center", padding: "28px 16px", color: "#94a3b8" }}>
+          <div style={{ fontSize: 36, marginBottom: 6 }}>{!calc.length ? "📭" : qFiltro ? "🔎" : modo === "faltan" ? "🎉" : sinInventario ? "📦" : "✅"}</div>
+          <div style={{ fontWeight: 800, color: "#cbd5e1", marginBottom: 4 }}>{!calc.length ? "Esta ruta no tiene carga básica" : qFiltro ? "Sin resultados en la carga" : modo === "faltan" ? "Sin faltantes" : sinInventario ? "Falta el inventario de la ruta" : modo === "cargar" ? "Nada que cargar" : "Sin artículos"}</div>
+          <div style={{ fontSize: 12.5 }}>{!calc.length ? "Súbela en ⚙️ Configuración → Actualizar cargas básicas." : sinInventario ? "Con el inventario de PowerStreet se calcula solo lo que hay que cargar." : modo === "cargar" && !qFiltro ? "La ruta trae su carga básica completa." : ""}</div>
+          {sinInventario && puedeEditar && stockRuta && <button className="btn cotc-tap" style={{ marginTop: 12 }} onClick={() => { vibrar(); usarStock(); }}>⬇️ Usar inventario de PowerStreet</button>}
+          {sinInventario && puedeEditar && !stockRuta && <div style={{ marginTop: 12 }}><BotonActualizar onListo={setEstado} onPedido={() => setEsperando(Date.now())} /></div>}
+          {modo !== "todo" && calc.length > 0 && !qFiltro && <div><button className="btn-ghost cotc-tap" style={{ marginTop: 12, fontSize: 13 }} onClick={() => { vibrar(8); setModo("todo"); }}>Ver toda la carga</button></div>}
+        </div>
+      )}
 
       {verRetro && (
         <div onClick={() => setVerRetro(false)} style={{ position: "fixed", inset: 0, zIndex: 8000, background: "#000a", display: "flex", alignItems: "center", justifyContent: "center", padding: 14 }}>
@@ -953,79 +1176,45 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
         </div>
       )}
 
-      <div style={{ marginBottom: 10 }}>
-        <div style={{ position: "relative" }}>
-          <input value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="🔎 Buscar producto en la carga y en el inventario actual de la ruta…" style={{ width: "100%", boxSizing: "border-box", padding: "10px 36px 10px 12px", borderRadius: 10, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontSize: 14 }} />
-          {filtro && <button onClick={() => setFiltro("")} style={{ position: "absolute", right: 6, top: 6, border: "none", background: "transparent", color: "#94a3b8", fontSize: 16, cursor: "pointer" }}>✕</button>}
-        </div>
-        {qFiltro && (
-          <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 10, background: "#0f172a", border: "1px solid #1E2A42" }}>
-            <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: invEncontrado.length ? 6 : 0 }}>
-              En la carga: {calcVisible.length} · En el inventario de {ruta} (fuera de su carga básica): {stockRuta ? invEncontrado.length : "sin inventario"}
-            </div>
-            {invEncontrado.map((a) => {
-              const x = calc.find((c) => c.codigo === a.codigo);
-              return (
-                <div key={a.codigo} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: "1px solid #1e2a42", fontSize: 13 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}><b>{a.articulo}</b> <span style={{ color: "#94a3b8", fontSize: 11.5 }}>· {a.codigo}</span></div>
-                  <div style={{ color: "#38bdf8", fontWeight: 800, whiteSpace: "nowrap" }}>trae {a.saldo}</div>
-                  {puedeEditar && !rutaFija && <button className="btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => { cargarProducto({ ...a, familia: "Inventario", unidad: "", precio: 0 }, (x?.surtido || 0) + 1); setEstado(`✅ ${a.articulo} agregado a la carga (adicional). Ajusta la cantidad en A cargar resumen y guarda.`); }}>➕ Cargar</button>}
-                </div>
-              );
-            })}
+      {/* Hoja de acciones (⋮) */}
+      {menu && (
+        <div onClick={() => setMenu(false)} style={{ position: "fixed", inset: 0, zIndex: 8200, background: "#000b", display: "flex", alignItems: "flex-end", justifyContent: "center", animation: "cotcFade .2s ease" }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "min(560px, 100%)", maxHeight: "85vh", overflowY: "auto", background: "#0f172a", border: "1px solid #1E2A42", borderBottom: "none", borderRadius: "22px 22px 0 0", padding: "10px 12px calc(16px + env(safe-area-inset-bottom))", animation: "cotcSheet .28s cubic-bezier(.2,.8,.2,1)" }}>
+            <div style={{ width: 42, height: 4, borderRadius: 2, background: "#334155", margin: "0 auto 12px" }} />
+            <div style={{ fontWeight: 900, fontSize: 15, padding: "0 10px 8px" }}>🚚 {ruta} · {fmtFecha(fecha)}</div>
+            {accion("🖨️", "Imprimir ticket", impresora ? `En ${impresora}` : "Primero elige la impresora en Configuración", imprimirCarga)}
+            {rutaFija
+              ? accion("📄", `Mi hoja de carga ${ruta}`, guardado ? "Tu hoja de carga del día, firmada" : "Almacén aún no confirma tu carga", cargaFirmada, !guardado)
+              : accion("📄", `Carga básica ${ruta} firmada`, "Formato CARGAS BÁSICAS OTC lleno y firmado", cargaFirmada)}
+            {puedeEditar && stockRuta && accion("⬇️", "Usar inventario de PowerStreet", `Depósito ${stockRuta.deposito} · ${fechaCorta(stockRuta.actualizado_en)}`, usarStock)}
+            {puedeEditar && (
+              <div style={{ padding: "8px 10px 10px" }}>
+                <div style={{ fontSize: 11.5, color: errStock ? "#FF9B9B" : "#94a3b8", marginBottom: 6 }}>{errStock ? `❌ ${errStock}` : "El robot baja el inventario solo a las 5, 6, 7 y 8 pm."}</div>
+                <BotonActualizar onListo={setEstado} onPedido={() => { setEsperando(Date.now()); setMenu(false); }} />
+              </div>
+            )}
+            {onRefrescar && accion("🔄", "Refrescar datos", "Vuelve a leer lo guardado y el inventario", refrescar)}
+            {puedeEditar && !rutaFija && accion("⚙️", "Configuración", "Machote, cargas básicas, firmas e impresora", () => setVista("config"))}
           </div>
+        </div>
+      )}
+
+      {/* Barra fija inferior: resumen + guardar */}
+      <div style={{ position: "sticky", bottom: 0, zIndex: 40, marginTop: 10, padding: "12px 0 calc(8px + env(safe-area-inset-bottom))", background: "linear-gradient(180deg,#0B122000,#0B1220 30%)" }}>
+        {avisoEstado}
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="cotc-tap" onClick={() => { vibrar(); abrirResumen(); }} style={{ flex: 1, padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#F2B134,#f59e0b)", color: "#111", fontWeight: 900, fontSize: 15.5, cursor: "pointer", boxShadow: "0 8px 22px #F2B13433" }}>
+            📋 A cargar · <span className="cotc-num">{nCargar}</span>
+          </button>
+          {puedeEditar && (
+            <button className={`cotc-tap ${sucio && !guardando ? "cotc-pulse" : ""}`} onClick={() => { vibrar(20); guardar(); }} disabled={guardando || !sucio} style={{ padding: "14px 18px", borderRadius: 14, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, fontSize: 15, cursor: sucio ? "pointer" : "default", whiteSpace: "nowrap" }}>
+              {guardando ? "Guardando…" : sucio ? "💾 Guardar" : "✓ Guardado"}
+            </button>
+          )}
+        </div>
+        {!estado && guardado && (
+          <div style={{ fontSize: 11, color: "#64748b", marginTop: 6, textAlign: "center" }}>Última captura: {guardado.quien || "—"} · {new Date(guardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}</div>
         )}
-      </div>
-
-      <div style={{ overflowX: "auto", border: "1px solid #1E2A42", borderRadius: 12 }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-          <thead>
-            <tr style={{ background: "#0f172a" }}>
-              <th style={{ ...th, textAlign: "left" }}>Artículo</th>
-              <th style={th}>Básica</th><th style={th}>Carga actual</th><th style={th}>A cargar</th><th style={th}>Surtido real</th>
-              <th style={{ ...th, textAlign: "center" }}>✓</th><th style={{ ...th, textAlign: "left" }}>Observaciones</th><th style={th}>{etiquetaVenta}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {calcVisible.map((x) => {
-              const falta = x.surtido != null && x.aCargar != null && x.surtido < x.aCargar;
-              const sinCargar = (x.aCargar === 0 || x.aCargar == null) && !x.ok && !x.extra;
-              return (
-                <tr key={x.codigo} style={{ borderTop: "1px solid #1e2a42", background: x.ok ? "#0f2a2055" : x.aCargar ? "#2a0f0f44" : undefined }}>
-                  <td style={{ ...td, textAlign: "left", minWidth: 170 }}>
-                    <div style={{ fontWeight: 700 }}>{x.articulo}</div>
-                    <div style={{ fontSize: 11, color: "#94a3b8" }}>{x.familia} · {x.codigo} · {x.unidad}</div>
-                  </td>
-                  <td style={{ ...td, fontWeight: 800 }}>{x.basica}</td>
-                  <td style={td}><input style={inp} inputMode="decimal" disabled={!puedeEditar} value={filas[x.codigo]?.actual ?? (rutaFija && x.actual != null ? String(x.actual) : "")} onFocus={(e) => e.target.select()} onChange={(e) => set(x.codigo, "actual", e.target.value)} placeholder={saldoDe(x.codigo) != null ? String(saldoDe(x.codigo)) : "—"} /></td>
-                  <td style={{ ...td, fontWeight: 900, color: x.aCargar == null ? "#475569" : x.aCargar ? "#F2B134" : "#3DDC97" }}>{x.aCargar == null ? "—" : x.aCargar}</td>
-                  <td style={td}><input style={{ ...inp, borderColor: falta ? "#FF6B6B" : "#334155" }} inputMode="decimal" disabled={!puedeEditar} value={filas[x.codigo]?.surtido ?? (x.surtido != null ? String(x.surtido) : "")} onFocus={(e) => e.target.select()} onChange={(e) => set(x.codigo, "surtido", e.target.value)} placeholder={x.aCargar != null ? String(x.aCargar) : "—"} /></td>
-                  <td style={{ ...td, textAlign: "center" }}>
-                    {sinCargar ? <span style={{ color: "#475569", fontSize: 12 }} title="No hay que cargar nada de este artículo">—</span> : (
-                      <button disabled={!puedeEditar} onClick={() => toggleOk(x)} title={x.ok ? "Se surte. Quítala si no hubo producto." : "No se surtió (falta de inventario). Tócala para surtir."} style={{ width: 32, height: 32, borderRadius: 8, cursor: puedeEditar ? "pointer" : "default", fontWeight: 900, fontSize: 16, border: `2px solid ${x.ok ? "#3DDC97" : "#FF6B6B"}`, background: x.ok ? "#3DDC97" : "transparent", color: x.ok ? "#04130a" : "#FF6B6B" }}>{x.ok ? "✓" : "✕"}</button>
-                    )}
-                  </td>
-                  <td style={{ ...td, textAlign: "left" }}><input style={{ ...inp, width: 170, textAlign: "left", color: !x.ok && x.obs ? "#FF9B9B" : "#e2e8f0" }} disabled={!puedeEditar} value={filas[x.codigo]?.obs ?? x.obs} onChange={(e) => set(x.codigo, "obs", e.target.value)} placeholder={falta ? "¿por qué no se surtió?" : ""} /></td>
-                  <td style={{ ...td, color: "#a78bfa", fontWeight: 700 }}>
-                    {x.venta || "—"}
-                    {x.diasSin >= DIAS_ALERTA && (x.actual || 0) > 0 && <div title={x.ultimaVenta ? `Última venta: ${x.ultimaVenta}` : "Sin venta en el periodo con OTC"} style={{ fontSize: 10.5, color: "#fbbf24", fontWeight: 800, whiteSpace: "nowrap" }}>⚠ {x.diasSin} días sin venta</div>}
-                  </td>
-                </tr>
-              );
-            })}
-            {!calc.length && <tr><td colSpan={8} style={{ ...td, textAlign: "center", color: "#94a3b8", padding: 18 }}>Esta ruta no tiene carga básica. Súbela en ⚙️ Configuración → Actualizar cargas básicas.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-
-      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", position: "sticky", bottom: 0, background: "linear-gradient(transparent, #0b1220 35%)", padding: "14px 0 4px" }}>
-        {puedeEditar && <button onClick={guardar} disabled={guardando || !sucio} style={{ padding: "11px 20px", borderRadius: 12, border: "none", background: sucio ? "#22c55e" : "#1e293b", color: sucio ? "#04130a" : "#64748b", fontWeight: 900, cursor: "pointer" }}>{guardando ? "Guardando…" : sucio ? `💾 Guardar ${ruta}` : "Guardado"}</button>}
-        <span style={{ fontSize: 12.5, color: estado.startsWith("❌") ? "#FF6B6B" : "#94a3b8" }}>
-          {estado || (guardado ? `Última captura: ${guardado.quien || "—"} · ${new Date(guardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}` : "La Carga actual viene del inventario de PowerStreet (o captúrala a mano); A cargar se calcula solo.")}
-        </span>
-      </div>
-      <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
-        A cargar = Carga básica − Carga actual. La ✓ se pone sola en lo que hay que cargar y Surtido real toma esa cantidad; si no hay producto, quita la ✓: el surtido queda en 0 con la observación "{OBS_FALTA}".
       </div>
     </div>
   );
