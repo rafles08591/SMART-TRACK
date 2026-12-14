@@ -6,7 +6,9 @@ App de Android para los clientes de OTC: catálogo, promociones (rascadito y rul
 - **Paquete:** `mx.jmd.marjuspedidos` · **Nombre:** Marjus Pedidos
 - **Hecha con:** React + Vite + Capacitor 8 (Android 7 en adelante, apunta a Android 16 = API 36, lo que pide Play Store desde ago-2026)
 - **Servidor:** el mismo `/api/otc` de SMART-TRACK (Vercel). No hay servidor nuevo.
-- **Entrada:** código de cliente → código de 6 números por WhatsApp al teléfono registrado en `clientes_otc`.
+- **Entrada:** código de cliente (base `clientes_ruta` o `clientes_otc`). Si ya tiene número registrado, le llega un código de 6 números
+  por WhatsApp a ese número. Si no tiene, registra su número y se valida con el código que le llega ahí (queda dado de alta en
+  `clientes_otc` con origen `app`). Para cambiar de número escribe el registrado y el nuevo; el código llega al nuevo.
 
 > ⚠️ **Sin tabaco.** Google Play prohíbe apps que vendan o promocionen tabaco. La app NO muestra la categoría
 > `Cigarros` (variable `OTC_APP_EXCLUIR`) y el servidor rechaza esos productos en pedidos de la app y avisos que
