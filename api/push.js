@@ -435,6 +435,21 @@ export default async function handler(req, res) {
       const n = await enviar(subs, { title: '🔔 Avisos de SMART-TRACK activados', body: 'Así te va a llegar la alarma cuando un vendedor pase la meta en CLO.', tag: 'prueba', url: '/' });
       return res.json({ ok: n > 0 });
     }
+    // 📦 Pedido adicional de Carga OTC: el vendedor envió/modificó un pedido → aviso al staff (almacén)
+    if (accion === 'pedido_carga_otc') {
+      const ruta = String(body.ruta || '').toUpperCase();
+      const items = Number(body.items) || 0;
+      const piezas = Number(body.piezas) || 0;
+      const vendedor = String(body.quien || '').slice(0, 40);
+      const cancelado = !!body.cancelado;
+      // Aviso al staff con tipo_clo (supervisores y almacén — los que tienen la alarma de CLO activada)
+      const subs = await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys');
+      if (!subs.length) return res.json({ ok: true, enviados: 0, nota: 'sin celulares de staff registrados' });
+      const n = await enviar(subs, cancelado
+        ? { title: `🗑️ Pedido cancelado · ${ruta}`, body: `${vendedor || 'Vendedor'} canceló su pedido adicional.`, tag: `ped-otc-${ruta}`, url: '/?pestana=carga_otc' }
+        : { title: `📦 Pedido adicional · ${ruta}`, body: `${vendedor || 'Vendedor'} pidió ${items} producto${items === 1 ? '' : 's'} (${piezas} pzs). Abre Carga OTC para surtirlo.`, tag: `ped-otc-${ruta}`, url: '/?pestana=carga_otc', fcm: { tipo: 'aviso' } });
+      return res.json({ ok: true, enviados: n });
+    }
     return res.status(400).json({ error: 'Acción no válida.' });
   } catch (e) {
     return res.status(500).json({ error: String(e.message || e).slice(0, 300) });
