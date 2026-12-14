@@ -24,6 +24,7 @@ import {
 } from "./utils";
 
 import { parseVisitasNurRaw, RUTA_POR_NUR } from "./visitasNurParser";
+import { activarPush } from "./push";
 
 // NUR de "medio mayoreo": no pertenece a ninguna ruta fija (el texto de
 // "Vendedor" que trae junto varía de fila a fila — a veces J201, a veces
@@ -4070,6 +4071,14 @@ export default function App() {
             if (user.role === "vendedor") {
               const v = vendedores.find((v) => v.name.trim().toLowerCase() === user.username.trim().toLowerCase());
               setCurrentVendorId(v ? v.id : null);
+              // 🔔 Auto-activar push para vendedor
+              if (v) {
+                const rutaCodigo = v.name.replace("RUTA ", "").trim();
+                activarPush({ quien: user.username, puesto: "vendedor", ruta: rutaCodigo }).catch(() => {});
+              }
+            } else {
+              // 🔔 Auto-activar push para staff (gerente, supervisor, almacén, etc.)
+              activarPush({ quien: user.username, puesto: user.puesto || user.role }).catch(() => {});
             }
           }}
         />
