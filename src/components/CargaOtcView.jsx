@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { supabase } from "../supabaseClient";
 import * as XLSX from "xlsx";
 import { adaptarOtcCargado } from "../otcParser";
+import { useBack } from "../backNav";
 import FirmaPad from "./FirmaPad";
 import { codigos, MACHOTE_ARCHIVO, prepararMachote, descargarMachote, excelCargaFirmada, excelPlantillaBase, subirFirma, leerFirma } from "../cargaOtcExcel";
 
@@ -295,6 +296,11 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
   const [listaBt, setListaBt] = useState(null); // APK: lista de impresoras Bluetooth emparejadas para elegir
   const [resumen, setResumen] = useState(false);
   const [verRetro, setVerRetro] = useState(false);
+  // Flecha atrás nativa: cierra el modal/pantalla de arriba (en vez de sacar de la app)
+  useBack(resumen, () => setResumen(false));
+  useBack(verRetro, () => setVerRetro(false));
+  useBack(dibujar, () => setDibujar(false));
+  useBack(verRuta && !rutaFija, () => setVerRuta(false));
   const [buscador, setBuscador] = useState(false);
   const [filtro, setFiltro] = useState("");
   const [busca, setBusca] = useState("");
