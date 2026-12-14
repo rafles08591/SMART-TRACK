@@ -38,7 +38,8 @@ export const config = { runtime: 'edge' };
 // 📱 APP DE CLIENTES "Marjus · Pedidos" (Play Store). Entra con su CÓDIGO DE CLIENTE + un código que le llega por
 // WhatsApp al teléfono registrado en clientes_otc. Al verificar recibe el mismo "c" firmado que usa /catalogo.html,
 // así que el catálogo, el pedido, el rascadito y la ruleta usan las mismas acciones de siempre.
-//   POST { accion:'app_codigo', codigo }                     → manda el código por WhatsApp (plantilla de autenticación)
+//   POST { accion:'app_codigo', codigo[, telefono, telefono_actual] } → manda el código por WhatsApp; si no tiene número
+//        registrado regresa necesita_telefono y el cliente registra uno (o lo cambia) validándolo con el código
 //   POST { accion:'app_verificar', codigo, otp }             → { c, cliente }
 //   GET  ?accion=catalogo&app=1&c=…                          → igual que la web pero SIN las categorías de OTC_APP_EXCLUIR
 //   POST { accion:'pedido_web', app:true, c, items }         → origen 'app' (rechaza productos excluidos)
@@ -486,12 +487,6 @@ async function sha256(t) {
   return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 const hashCodigo = (codigo, otp) => sha256(`${codigo}|${otp}|${SECRETO || 'smart-track'}`);
-async function clientePorCodigo(codigo) {
-  const v = codigoVariantes(codigo);
-  if (!v.length) return null;
-  const [c] = await rest(`clientes_otc?codigo_cliente=${enLista(v)}&select=telefono,nombre,ruta,dia_visita,codigo_cliente&limit=1`);
-  return c || null;
-}
 async function enBaja(tel) {
   try { return !!(await restApp(`otc_app_bajas?telefono=eq.${tel}&select=telefono`))[0]; } catch { return false; }
 }
@@ -585,51 +580,94 @@ export default async function handler(req) {
     }
 
     // ======================= 📱 APP DE CLIENTES =======================
+    // Entrada a la app. El cliente escribe su CÓDIGO (base de clientes de JMD: clientes_ruta, o ya dado de alta en clientes_otc):
+    //  · ya tiene teléfono registrado → el código de 6 números llega por WhatsApp a ESE teléfono
+    //  · no tiene → la app le pide un número (body.telefono) y el código llega a ese número; al validarlo se da de alta
+    //  · quiere cambiarlo → body.telefono nuevo + body.telefono_actual (el registrado); al validar se cambia
     if (req.method === 'POST' && accion === 'app_codigo') {
-      const codigo = String(body.codigo || '').trim();
-      const cli = await clientePorCodigo(codigo);
-      if (!cli?.telefono) return json({ error: 'No encontramos ese código de cliente. Revisa tu ticket o pregúntale a tu vendedor.' }, 404);
-      if (await enBaja(cli.telefono)) return json({ error: 'Esta cuenta se eliminó de la app. Pide a tu vendedor que la reactive.' }, 403);
-      const demo = APP_DEMO[0] && codigoVariantes(APP_DEMO[0]).includes(String(cli.codigo_cliente || '').toUpperCase());
+      const { ruta: base, otc, error } = await buscarPorCodigo(body.codigo);
+      if (error) return json({ error }, 400);
+      if (!base && !otc) return json({ error: 'No encontramos ese código de cliente. Revisa tu ticket o pregúntale a tu vendedor.' }, 404);
+      const codigoReal = String(otc?.codigo_cliente || base?.codigo_cliente);
+      const nombre = String(otc?.nombre || base?.nombre || '').split(/\s+/).slice(0, 3).join(' ');
+      const telNuevo = body.telefono ? normTel(body.telefono) : '';
+      if (otc?.telefono && (await enBaja(otc.telefono))) return json({ error: 'Esta cuenta se eliminó de la app. Pide a tu vendedor que la reactive.' }, 403);
+
+      // Paso 1 sin número: ¿tiene uno registrado?
+      if (!telNuevo && !otc?.telefono) return json({ ok: true, necesita_telefono: true, nombre });
+      let destino = otc?.telefono || '';
+      let modo = 'entrar';
+      if (telNuevo) {
+        if (telNuevo.length !== 12) return json({ error: 'El número debe tener 10 dígitos.' }, 400);
+        if (otc?.telefono && telNuevo !== otc.telefono) {
+          if (normTel(body.telefono_actual) !== otc.telefono) return json({ error: 'Para cambiar tu número escribe el que tienes registrado. Si ya no lo tienes, pide el cambio a tu vendedor.', tel: telOculto(otc.telefono) }, 403);
+          modo = 'cambiar';
+        } else if (!otc) modo = 'registrar';
+        const [otro] = await rest(`clientes_otc?telefono=eq.${telNuevo}&select=codigo_cliente&limit=1`);
+        if (otro && String(otro.codigo_cliente) !== codigoReal) return json({ error: 'Ese número ya está registrado con otro cliente. Pide ayuda a tu vendedor.' }, 409);
+        destino = telNuevo;
+      }
+
+      const demo = APP_DEMO[0] && codigoVariantes(APP_DEMO[0]).includes(codigoReal.toUpperCase());
       if (!demo) {
         const hace1h = new Date(Date.now() - 3600e3).toISOString();
-        const previos = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(cli.codigo_cliente)}&creado_en=gte.${hace1h}&select=creado_en&order=creado_en.desc`);
+        const previos = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(codigoReal)}&creado_en=gte.${hace1h}&select=creado_en&order=creado_en.desc`);
         if (previos[0] && Date.now() - Date.parse(previos[0].creado_en) < 60e3) return json({ error: 'Ya te mandamos un código. Espera un minuto para pedir otro.' }, 429);
         if (previos.length >= 5) return json({ error: 'Pediste muchos códigos. Inténtalo en una hora.' }, 429);
         const otp = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
-        const env = await enviarCodigoWA(cli.telefono, otp);
-        if (!env.ok) return json({ error: `No pudimos mandar el código por WhatsApp (${env.error}).` }, 502);
+        const env = await enviarCodigoWA(destino, otp);
+        if (!env.ok) return json({ error: `No pudimos mandar el código por WhatsApp a ese número (${env.error}). Revisa que tenga WhatsApp.` }, 502);
+        // El teléfono del código es al que se mandó: al validarlo se registra / cambia a ese número
         await restApp('otc_app_codigos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({
-          codigo_cliente: cli.codigo_cliente, telefono: cli.telefono, hash: await hashCodigo(cli.codigo_cliente, otp), expira_en: new Date(Date.now() + 10 * 60e3).toISOString() }) });
+          codigo_cliente: codigoReal, telefono: destino, hash: await hashCodigo(codigoReal, otp), expira_en: new Date(Date.now() + 10 * 60e3).toISOString() }) });
       }
-      return json({ ok: true, tel: telOculto(cli.telefono), nombre: String(cli.nombre || '').split(/\s+/).slice(0, 2).join(' ') });
+      return json({ ok: true, modo, tel: telOculto(destino), nombre });
     }
 
     if (req.method === 'POST' && accion === 'app_verificar') {
-      const cli = await clientePorCodigo(body.codigo);
+      const { ruta: base, otc } = await buscarPorCodigo(body.codigo);
       const otp = String(body.otp || '').replace(/\D/g, '');
-      if (!cli?.telefono || otp.length !== 6) return json({ error: 'Código incorrecto.' }, 400);
-      if (await enBaja(cli.telefono)) return json({ error: 'Esta cuenta se eliminó de la app. Pide a tu vendedor que la reactive.' }, 403);
-      const demo = APP_DEMO[0] && APP_DEMO[1] && codigoVariantes(APP_DEMO[0]).includes(String(cli.codigo_cliente || '').toUpperCase()) && otp === APP_DEMO[1];
+      if ((!base && !otc) || otp.length !== 6) return json({ error: 'Código incorrecto.' }, 400);
+      const codigoReal = String(otc?.codigo_cliente || base?.codigo_cliente);
+      let tel = otc?.telefono || '';
+      const demo = APP_DEMO[0] && APP_DEMO[1] && codigoVariantes(APP_DEMO[0]).includes(codigoReal.toUpperCase()) && otp === APP_DEMO[1];
       if (!demo) {
-        const [fila] = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(cli.codigo_cliente)}&select=*&order=creado_en.desc&limit=1`);
+        const [fila] = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(codigoReal)}&select=*&order=creado_en.desc&limit=1`);
         if (!fila || Date.parse(fila.expira_en) < Date.now()) return json({ error: 'El código ya venció. Pide uno nuevo.' }, 400);
         if (fila.intentos >= 5) return json({ error: 'Demasiados intentos. Pide un código nuevo.' }, 429);
-        if (fila.hash !== (await hashCodigo(cli.codigo_cliente, otp))) {
+        if (fila.hash !== (await hashCodigo(codigoReal, otp))) {
           await restApp(`otc_app_codigos?id=eq.${fila.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ intentos: fila.intentos + 1 }) });
           return json({ error: 'Código incorrecto.' }, 400);
         }
-        await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(cli.codigo_cliente)}`, { method: 'DELETE' }).catch(() => {});
+        await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(codigoReal)}`, { method: 'DELETE' }).catch(() => {});
+        tel = fila.telefono;
+        const ahora = new Date().toISOString();
+        if (!otc) {
+          // ✅ Alta del cliente desde la app (sus datos salen de la base de JMD)
+          const fila2 = { telefono: tel, ruta: normRuta(base.ruta), codigo_cliente: base.codigo_cliente, nombre: base.nombre || '', dia_visita: base.dia ? normDia(base.dia) : null, activo: true, actualizado_en: ahora };
+          try { await rest('clientes_otc', { method: 'POST', body: JSON.stringify({ ...fila2, origen: 'app' }) }); }
+          catch (e) { if (!/origen/i.test(String(e.message))) throw e; await rest('clientes_otc', { method: 'POST', body: JSON.stringify(fila2) }); }
+        } else if (otc.telefono !== tel) {
+          // 🔁 Cambio de número validado con el código que llegó al número nuevo
+          await rest(`clientes_otc?telefono=eq.${otc.telefono}`, { method: 'PATCH', body: JSON.stringify({ telefono: tel, invitado_en: null, actualizado_en: ahora }) });
+          await restApp(`otc_app_tokens?telefono=eq.${otc.telefono}`, { method: 'DELETE' }).catch(() => {});
+        }
       }
-      return json({ ok: true, c: `${cli.telefono}.${await firma(cli.telefono)}`,
-        cliente: { nombre: cli.nombre || '', ruta: normRuta(cli.ruta), dia_visita: cli.dia_visita || '', codigo: cli.codigo_cliente || '' } });
+      if (!tel) return json({ error: 'Este cliente no tiene número registrado.' }, 400);
+      if (await enBaja(tel)) return json({ error: 'Esta cuenta se eliminó de la app. Pide a tu vendedor que la reactive.' }, 403);
+      const [cli] = await rest(`clientes_otc?telefono=eq.${tel}&select=nombre,ruta,dia_visita,codigo_cliente`);
+      const c0 = cli || otc || {};
+      return json({ ok: true, c: `${tel}.${await firma(tel)}`,
+        cliente: { nombre: c0.nombre || '', ruta: normRuta(c0.ruta), dia_visita: c0.dia_visita || '', codigo: c0.codigo_cliente || codigoReal } });
     }
 
     if (req.method === 'GET' && accion === 'app_pedidos') {
       const tel = await telDeLink(url.searchParams.get('c'));
       if (!tel) return json({ error: 'Vuelve a entrar con tu código de cliente.' }, 401);
       const desde = new Date(Date.now() - 60 * 86400000).toISOString();
-      const lista = await rest(`pedidos_otc?telefono=eq.${tel}&creado_en=gte.${desde}&select=id,creado_en,estado,productos,total,dia_visita,origen&order=creado_en.desc&limit=40`);
+      const [yo] = await rest(`clientes_otc?telefono=eq.${tel}&select=codigo_cliente`);
+      const quien = yo?.codigo_cliente ? `or=(telefono.eq.${tel},codigo_cliente.eq.${encodeURIComponent(yo.codigo_cliente)})` : `telefono=eq.${tel}`;
+      const lista = await rest(`pedidos_otc?${quien}&creado_en=gte.${desde}&select=id,creado_en,estado,productos,total,dia_visita,origen&order=creado_en.desc&limit=40`);
       return json({ pedidos: lista.map((p) => ({ folio: p.id, fecha: p.creado_en, estado: p.estado, total: Number(p.total) || 0, dia_visita: p.dia_visita || '',
         productos: (p.productos || []).map((x) => ({ id: x.id || null, producto: x.producto, cantidad: x.cantidad, importe: x.importe ?? null, regalo: x.regalo || 0 })) })) });
     }
