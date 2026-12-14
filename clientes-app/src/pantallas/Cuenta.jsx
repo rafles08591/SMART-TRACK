@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { post, URL_PRIVACIDAD } from '../api';
+import { App as CapApp } from '@capacitor/app';
 import { activarAvisos, estadoAvisos } from '../push';
+import { revisarActualizacion } from '../actualizar';
 
 export default function Cuenta({ sesion, salir, alTocarAviso }) {
   const [avisos, setAvisos] = useState('...');
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState('');
   const c = sesion.cliente || {};
-  useEffect(() => { estadoAvisos().then(setAvisos); }, []);
+  const [version, setVersion] = useState('');
+  useEffect(() => { estadoAvisos().then(setAvisos); CapApp.getInfo().then((i) => setVersion(`${i.version} (${i.build})`)).catch(() => setVersion('web')); }, []);
 
   async function eliminar() {
     if (!window.confirm('¿Eliminar tu cuenta de la app? Ya no podrás entrar ni recibir avisos. Tus pedidos anteriores se conservan para facturación.')) return;
@@ -33,7 +36,8 @@ export default function Cuenta({ sesion, salir, alTocarAviso }) {
       <button className="btn secundario" onClick={() => salir(false)}>Cerrar sesión</button>
       <button className="btn-link rojo" disabled={ocupado} onClick={eliminar}>Eliminar mi cuenta</button>
       {error && <div className="error">{error}</div>}
-      <p className="ayuda centrado">Marjus Pedidos · J&amp;Marjus Puerto Vallarta</p>
+      <p className="ayuda centrado">Marjus Pedidos {version && `· versión ${version}`} · J&amp;Marjus Puerto Vallarta</p>
+      <button className="btn-link" onClick={() => revisarActualizacion(() => {})}>Buscar actualizaciones</button>
     </div>
   );
 }

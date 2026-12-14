@@ -3,6 +3,7 @@ import { App as CapApp } from '@capacitor/app';
 import { get } from './api';
 import { leer, guardar, borrar } from './store';
 import { activarAvisos, apagarAvisos } from './push';
+import { revisarActualizacion, instalarYa, abrirTienda } from './actualizar';
 import Login from './pantallas/Login';
 import Inicio from './pantallas/Inicio';
 import Catalogo from './pantallas/Catalogo';
@@ -22,6 +23,7 @@ export default function App() {
   const [carrito, setCarrito] = useState({});
   const [modificando, setModificando] = useState(null);
   const [error, setError] = useState('');
+  const [act, setAct] = useState(null); // aviso de versión nueva { fase, pct }
   const [juego, setJuego] = useState(null); // 'rasca' | 'ruleta' | null (pantalla completa)
   const yaAbrioRasca = useRef(false);
   const historial = useRef([]);
@@ -66,6 +68,13 @@ export default function App() {
     return () => { sub.then((s) => s.remove()).catch(() => {}); };
   }, [sesion]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 🔄 Versión nueva en Play: al abrir y al regresar a la app
+  useEffect(() => {
+    revisarActualizacion(setAct);
+    const sub = CapApp.addListener('resume', () => revisarActualizacion(setAct));
+    return () => { sub.then((x) => x.remove()).catch(() => {}); };
+  }, []);
+
   // Botón "atrás" de Android: regresa a la pestaña anterior; en Inicio cierra la app
   useEffect(() => {
     const sub = CapApp.addListener('backButton', () => {
@@ -94,12 +103,13 @@ export default function App() {
   async function entrar(s) { await guardar('sesion', s); setSesion(s); setTab('inicio'); }
 
   if (sesion === undefined) return <div className="cargando">Cargando…</div>;
-  if (!sesion) return <Login alEntrar={entrar} />;
+  if (!sesion) return <>{act && <AvisoVersion act={act} />}<Login alEntrar={entrar} /></>;
 
   const piezas = Object.values(carrito).reduce((a, b) => a + b, 0);
   return (
     <div className="app">
       <header className="barra"><img src="./logo-marjus.png" alt="J&Marjus" /><span>{TABS.find((t) => t[0] === tab)?.[2]}</span></header>
+      {act && <AvisoVersion act={act} />}
       <main>
         {error && <div className="error">{error} <button className="btn-link" onClick={cargar}>Reintentar</button></div>}
         {tab === 'inicio' && <Inicio sesion={sesion} productos={productos} rasca={rasca} carrito={carrito} cambiar={cambiar} irA={irA} abrirJuego={setJuego} />}
@@ -121,4 +131,11 @@ export default function App() {
       </nav>
     </div>
   );
+}
+
+// Barra de aviso de versión nueva (Google Play)
+function AvisoVersion({ act }) {
+  if (act.fase === 'descargando') return <div className="version">⬇️ Descargando nueva versión{act.pct ? ` · ${act.pct}%` : '…'}</div>;
+  if (act.fase === 'lista') return <div className="version lista">✨ Nueva versión lista <button onClick={instalarYa}>Reiniciar y actualizar</button></div>;
+  return <div className="version">🆕 Hay una nueva versión <button onClick={abrirTienda}>Actualizar</button></div>;
 }
