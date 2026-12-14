@@ -449,15 +449,16 @@ export default async function handler(req, res) {
         : { title: `📦 Pedido adicional · ${ruta}`, body: `${vendedor || 'Vendedor'} pidió ${items} producto${items === 1 ? '' : 's'} (${piezas} pzs). Abre Carga OTC para surtirlo.`, tag: `ped-otc-${ruta}`, url: '/?pestana=carga_otc', fcm: { tipo: 'aviso' } });
       return res.json({ ok: true, enviados: n });
     }
-    // 📢 Aviso personalizado: gerente/supervisor envía notificación libre a vendedores/staff
+    // 📢 Aviso personalizado: gerente/supervisor envía notificación libre a vendedores/staff/puestos
     if (accion === 'aviso_custom') {
       // solo_conteo: devuelve cuántos dispositivos hay por grupo (para el UI)
       if (body.solo_conteo) {
-        const todas = await sb('push_suscripciones?select=endpoint,ruta,tipo_clo');
-        const conteo = { total: todas.length, staff: 0, vendedores: 0, rutas: {} };
+        const todas = await sb('push_suscripciones?select=endpoint,ruta,tipo_clo,puesto');
+        const conteo = { total: todas.length, staff: 0, vendedores: 0, rutas: {}, puestos: {} };
         for (const s of todas) {
           if (s.tipo_clo) conteo.staff++;
           if (s.ruta) { conteo.vendedores++; conteo.rutas[s.ruta] = (conteo.rutas[s.ruta] || 0) + 1; }
+          if (s.puesto) conteo.puestos[s.puesto] = (conteo.puestos[s.puesto] || 0) + 1;
         }
         return res.json({ ok: true, conteo });
       }
@@ -469,11 +470,13 @@ export default async function handler(req, res) {
       // Recopilar suscripciones según destino
       let subs = [];
       const yaVistos = new Set();
+      const PUESTOS_VALIDOS = ['supervisor', 'supervisor2', 'almacen', 'liquidacion', 'administracion', 'gerente'];
       for (const d of destArr) {
         let parcial = [];
         if (d === 'todos') parcial = await sb('push_suscripciones?select=endpoint,keys');
         else if (d === 'vendedores') parcial = await sb('push_suscripciones?ruta=not.is.null&select=endpoint,keys');
-        else if (d === 'staff') parcial = await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys');
+        else if (d === 'todo_staff') parcial = await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys');
+        else if (PUESTOS_VALIDOS.includes(d)) parcial = await sb(`push_suscripciones?puesto=eq.${encodeURIComponent(d)}&select=endpoint,keys`);
         else if (/^J\d{3}$/i.test(d)) parcial = await sb(`push_suscripciones?ruta=eq.${d.toUpperCase()}&select=endpoint,keys`);
         for (const s of parcial) { if (!yaVistos.has(s.endpoint)) { yaVistos.add(s.endpoint); subs.push(s); } }
       }
