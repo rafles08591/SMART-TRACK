@@ -516,7 +516,11 @@ async function enviarCodigoWA(tel, otp) {
       ] } }),
   });
   const j = await r.json().catch(() => ({}));
-  return r.ok ? { ok: true } : { ok: false, error: j?.error?.error_data?.details || j?.error?.message || String(r.status) };
+  if (!r.ok) return { ok: false, error: j?.error?.error_data?.details || j?.error?.message || String(r.status) };
+  // Se registra en otc_envios: así los avisos de entrega de n8n (estados_wa) guardan si llegó o por qué falló (error_code)
+  const id = j?.messages?.[0]?.id || null;
+  await registrarEnvio({ message_id: id, telefono: tel, tipo: 'codigo_app' });
+  return { ok: true, id };
 }
 // Productos del pedido con precios del servidor (igual que pedido_web). items: [{ id, cantidad }]
 async function armarProductos(items, hoy, soloApp) {
@@ -978,6 +982,12 @@ export default async function handler(req) {
       const cli = await rest(`clientes_otc?telefono=in.(${tels.join(',')})&activo=eq.true&select=telefono,nombre,ruta,whatsapp_baja`);
       const clientes = await Promise.all(cli.filter((c) => !c.whatsapp_baja).map(async (c) => ({ telefono: c.telefono, nombre: c.nombre, ruta: c.ruta, c: `${c.telefono}.${await firma(c.telefono)}` })));
       return json({ clientes });
+    }
+    // Diagnóstico: últimos códigos de acceso de la app y si llegaron (sesión o bot)
+    if (req.method === 'GET' && accion === 'app_codigos_estado') {
+      if (!autorizado(req) && !(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      const filas = await rest('otc_envios?tipo=eq.codigo_app&select=telefono,estado,enviado_en,entregado_en,leido_en,fallido_en,error_code,error_texto&order=enviado_en.desc&limit=10').catch(() => []);
+      return json({ codigos: filas.map((f) => ({ ...f, telefono: telOculto(f.telefono) })) });
     }
     // n8n: avisos de WhatsApp (enviado / entregado / leído / fallido)
     if (req.method === 'POST' && accion === 'estados_wa') {
