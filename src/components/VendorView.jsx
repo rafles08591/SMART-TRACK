@@ -22,6 +22,7 @@ import AvisosVendedor from "./AvisosVendedor";
 import RobotinaMotiva from "./RobotinaMotiva";
 import CargaOtcView from "./CargaOtcView";
 import ActualizarAppView from "./ActualizarAppView";
+import { useBack } from "../backNav";
 import { useRastreoWeb } from "../rastreoWeb";
 import MesaControlView from "./MesaControlView";
 import CuponeraView from "./CuponeraView";
@@ -58,6 +59,7 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
   // true cuando se abrió una tarjeta del grid y se debe mostrar esa vista a
   // pantalla completa en vez del grid.
   const [pantallaAbierta, setPantallaAbierta] = useState(false);
+  useBack(pantallaAbierta, () => setPantallaAbierta(false)); // flecha atrás: cierra el módulo y vuelve al menú
   // Pantalla del Coach de Ventas IA — independiente del sistema de pestañas
   // (OBJETIVO_TABS), igual que el Restablecer PIN de StaffView, para no
   // tocar constants.js ni el árbol grande de JSX de abajo.
