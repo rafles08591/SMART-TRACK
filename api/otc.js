@@ -347,11 +347,22 @@ const codigoVariantes = (c) => {
 };
 const enLista = (arr) => `in.(${arr.map((v) => `"${v}"`).join(',')})`;
 const telOculto = (t) => (t ? `•••• ${String(t).slice(-4)}` : '');
+// Busca al cliente por su código. Fuentes, en orden:
+//  · clientes_otc (ya dado de alta, principal)
+//  · clientes_base (base de clientes de JMD que se sube del Excel UX; vive en el 2º Supabase): acepta "Codigo" o "Codigo Pwst"
+//  · clientes_ruta (principal)
+// Regresa { ruta: {codigo_cliente,nombre,ruta,dia}, otc }
 async function buscarPorCodigo(codigo) {
   const v = codigoVariantes(codigo);
   if (!v.length) return { error: 'Escribe un código de cliente válido.' };
-  const [ruta] = await rest(`clientes_ruta?codigo_cliente=${enLista(v)}&select=codigo_cliente,nombre,ruta,dia&limit=1`);
-  const [otc] = await rest(`clientes_otc?codigo_cliente=${enLista(v)}&select=*&limit=1`);
+  let [otc] = await rest(`clientes_otc?codigo_cliente=${enLista(v)}&select=*&limit=1`);
+  let base = null;
+  try {
+    [base] = await restApp(`clientes_base?or=(codigo.${enLista(v)},codigo_pwst.${enLista(v)})&select=codigo,codigo_pwst,nombre,ruta,dia&limit=1`);
+  } catch { base = null; } // la tabla aún no existe
+  if (base && !otc) [otc] = await rest(`clientes_otc?codigo_cliente=${enLista([...new Set([...codigoVariantes(base.codigo), ...codigoVariantes(base.codigo_pwst)])])}&select=*&limit=1`);
+  let ruta = base ? { codigo_cliente: base.codigo, nombre: base.nombre, ruta: base.ruta, dia: base.dia } : null;
+  if (!ruta) [ruta] = await rest(`clientes_ruta?codigo_cliente=${enLista(v)}&select=codigo_cliente,nombre,ruta,dia&limit=1`);
   return { ruta, otc };
 }
 function vistaOtc(c) {
@@ -867,6 +878,23 @@ export default async function handler(req) {
     }
 
     // ======================= SESIÓN o BOT =======================
+    // 📥 Base de clientes (Excel UX) → clientes_base del 2º Supabase. SMART-TRACK la manda en partes de hasta 500 filas.
+    //   POST { accion:'base_clientes', filas:[{codigo,codigo_pwst,nombre,ruta,clo,dia,colonia,municipio,telefono1,telefono_sms,tipo_cliente,estatus}], lote }
+    if (req.method === 'POST' && accion === 'base_clientes') {
+      if (!autorizado(req) && !(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      const txt = (x, n = 120) => (x == null ? null : String(x).trim().slice(0, n) || null);
+      const tel = (x) => { const t = normTel(x); return t.length === 12 ? t : null; };
+      const filas = (Array.isArray(body.filas) ? body.filas : []).slice(0, 500).map((f) => ({
+        codigo: txt(f.codigo, 20)?.toUpperCase(), codigo_pwst: txt(f.codigo_pwst, 20), nombre: txt(f.nombre), ruta: f.ruta ? normRuta(f.ruta) : null,
+        clo: txt(f.clo, 40), dia: f.dia ? normDia(String(f.dia).split(/[,\-]/)[0]) || null : null, colonia: txt(f.colonia), municipio: txt(f.municipio, 60),
+        telefono1: tel(f.telefono1), telefono_sms: tel(f.telefono_sms), tipo_cliente: txt(f.tipo_cliente, 40), estatus: txt(f.estatus, 20),
+        lote: txt(body.lote, 40), actualizado_en: new Date().toISOString(),
+      })).filter((f) => f.codigo);
+      if (!filas.length) return json({ error: 'No vienen filas con código.' }, 400);
+      await restApp('clientes_base?on_conflict=codigo', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(filas) });
+      return json({ ok: true, guardadas: filas.length });
+    }
+
     if (req.method === 'POST' && (accion === 'app_aviso' || accion === 'app_aviso_pedido')) {
       if (!autorizado(req) && !(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
       if (!fcmConfigurado()) return json({ error: 'Falta FIREBASE_SERVICE_ACCOUNT en Vercel.' }, 500);

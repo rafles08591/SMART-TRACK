@@ -6,6 +6,7 @@ import * as XLSX from "xlsx";
 import { supabase } from "../supabaseClient";
 import RascaditoAdmin from "./RascaditoAdmin";
 import AvisoAppClientes from "./AvisoAppClientes";
+import BaseClientesApp from "./BaseClientesApp";
 
 const CATEGORIAS_BASE = ["Cigarros", "Encendedores", "Vualá y dulces", "Bebidas", "Otros"];
 const BUCKET = "catalogo_otc";
@@ -314,6 +315,7 @@ export default function CatalogoOtcAdmin() {
 
       <RascaditoAdmin />
       <AvisoAppClientes />
+      <BaseClientesApp />
 
       {editando && <Editor key={editando.id || "nuevo"} inicial={editando} categorias={categorias} onGuardado={guardado} onCerrar={() => setEditando(null)} />}
       {error && <div className="card" style={{ padding: 12, marginBottom: 12, color: "#f87171", fontSize: 13 }}>⚠️ {error}</div>}
