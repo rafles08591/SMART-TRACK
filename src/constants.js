@@ -196,3 +196,4 @@ export const ACTIVIDADES_INICIALES = {
 export const DIAS_SEMANA_VISITAS_KEYS = [null, "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
 export const DIAS_SEMANA_VISITAS = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
 export const TZ_MX = "America/Mexico_City";
+
