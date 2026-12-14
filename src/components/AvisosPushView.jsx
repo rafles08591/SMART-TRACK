@@ -8,15 +8,36 @@ const RUTAS = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
 const META = {"J201":"FRANCISCO JAVIER MONTES","J202":"RIQUI MARTIN HERNANDEZ","J203":"ANA PAOLA MARQUEZ","J204":"NOEMA NATALIA ARREOLA","J205":"MANUEL SALVADOR HERRERA","J206":"BLANCA SELENE RODRIGUEZ","J207":"LUIS ALFREDO JUAREZ"};
 const nombre1 = (s) => { const p = String(s || "").split(" "); return p[0] ? p[0][0].toUpperCase() + p[0].slice(1).toLowerCase() : ""; };
 
-// Destinos predefinidos
-const DESTINOS = [
-  { id: "todos", label: "📢 Todos", desc: "Vendedores + supervisores" },
-  { id: "vendedores", label: "🚚 Todos los vendedores", desc: "Las 7 rutas" },
-  { id: "staff", label: "👔 Staff / Supervisores", desc: "Los que tienen alarma de CLO" },
-  ...RUTAS.map((r) => ({ id: r, label: `🚚 ${r}`, desc: nombre1(META[r]) })),
+// Destinos predefinidos — agrupados por sección
+const GRUPOS = [
+  { titulo: "Todos", items: [
+    { id: "todos", label: "📢 Todos", desc: "Absolutamente todos" },
+    { id: "todo_staff", label: "👔 Todo el staff", desc: "Supervisores + almacén + liq + admin" },
+    { id: "vendedores", label: "🚚 Todos los vendedores", desc: "Las 7 rutas" },
+  ]},
+  { titulo: "Staff individual", items: [
+    { id: "supervisor", label: "👤 Supervisor 1", desc: "Christian" },
+    { id: "supervisor2", label: "👤 Supervisor 2", desc: "Modesto" },
+    { id: "almacen", label: "📦 Almacén", desc: "" },
+    { id: "liquidacion", label: "💰 Liquidación", desc: "" },
+    { id: "administracion", label: "🏢 Administración", desc: "" },
+    { id: "gerente", label: "⭐ Gerente", desc: "" },
+  ]},
+  { titulo: "Vendedores individual", items: RUTAS.map((r) => ({ id: r, label: `🚚 ${r}`, desc: nombre1(META[r]) })) },
+];
+const TODOS_IDS = GRUPOS.flatMap((g) => g.items.map((i) => i.id));
+const FIND_ITEM = (id) => { for (const g of GRUPOS) for (const i of g.items) if (i.id === id) return i; return null; };
+
+const PLANTILLAS_DEFAULT = [
+  { t: "🚨 Junta urgente", m: "Favor de presentarse en el CLO lo antes posible.", d: ["todos"] },
+  { t: "📦 Carga lista", m: "Tu carga ya está preparada. Pasa a recogerla.", d: ["vendedores"] },
+  { t: "⏰ Recordatorio de hora", m: "Recuerda que la hora de salida a ruta es antes de las 8:30 am.", d: ["vendedores"] },
+  { t: "📋 Reporte pendiente", m: "Favor de enviar tu reporte del día antes de salir.", d: ["vendedores"] },
+  { t: "💰 Liquidación pendiente", m: "Favor de pasar a liquidar antes de retirarte.", d: ["vendedores"] },
+  { t: "📢 Aviso a supervisores", m: "Revisar pendientes del día antes de cerrar.", d: ["supervisor", "supervisor2"] },
 ];
 
-export default function AvisosPushView({ quien = "", onRegresar = null }) {
+export default function AvisosPushView({ quien = "", onRegresar = null, data = null, persistFresco = null }) {
   const [destino, setDestino] = useState([]);
   const [titulo, setTitulo] = useState("");
   const [mensaje, setMensaje] = useState("");
@@ -25,6 +46,19 @@ export default function AvisosPushView({ quien = "", onRegresar = null }) {
   const [historial, setHistorial] = useState([]);
   const [verDest, setVerDest] = useState(false);
   const [suscriptores, setSuscriptores] = useState(null);
+  const [editandoPl, setEditandoPl] = useState(false);
+  const [plEditIdx, setPlEditIdx] = useState(null); // null = nueva, number = editando
+  const [plT, setPlT] = useState("");
+  const [plM, setPlM] = useState("");
+  const [plD, setPlD] = useState([]);
+
+  // Plantillas: se guardan en data.avisos_push.plantillas via persistFresco
+  const plantillas = data?.avisos_push?.plantillas || PLANTILLAS_DEFAULT;
+
+  const guardarPlantillas = async (nuevas) => {
+    if (!persistFresco) return;
+    await persistFresco((prev) => ({ ...prev, avisos_push: { ...(prev.avisos_push || {}), plantillas: nuevas } }));
+  };
 
   // Cargar conteo de suscriptores para mostrar cuántos recibirán
   const cargarSubs = useCallback(async () => {
@@ -42,23 +76,32 @@ export default function AvisosPushView({ quien = "", onRegresar = null }) {
   }, []);
   useEffect(() => { cargarSubs(); }, [cargarSubs]);
 
+  const STAFF_IDS = ["supervisor", "supervisor2", "almacen", "liquidacion", "administracion", "gerente"];
   const toggleDest = (id) => {
     setDestino((prev) => {
-      // Si elige "todos", quita los demás
+      // "todos" → quita todo lo demás
       if (id === "todos") return prev.includes("todos") ? [] : ["todos"];
-      // Si elige "vendedores", quita rutas individuales
+      // "todo_staff" → quita staff individuales y "todos"
+      if (id === "todo_staff") {
+        const sin = prev.filter((d) => !STAFF_IDS.includes(d) && d !== "todos");
+        return sin.includes("todo_staff") ? sin.filter((d) => d !== "todo_staff") : [...sin, "todo_staff"];
+      }
+      // "vendedores" → quita rutas individuales y "todos"
       if (id === "vendedores") {
         const sin = prev.filter((d) => !RUTAS.includes(d) && d !== "todos");
         return sin.includes("vendedores") ? sin.filter((d) => d !== "vendedores") : [...sin, "vendedores"];
       }
-      // Si elige una ruta, quita "vendedores" y "todos"
+      // staff individual → quita "todo_staff" y "todos"
+      if (STAFF_IDS.includes(id)) {
+        const sin = prev.filter((d) => d !== "todo_staff" && d !== "todos");
+        return sin.includes(id) ? sin.filter((d) => d !== id) : [...sin, id];
+      }
+      // ruta individual → quita "vendedores" y "todos"
       if (RUTAS.includes(id)) {
         const sin = prev.filter((d) => d !== "vendedores" && d !== "todos");
         return sin.includes(id) ? sin.filter((d) => d !== id) : [...sin, id];
       }
-      // staff
-      const sin = prev.filter((d) => d !== "todos");
-      return sin.includes(id) ? sin.filter((d) => d !== id) : [...sin, id];
+      return prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id];
     });
   };
 
@@ -67,7 +110,8 @@ export default function AvisosPushView({ quien = "", onRegresar = null }) {
     if (!suscriptores) return null;
     if (destino.includes("todos")) return suscriptores.total;
     let n = 0;
-    if (destino.includes("staff")) n += suscriptores.staff || 0;
+    if (destino.includes("todo_staff")) n += suscriptores.staff || 0;
+    else for (const p of destino.filter((d) => STAFF_IDS.includes(d))) n += suscriptores.puestos?.[p] || 0;
     if (destino.includes("vendedores")) n += suscriptores.vendedores || 0;
     else for (const r of destino.filter((d) => RUTAS.includes(d))) n += suscriptores.rutas?.[r] || 0;
     return n;
@@ -99,7 +143,7 @@ export default function AvisosPushView({ quien = "", onRegresar = null }) {
   }
 
   const vibrar = (ms = 15) => { try { navigator.vibrate?.(ms); } catch {} };
-  const destLabel = destino.length === 0 ? "Elige destinatarios" : destino.map((d) => DESTINOS.find((x) => x.id === d)?.label || d).join(", ");
+  const destLabel = destino.length === 0 ? "Elige destinatarios" : destino.map((d) => FIND_ITEM(d)?.label || d).join(", ");
 
   const inp = { width: "100%", boxSizing: "border-box", padding: "12px 14px", borderRadius: 12, border: "1px solid #1E2A42", background: "#0f172a", color: "#e2e8f0", fontSize: 15 };
 
@@ -130,12 +174,19 @@ export default function AvisosPushView({ quien = "", onRegresar = null }) {
           <span style={{ fontSize: 12, opacity: 0.5 }}>{verDest ? "▲" : "▼"}</span>
         </button>
         {verDest && (
-          <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {DESTINOS.map((d) => (
-              <button key={d.id} className={`av-chip ${destino.includes(d.id) ? "on" : ""}`} onClick={() => { vibrar(8); toggleDest(d.id); }}>
-                <span>{d.label}</span>
-                {d.desc && <span style={{ fontSize: 10.5, opacity: 0.6 }}>{d.desc}</span>}
-              </button>
+          <div style={{ marginTop: 8 }}>
+            {GRUPOS.map((g, gi) => (
+              <div key={gi} style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>{g.titulo}</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {g.items.map((d) => (
+                    <button key={d.id} className={`av-chip ${destino.includes(d.id) ? "on" : ""}`} onClick={() => { vibrar(8); toggleDest(d.id); }}>
+                      <span>{d.label}</span>
+                      {d.desc && <span style={{ fontSize: 10.5, opacity: 0.6 }}>{d.desc}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         )}
@@ -199,19 +250,81 @@ export default function AvisosPushView({ quien = "", onRegresar = null }) {
         </div>
       )}
 
-      {/* Plantillas rápidas */}
+      {/* Plantillas rápidas — editables */}
       <div className="av-card av-in" style={{ animationDelay: ".15s" }}>
-        <div style={{ fontWeight: 900, marginBottom: 8, fontSize: 14, color: "#94a3b8" }}>Plantillas rápidas</div>
-        {[
-          { t: "🚨 Junta urgente", m: "Favor de presentarse en el CLO lo antes posible.", d: ["todos"] },
-          { t: "📦 Carga lista", m: "Tu carga ya está preparada. Pasa a recogerla.", d: ["vendedores"] },
-          { t: "⏰ Recordatorio de hora", m: "Recuerda que la hora de salida a ruta es antes de las 8:30 am.", d: ["vendedores"] },
-          { t: "📋 Reporte pendiente", m: "Favor de enviar tu reporte del día antes de salir.", d: ["vendedores"] },
-        ].map((pl, i) => (
-          <button key={i} className="av-tap" onClick={() => { vibrar(8); setTitulo(pl.t); setMensaje(pl.m); setDestino(pl.d); setVerDest(false); }} style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 10px", borderRadius: 10, border: "1px solid #1E2A42", background: "#0f172a", color: "#cbd5e1", fontSize: 12.5, cursor: "pointer", marginBottom: 4 }}>
-            <b>{pl.t}</b> <span style={{ color: "#64748b" }}>→ {pl.d.join(", ")}</span>
-          </button>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+          <div style={{ fontWeight: 900, fontSize: 14, color: "#94a3b8" }}>Plantillas rápidas</div>
+          <div style={{ display: "flex", gap: 6 }}>
+            {editandoPl && (
+              <button className="av-tap" onClick={() => { vibrar(8); guardarPlantillas(PLANTILLAS_DEFAULT); }} style={{ fontSize: 11, padding: "4px 10px", borderRadius: 8, border: "1px solid #FF6B6B44", background: "#2a0a0a", color: "#FF6B6B", cursor: "pointer", fontWeight: 700 }}>
+                Restaurar
+              </button>
+            )}
+            <button className="av-tap" onClick={() => { vibrar(8); setEditandoPl(!editandoPl); setPlEditIdx(null); }} style={{ fontSize: 11, padding: "4px 10px", borderRadius: 8, border: "1px solid #a78bfa44", background: editandoPl ? "#a78bfa20" : "transparent", color: "#a78bfa", cursor: "pointer", fontWeight: 700 }}>
+              {editandoPl ? "Listo" : "✏️ Editar"}
+            </button>
+          </div>
+        </div>
+
+        {/* Lista de plantillas */}
+        {plantillas.map((pl, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+            <button className="av-tap" onClick={() => {
+              vibrar(8);
+              if (editandoPl) { setPlEditIdx(i); setPlT(pl.t); setPlM(pl.m); setPlD([...(pl.d || [])]); }
+              else { setTitulo(pl.t); setMensaje(pl.m); setDestino(pl.d || []); setVerDest(false); }
+            }} style={{ flex: 1, display: "block", textAlign: "left", padding: "8px 10px", borderRadius: 10, border: `1px solid ${editandoPl && plEditIdx === i ? "#a78bfa" : "#1E2A42"}`, background: "#0f172a", color: "#cbd5e1", fontSize: 12.5, cursor: "pointer", minWidth: 0 }}>
+              <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block" }}>{pl.t}</b>
+              <span style={{ color: "#64748b", fontSize: 11 }}>→ {(pl.d || []).map((d) => FIND_ITEM(d)?.label || d).join(", ")}</span>
+            </button>
+            {editandoPl && (
+              <button className="av-tap" onClick={() => { vibrar(12); const nw = plantillas.filter((_, j) => j !== i); guardarPlantillas(nw); if (plEditIdx === i) setPlEditIdx(null); }} style={{ width: 32, height: 32, borderRadius: 8, border: "1px solid #FF6B6B44", background: "#2a0a0a", color: "#FF6B6B", cursor: "pointer", fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center", padding: 0, flexShrink: 0 }}>✕</button>
+            )}
+          </div>
         ))}
+
+        {/* Formulario de agregar/editar plantilla */}
+        {editandoPl && (
+          <div style={{ marginTop: 10, padding: 10, borderRadius: 12, border: "1px dashed #a78bfa44", background: "#0f172a" }}>
+            <div style={{ fontWeight: 800, fontSize: 12, color: "#a78bfa", marginBottom: 6 }}>{plEditIdx !== null ? "✏️ Editando plantilla" : "➕ Nueva plantilla"}</div>
+            <input value={plT} onChange={(e) => setPlT(e.target.value)} placeholder="Título" maxLength={80} style={{ ...inp, marginBottom: 6, fontSize: 13, padding: "8px 10px", fontWeight: 700 }} />
+            <textarea value={plM} onChange={(e) => setPlM(e.target.value)} placeholder="Mensaje" maxLength={300} rows={2} style={{ ...inp, marginBottom: 6, fontSize: 13, padding: "8px 10px", resize: "none", minHeight: 40 }} />
+            <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", marginBottom: 4 }}>Destinatarios de la plantilla:</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
+              {GRUPOS.flatMap((g) => g.items).map((d) => (
+                <button key={d.id} className={`av-chip ${plD.includes(d.id) ? "on" : ""}`} onClick={() => { vibrar(5); setPlD((p) => p.includes(d.id) ? p.filter((x) => x !== d.id) : [...p, d.id]); }} style={{ padding: "4px 8px", fontSize: 11 }}>
+                  {d.label}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button className="av-tap" disabled={!plT.trim() || !plD.length} onClick={() => {
+                vibrar(10);
+                const item = { t: plT.trim(), m: plM.trim(), d: [...plD] };
+                if (plEditIdx !== null) {
+                  const nw = [...plantillas]; nw[plEditIdx] = item; guardarPlantillas(nw);
+                } else {
+                  guardarPlantillas([...plantillas, item]);
+                }
+                setPlEditIdx(null); setPlT(""); setPlM(""); setPlD([]);
+              }} style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: plT.trim() && plD.length ? "#a78bfa" : "#1e293b", color: plT.trim() && plD.length ? "#fff" : "#64748b", fontWeight: 900, fontSize: 13, cursor: plT.trim() && plD.length ? "pointer" : "default" }}>
+                {plEditIdx !== null ? "💾 Guardar cambios" : "➕ Agregar"}
+              </button>
+              {plEditIdx !== null && (
+                <button className="av-tap" onClick={() => { setPlEditIdx(null); setPlT(""); setPlM(""); setPlD([]); }} style={{ padding: "10px 14px", borderRadius: 10, border: "1px solid #1E2A42", background: "#131d33", color: "#94a3b8", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
+                  Cancelar
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Botón agregar cuando no está en modo edición */}
+        {!editandoPl && (
+          <button className="av-tap" onClick={() => { vibrar(8); setEditandoPl(true); setPlEditIdx(null); setPlT(""); setPlM(""); setPlD([]); }} style={{ display: "block", width: "100%", textAlign: "center", padding: "8px 10px", borderRadius: 10, border: "1px dashed #1E2A42", background: "transparent", color: "#64748b", fontSize: 12, cursor: "pointer", marginTop: 4 }}>
+            ➕ Agregar plantilla
+          </button>
+        )}
       </div>
     </div>
   );
