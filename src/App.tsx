@@ -42,6 +42,7 @@ import { paquetesACajetillas, infoProducto } from "./productosFacturables";
 import Login from "./components/Login";
 import VendorView from "./components/VendorView";
 import StaffView from "./components/StaffView";
+import AvisoActualizacion from "./components/AvisoActualizacion";
 import { useSnapshotWhatsApp, dispararAvanceDia } from "./resumenWhatsApp";
 import { calcularAvanceRallyRuta } from "./components/RallyOtcView";
 
@@ -3989,6 +3990,8 @@ export default function App() {
         }
         .card-alerta-intensa { border: 2px solid #FF0000 !important; animation: parpadeoRojoIntensoCard 0.7s ease-in-out infinite; }
       `}</style>
+
+      <AvisoActualizacion />
 
       {/* Indicador de versión — chiquito, en una esquina, visible en
           cualquier pantalla (login, vendedor, staff) sin abrir la consola.
