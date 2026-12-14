@@ -265,6 +265,32 @@ public class SmartNativoPlugin extends Plugin {
         return Build.VERSION.SDK_INT >= 31 && getPermissionState("bluetooth") != PermissionState.GRANTED;
     }
 
+    // Construye un SSLSocketFactory que confía en un paquete de certificados
+    // moderno empacado en la app (res/raw/cacerts), para que Android 6 pueda
+    // descargar desde GitHub aunque su lista de certificados del sistema esté vieja.
+    private javax.net.ssl.SSLSocketFactory sfConfiado;
+    private javax.net.ssl.SSLSocketFactory sslConfiado(Context c) throws Exception {
+        if (sfConfiado != null) return sfConfiado;
+        int id = c.getResources().getIdentifier("cacerts", "raw", c.getPackageName());
+        if (id == 0) throw new Exception("No encontré el paquete de certificados");
+        java.io.InputStream in = c.getResources().openRawResource(id);
+        java.security.cert.CertificateFactory cf = java.security.cert.CertificateFactory.getInstance("X.509");
+        java.security.KeyStore ks = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType());
+        ks.load(null, null);
+        int i = 0;
+        for (java.security.cert.Certificate ca : cf.generateCertificates(in)) {
+            ks.setCertificateEntry("ca" + (i++), ca);
+        }
+        in.close();
+        javax.net.ssl.TrustManagerFactory tmf = javax.net.ssl.TrustManagerFactory.getInstance(
+            javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(ks);
+        javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+        ctx.init(null, tmf.getTrustManagers(), null);
+        sfConfiado = ctx.getSocketFactory();
+        return sfConfiado;
+    }
+
     // ⬇️ Descarga el APK desde una liga y abre el instalador de Android.
     @PluginMethod
     public void instalarApk(final PluginCall call) {
@@ -282,9 +308,16 @@ public class SmartNativoPlugin extends Plugin {
                 try {
                     java.io.File out = new java.io.File(c.getCacheDir(), "update.apk");
                     if (out.exists()) out.delete();
+                    // Android viejo (6) no confía en los certificados nuevos de GitHub;
+                    // usamos nuestro propio paquete de certificados moderno (res/raw/cacerts).
+                    javax.net.ssl.SSLSocketFactory sf = null;
+                    try { sf = sslConfiado(c); } catch (Exception ignored) {}
                     String actual = url; int saltos = 0;
                     while (true) {
                         conn = (java.net.HttpURLConnection) new java.net.URL(actual).openConnection();
+                        if (sf != null && conn instanceof javax.net.ssl.HttpsURLConnection) {
+                            ((javax.net.ssl.HttpsURLConnection) conn).setSSLSocketFactory(sf);
+                        }
                         conn.setInstanceFollowRedirects(false);
                         conn.setConnectTimeout(30000);
                         conn.setReadTimeout(60000);
@@ -317,7 +350,17 @@ public class SmartNativoPlugin extends Plugin {
                     call.resolve();
                 } catch (Exception e) {
                     if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
-                    call.reject("No se pudo actualizar: " + e.getMessage());
+                    // Respaldo: si la descarga directa falla (p. ej. Android 6 con
+                    // certificados viejos), abrimos la liga en el navegador, que sí
+                    // puede descargarla; el usuario toca el APK para instalarlo.
+                    try {
+                        Intent nav = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                        nav.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        c.startActivity(nav);
+                        call.resolve();
+                    } catch (Exception e2) {
+                        call.reject("No se pudo actualizar: " + e.getMessage());
+                    }
                 }
             }
         }).start();
