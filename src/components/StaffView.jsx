@@ -41,6 +41,7 @@ import FacturasView from "./FacturasView";
 import FacturasAdminView from "./FacturasAdminView";
 import FacturaKioskoView from "./FacturaKioskoView";
 import CargaOtcView from "./CargaOtcView";
+import AvisosPushView from "./AvisosPushView";
 import ActualizarAppView from "./ActualizarAppView";
 import { useBack } from "../backNav";
 import GpsRutasView, { rutasGpsPara, idGpsDe, activarRastreoSupervisor } from "./GpsRutasView";
@@ -563,7 +564,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
                   : (esSupervisor1 || esSupervisor2) && data.permisosPersonalizados?.[rutaPropiaStaff]
                   ? OBJETIVO_TABS.filter((t) => data.permisosPersonalizados[rutaPropiaStaff].includes(t.key))
                   : esSupervisor2
-                  ? OBJETIVO_TABS.filter((t) => ["dia", "mesa", "cuponera", "tiempos", "unidades", "tepic", "avisos", "reloj_checador", "mi_fondo", "scorecard", "mural_campeones", "almacen", "carga_otc", "pedidos_otc", "actualizar"].includes(t.key))
+                  ? OBJETIVO_TABS.filter((t) => ["dia", "mesa", "cuponera", "tiempos", "unidades", "tepic", "avisos", "avisos_push", "reloj_checador", "mi_fondo", "scorecard", "mural_campeones", "almacen", "carga_otc", "pedidos_otc", "actualizar"].includes(t.key))
                   : esSupervisor1
                   ? OBJETIVO_TABS.filter((t) => t.key !== "actividades_semana" && t.key !== "actividades_mes" && t.key !== "cotizador" && t.key !== "creditos" && t.key !== "tepic" && t.key !== "actividad" && t.key !== "km" && t.key !== "alta_cliente" && t.key !== "reset_pin" && t.key !== "permisos" && t.key !== "promociones_coach" && t.key !== "whatsapp_bot" && t.key !== "usuarios")
                   : OBJETIVO_TABS.filter((t) => (t.key !== "km" || puesto === "gerente") && t.key !== "alta_cliente")
@@ -886,6 +887,8 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
             <RallyOtcView data={data} persist={persist} persistFresco={persistFresco} puesto={puesto} rol="staff" revisorNombre={revisorNombre} />
           ) : objTab === "avisos" ? (
             <AvisosView data={data} persist={persist} persistFresco={persistFresco} puedeCrear={puesto === "gerente" || esSupervisor1 || esSupervisor2} revisorNombre={revisorNombre} viewerKey={puesto} />
+          ) : objTab === "avisos_push" ? (
+            <AvisosPushView quien={revisorNombre} />
           ) : objTab === "facturas" ? (
             (puesto === "gerente" || esSupervisor1) ? (
               <div>
