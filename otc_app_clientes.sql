@@ -52,3 +52,25 @@ create table if not exists otc_app_avisos (
   creado_en     timestamptz not null default now()
 );
 alter table otc_app_avisos enable row level security;
+
+-- 📋 Base de clientes de JMD (se sube del Excel UX desde SMART-TRACK → Catálogo OTC → "Base de clientes para la app").
+-- La app busca aquí el código que escribe el cliente ("Codigo" o "Codigo Pwst").
+create table if not exists clientes_base (
+  codigo        text primary key,
+  codigo_pwst   text,
+  nombre        text,
+  ruta          text,
+  clo           text,
+  dia           text,
+  colonia       text,
+  municipio     text,
+  telefono1     text,
+  telefono_sms  text,
+  tipo_cliente  text,
+  estatus       text,
+  lote          text,
+  actualizado_en timestamptz not null default now()
+);
+create index if not exists clientes_base_pwst on clientes_base (codigo_pwst);
+create index if not exists clientes_base_ruta on clientes_base (ruta);
+alter table clientes_base enable row level security;
