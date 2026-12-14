@@ -1,0 +1,75 @@
+# 🛒 Compila la app de clientes "Marjus Pedidos" para Play Store.
+# Corre cuando cambia algo en clientes-app/ o a mano (Actions → "App clientes (Play Store)" → Run workflow).
+# Deja dos archivos como artefacto de la corrida:
+#   · MarjusPedidos.aab → el que se sube a Play Console (Pruebas cerradas / Producción)
+#   · MarjusPedidos.apk → para instalarlo directo en un celular y probar antes de subir
+# Secrets que necesita (Settings → Secrets and variables → Actions):
+#   CLIENTES_GOOGLE_SERVICES_JSON  google-services.json de la app mx.jmd.marjuspedidos en Firebase (mismo proyecto que SMART-TRACK)
+#   CLIENTES_KEYSTORE_B64          llave de subida (marjus-upload.jks) en base64
+#   CLIENTES_KEYSTORE_PASSWORD     contraseña de esa llave
+name: App clientes (Play Store)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "clientes-app/**"
+      - ".github/workflows/clientes-app.yml"
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clientes-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Compilar la app web y pasarla a Android
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Firebase (google-services.json desde Secrets)
+        env:
+          GSJ: ${{ secrets.CLIENTES_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GSJ" ]; then printf '%s' "$GSJ" > android/app/google-services.json; echo "Firebase configurado"
+          else echo "::warning::Falta CLIENTES_GOOGLE_SERVICES_JSON: la app no recibirá notificaciones."; fi
+
+      - name: Llave de subida (desde Secrets)
+        env:
+          KS: ${{ secrets.CLIENTES_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > android/app/marjus-upload.jks
+          else echo "::warning::Falta CLIENTES_KEYSTORE_B64: se firma con llave de prueba y Play Console NO lo aceptará."; fi
+
+      - name: Compilar AAB y APK
+        working-directory: clientes-app/android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          CLIENTES_KEYSTORE_PASSWORD: ${{ secrets.CLIENTES_KEYSTORE_PASSWORD }}
+          CLIENTES_KEY_ALIAS: marjus
+        run: |
+          chmod +x gradlew
+          ./gradlew bundleRelease assembleRelease --no-daemon --stacktrace
+          mkdir -p ../salida
+          cp app/build/outputs/bundle/release/app-release.aab ../salida/MarjusPedidos.aab
+          cp app/build/outputs/apk/release/app-release.apk ../salida/MarjusPedidos.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarjusPedidos-${{ github.run_number }}
+          path: |
+            clientes-app/salida/MarjusPedidos.aab
+            clientes-app/salida/MarjusPedidos.apk
