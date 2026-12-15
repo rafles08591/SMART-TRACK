@@ -196,10 +196,26 @@ async function pedirStockPorLlegada(ruta) {
 
 // 📍 Llegada por GPS: el celular del vendedor entró a la geocerca del CLO → se marca "Ingreso a CLO (fin de ruta)"
 // solo si ya salió a ruta hace más de 60 min y todavía no tiene ingreso. Después se le prende su reloj al instante.
-async function llegadaGps(token) {
+async function llegadaGps(token, quien = '📍 GPS') {
   const [sub] = await sb(`push_suscripciones?endpoint=eq.${encodeURIComponent(`fcm:${token}`)}&select=ruta`);
   const ruta = sub?.ruta;
   if (!ruta) return { ok: false, motivo: 'celular sin ruta registrada' };
+  return marcarLlegada(String(ruta).toUpperCase(), quien);
+}
+
+// 📍 Geocerca del CLO (Vercel: CLO_LAT, CLO_LNG, CLO_RADIO_M) y distancia en metros
+function cloGps() {
+  const lat = Number(process.env.CLO_LAT), lng = Number(process.env.CLO_LNG);
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat && lng ? { lat, lng, radio: Number(process.env.CLO_RADIO_M || 150) } : null;
+}
+function metros(a, b) {
+  const R = 6371000, rad = (x) => (x * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+async function marcarLlegada(ruta, quien) {
   const h = { apikey: TIEMPOS_KEY, Authorization: `Bearer ${TIEMPOS_KEY}`, 'Content-Type': 'application/json' };
   const r = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?key=eq.board-activo&select=value`, { headers: h });
   const [fila] = r.ok ? await r.json() : [];
@@ -223,7 +239,7 @@ async function llegadaGps(token) {
     areaKey = 'ingreso_clo_fin';
   }
   const ts = Date.now();
-  const nuevo = { ...v, rutas: { ...v.rutas, [ruta]: { ...rr, ruta, areas: { ...A, [areaKey]: { ts, usuario: '📍 GPS' } } } } };
+  const nuevo = { ...v, rutas: { ...v.rutas, [ruta]: { ...rr, ruta, areas: { ...A, [areaKey]: { ts, usuario: quien } } } } };
   const w = await fetch(`${TIEMPOS_URL}/rest/v1/panel_kv?on_conflict=key`, {
     method: 'POST', headers: { ...h, Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify([{ key: 'board-activo', value: nuevo, updated_at: new Date().toISOString() }]),
@@ -280,9 +296,37 @@ async function revisarManana(rutas, hoy, ahora) {
   return avisos;
 }
 
+// 🌅 Celular que se quedó en el CLO toda la noche: la geocerca no ve "entrada" (nunca salió), así que de 6 a 10 am
+// se le manda un aviso para que el vendedor abra la app al llegar y así se marque su llegada (una vez por día).
+async function recordarCelularEnClo(hoy, rutas) {
+  const clo = cloGps();
+  const ahora = new Date();
+  const hora = Number(ahora.toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hour12: false }));
+  const dia = new Date(ahora.toLocaleString('en-US', { timeZone: 'America/Mexico_City' })).getDay();
+  if (!clo || dia === 0 || hora < 6 || hora >= 10) return 0;
+  const inicioDia = new Date(`${hoy}T04:00:00-06:00`).getTime();
+  const pos = await sb('ubicaciones_rutas?select=ruta,lat,lng,en').catch(() => []);
+  let avisos = 0;
+  for (const u of pos) {
+    const ruta = String(u.ruta || '').toUpperCase();
+    if (!/^J\d{3}$/.test(ruta) || rutas?.[ruta]?.areas?.ingreso_clo?.ts) continue;
+    if (!(Date.parse(u.en) < inicioDia) || metros(clo, { lat: Number(u.lat), lng: Number(u.lng) }) > clo.radio) continue;
+    const clave = `${hoy}|${ruta}|celular-en-clo`;
+    if (await yaEnviado(clave, 1)) continue;
+    const subs = await sb(`push_suscripciones?ruta=eq.${encodeURIComponent(ruta)}&select=endpoint,keys`);
+    if (subs.length) {
+      await enviar(subs, { title: '🌅 ¡Buenos días! Marca tu llegada al CLO', body: 'Tu celular se quedó en el CLO. Abre SMART-TRACK al llegar y tu entrada se marca sola.', tag: 'llegada-pendiente', url: '/', fcm: { tipo: 'aviso' } });
+      avisos += 1;
+    }
+    await marcarEnviado(clave, ruta, 1);
+  }
+  return avisos;
+}
+
 async function revisarClo() {
   const { hoy, rutas } = await leerTablero();
-  if (!rutas) return { avisos: 0, nota: 'sin tablero de hoy' };
+  const recordatorios = await recordarCelularEnClo(hoy, rutas).catch(() => 0);
+  if (!rutas) return { avisos: 0, recordatorios, nota: 'sin tablero de hoy' };
   const ahora = Date.now();
   revisarManana.detalle = [];
   const avisosManana = await revisarManana(rutas, hoy, ahora);
@@ -320,10 +364,23 @@ async function guardarUbicacion(ruta, b, fuente) {
     velocidad: Number.isFinite(Number(b.velocidad)) ? Math.round(Number(b.velocidad) * 3.6) : null, // m/s → km/h
     bateria: Number.isFinite(Number(b.bateria)) ? Math.round(Number(b.bateria)) : null,
   };
+  const [antes] = /^J\d{3}$/.test(ruta) ? await sb(`ubicaciones_rutas?ruta=eq.${encodeURIComponent(ruta)}&select=lat,lng,en`).catch(() => []) : [];
   await sb('ubicaciones_rutas?on_conflict=ruta', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([fila]) });
   await sb('ubicaciones_hist', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ ruta, lat, lng, en, precision: fila.precision, velocidad: fila.velocidad }]) });
   // Limpieza de vez en cuando: solo se guardan 7 días de recorridos
   if (Math.random() < 0.02) await sb(`ubicaciones_hist?en=lt.${new Date(Date.now() - 7 * 86400000).toISOString()}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
+  // 📍 Respaldo de la geocerca: Android a veces no avisa la entrada. Si el ping anterior estaba AFUERA del CLO y este
+  // ya está ADENTRO, se marca la llegada (mismas reglas: mañana sin ingreso, o regreso de ruta). Si el celular ya estaba
+  // adentro (se quedó en el CLO), NO se marca: ahí la llegada la marca el vendedor al abrir la app.
+  const clo = cloGps();
+  if (clo && antes && /^J\d{3}$/.test(ruta) && !(fila.precision > 100)) {
+    const ahoraDentro = metros(clo, fila) <= clo.radio;
+    const antesDentro = metros(clo, { lat: Number(antes.lat), lng: Number(antes.lng) }) <= clo.radio;
+    if (ahoraDentro && !antesDentro) {
+      const r = await marcarLlegada(ruta, '📍 GPS (rastreo)').catch((e) => ({ ok: false, motivo: e.message }));
+      return { ok: true, ruta, llegada: r };
+    }
+  }
   return { ok: true, ruta };
 }
 

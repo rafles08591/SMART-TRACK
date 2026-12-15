@@ -11,31 +11,41 @@ export default function AvisosVendedor({ ruta, nombre }) {
   const leer = () => estadoPush({ gps: true }).then(setSt).catch(() => setSt({ soportado: false }));
   const [gps, setGps] = useState(null);      // resultado de registrar la geocerca
   const [dist, setDist] = useState(null);    // metros al CLO (diagnóstico)
-  // 📍 Con todo activado, cada vez que abre la app: se vuelve a ligar este celular a SU ruta y se registra la geocerca
-  useEffect(() => {
-    if (!st?.nativo || !st.activo) return;
-    (async () => {
-      try { await activarPush({ quien: nombre, puesto: "vendedor", ruta }); } catch { /* sin internet */ }
+  // 📍 Con todo activado: se liga este celular a SU ruta, se registra la geocerca y se revisa si ya está en el CLO.
+  // Se repite cada vez que la app vuelve al frente (no solo al abrirla): si el celular se quedó en el CLO toda la
+  // noche, Android no avisa "entrada", así que la llegada se marca cuando el vendedor abre o regresa a la app.
+  const revisando = React.useRef(false);
+  const revisarLlegada = React.useCallback(async (religar) => {
+    if (revisando.current) return;
+    revisando.current = true;
+    try {
+      if (religar) { try { await activarPush({ quien: nombre, puesto: "vendedor", ruta }); } catch { /* sin internet */ } }
       const g = await configurarGpsNativo();
       setGps(g);
-      if (g?.gps && navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(async (p) => {
-          const R = 6371000, rad = (x) => (x * Math.PI) / 180;
-          const dLat = rad(g.gps.lat - p.coords.latitude), dLng = rad(g.gps.lng - p.coords.longitude);
-          const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(p.coords.latitude)) * Math.cos(rad(g.gps.lat)) * Math.sin(dLng / 2) ** 2;
-          const m = Math.round(2 * R * Math.asin(Math.sqrt(a)));
-          setDist(m);
-          // Respaldo: si abre la app ya dentro del CLO, se marca la llegada desde aquí
-          // (el servidor aplica las mismas reglas: mañana sin ingreso, o regreso de ruta).
-          if (m <= (g.gps.radio || 150) && g.token) {
-            try {
-              const r = await fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: "llegada_gps", token: g.token }) }).then((x) => x.json());
-              if (r?.ok) setMsg(r.marcado === "ingreso_clo" ? "📍 Se marcó tu llegada al CLO." : "📍 Se marcó tu regreso al CLO.");
-            } catch { /* sin internet */ }
-          }
-        }, () => setDist(-1), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+      if (!(g?.gps && navigator.geolocation)) return;
+      const p = await new Promise((ok) => navigator.geolocation.getCurrentPosition(ok, () => ok(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }));
+      if (!p) { setDist(-1); return; }
+      const R = 6371000, rad = (x) => (x * Math.PI) / 180;
+      const dLat = rad(g.gps.lat - p.coords.latitude), dLng = rad(g.gps.lng - p.coords.longitude);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(p.coords.latitude)) * Math.cos(rad(g.gps.lat)) * Math.sin(dLng / 2) ** 2;
+      const m = Math.round(2 * R * Math.asin(Math.sqrt(a)));
+      setDist(m);
+      // Dentro del CLO: se pide marcar (el servidor aplica las reglas: mañana sin ingreso, o regreso de ruta)
+      if (m <= (g.gps.radio || 150) && g.token) {
+        try {
+          const r = await fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: "llegada_gps", token: g.token, origen: "app" }) }).then((x) => x.json());
+          setMsg(r?.ok ? (r.marcado === "ingreso_clo" ? `📍 Se marcó tu llegada al CLO (${new Date(r.ts).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}).` : "📍 Se marcó tu regreso al CLO.") : "");
+        } catch { /* sin internet */ }
       }
-    })();
+    } finally { revisando.current = false; }
+  }, [nombre, ruta]);
+  useEffect(() => {
+    if (!st?.nativo || !st.activo) return;
+    revisarLlegada(true);
+    const alVolver = () => { if (document.visibilityState === "visible") revisarLlegada(false); };
+    document.addEventListener("visibilitychange", alVolver);
+    const t = setInterval(() => { if (document.visibilityState === "visible") revisarLlegada(false); }, 5 * 60000);
+    return () => { document.removeEventListener("visibilitychange", alVolver); clearInterval(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st?.nativo, st?.activo, ruta]);
   useEffect(() => {
