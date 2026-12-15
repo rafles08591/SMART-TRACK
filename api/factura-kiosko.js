@@ -46,13 +46,23 @@ const correosDe = (txt) => [...new Set((String(txt || '').match(/[A-Za-z0-9._%+-
 const limpiarTicket = (t) => String(t || '').trim().replace(/\D/g, '');
 
 async function kiosko(path, opts = {}) {
-  const r = await fetch(`${KIOSKO}/${path}`, { ...opts, headers: { Accept: 'application/json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } });
+  // Las consultas (GET) se reintentan si el servidor del kiosko está caído un momento (502/503); el POST de crear no,
+  // porque ese ya tiene su propia revisión de "¿sí se generó?".
+  const intentos = opts.method && opts.method !== 'GET' ? 1 : 3;
+  let r;
+  for (let i = 0; i < intentos; i++) {
+    r = await fetch(`${KIOSKO}/${path}`, { ...opts, headers: { Accept: 'application/json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } });
+    if (![502, 503].includes(r.status) || i === intentos - 1) break;
+    await new Promise((ok) => setTimeout(ok, 3000 * (i + 1)));
+  }
   const t = await r.text();
   let j = null;
   try { j = t ? JSON.parse(t) : null; } catch { j = { texto: t.slice(0, 300) }; }
   if (!r.ok) {
     const extra = j?.errors || j?.detalle || j?.details || j?.error?.message || j?.data?.message || null;
     let msg = j?.mensaje || j?.message || (typeof j?.error === 'string' ? j.error : null) || j?.texto || `El kiosko respondió ${r.status}`;
+    // Página de error del servidor (nginx) en lugar de JSON: se cambia por un texto claro
+    if (typeof msg === 'string' && /<html|<title/i.test(msg)) msg = [502, 503].includes(r.status) ? `el servidor del kiosko está caído (${r.status}); se reintenta en la próxima corrida o con "Reintentar"` : textoError(`${msg} ${r.status}`);
     if (extra) msg += ` — ${typeof extra === 'string' ? extra : JSON.stringify(extra).slice(0, 400)}`;
     const e = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg).slice(0, 300));
     e.status = r.status; e.datos = j;
@@ -215,9 +225,12 @@ async function facturarTicket(cliente, ticket, quien, opciones = {}) {
 // ---------------- 🤖 FACTURACIÓN AUTOMÁTICA
 // Toma los tickets a CRÉDITO de la cartera que baja el robot (data.carteraVencida) de los clientes marcados como
 // "automática", de este mes y de días anteriores (el kiosko pide que el vendedor ya haya liquidado), y los factura.
-// Se salta los que ya se facturaron y los que fallaron hoy (para no insistir); los de contado no vienen en la cartera.
-// La corre Vercel todos los días a las 8:40 am (vercel.json → crons) y también se puede correr / revisar desde SMART-TRACK.
+// Horario (lo dispara el robot de PowerStreet, que lleva la hora exacta):
+//   · 11:30 pm el MISMO día (entran los tickets de hoy) con reintentos 11:35 y 11:40,
+//   · 8:30 am del día siguiente con reintentos 8:35 y 8:40 para lo que no salió en la noche.
+// Un ticket que falla 3 veces en la misma ronda espera a la siguiente. Vercel la corre además a las 9:15 am de respaldo (por si el robot no está prendido).
 const hoyMX = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+const horaMxActual = () => Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hour12: false })) % 24;
 const normCod = (c) => String(c || '').trim().toUpperCase().replace(/^0+/, '');
 const numeroTicket = (doc) => (String(doc || '').match(/(\d{3,})(?!.*\d)/) || [])[1] || '';
 
@@ -230,6 +243,10 @@ async function ticketsPendientes() {
   const porCod = new Map(clientes.map((c) => [normCod(c.codigo_cliente), c]));
   const hoy = hoyMX();
   const mes = hoy.slice(0, 7);
+  // De noche (8 pm en adelante) ya entran los tickets de HOY: la cartera y los tickets del robot se cargan a las 8:30 pm
+  const horaMx = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hour12: false })) % 24;
+  const hasta = horaMx >= 20 ? hoy : null;
+  const antesDe = (fecha) => (hasta ? fecha <= hasta : fecha < hoy);
   const candidatos = new Map();
   for (const r of registros) {
     const c = porCod.get(normCod(r.clienteCodigo));
@@ -237,7 +254,7 @@ async function ticketsPendientes() {
     const fecha = String(r.fecha || '').slice(0, 10);
     // De este mes y de días ANTERIORES (el kiosko pide que el vendedor ya haya liquidado: se factura al día siguiente).
     // Corre a las 8:40 am con la cartera de la noche anterior (8:30 pm).
-    if (!fecha.startsWith(mes) || fecha >= hoy) continue;
+    if (!fecha.startsWith(mes) || !antesDe(fecha)) continue;
     const ticket = numeroTicket(r.documento);
     if (!ticket) continue;
     candidatos.set(`${c.codigo_cliente}|${ticket}`, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket, fecha, documento: r.documento, importe: r.importe ?? null });
@@ -245,7 +262,7 @@ async function ticketsPendientes() {
   // 🎟️ Tickets de CONTADO y crédito que arma el robot cada noche (movimientos del depósito + visitas)
   try {
     const cods = [...porCod.values()].map((c) => `"${c.codigo_cliente}"`).join(',');
-    const tr = await sb(`tickets_ruta?codigo_cliente=in.(${cods})&fecha=gte.${mes}-01&fecha=lt.${hoy}&select=codigo_cliente,ticket,fecha,documento,tipo,paquetes`);
+    const tr = await sb(`tickets_ruta?codigo_cliente=in.(${cods})&fecha=gte.${mes}-01&fecha=${hasta ? 'lte' : 'lt'}.${hoy}&select=codigo_cliente,ticket,fecha,documento,tipo,paquetes`);
     for (const r of tr) {
       const c = porCod.get(normCod(r.codigo_cliente));
       if (!c) continue;
@@ -261,9 +278,10 @@ async function ticketsPendientes() {
     const h = hechos.filter((x) => normCod(x.codigo_cliente) === normCod(t.cliente) && String(x.ticket) === t.ticket);
     if (h.some((x) => x.estado === 'excluida')) saltados.push({ ...t, motivo: 'quitado a mano (facturado por otro medio)', excluido: true });
     else if (h.some((x) => x.estado === 'creada')) saltados.push({ ...t, motivo: 'ya facturado' });
-    else if (h.some((x) => x.estado === 'error' && new Date(x.creado_en).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === hoy)) {
+    else if (h.filter((x) => x.estado === 'error' && Date.now() - new Date(x.creado_en).getTime() < 30 * 60000).length >= 3) {
+      // Ya falló 3 veces en esta ronda (11:30 pm o 8:30 am): espera a la siguiente ronda
       const ult = h.filter((x) => x.estado === 'error').sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)))[0];
-      saltados.push({ ...t, motivo: 'falló hoy; se reintenta mañana', fallo: true, error: textoError(ult?.error || '') });
+      saltados.push({ ...t, motivo: 'falló 3 veces en esta ronda; se reintenta en la siguiente', fallo: true, error: textoError(ult?.error || '') });
     }
     else pendientes.push(t);
   }
@@ -282,7 +300,7 @@ async function avisarResumen(lineas) {
   }).catch(() => {});
 }
 
-async function automatica(req, prueba, quien) {
+async function automatica(req, prueba, quien, ronda = 0) {
   const { clientes, pendientes, saltados, carteraEn } = await ticketsPendientes();
   const horaCartera = carteraEn ? new Date(carteraEn).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null;
   if (prueba) return json({ prueba: true, clientes: clientes.length, pendientes, saltados, cartera: horaCartera });
@@ -293,24 +311,36 @@ async function automatica(req, prueba, quien) {
       const linea = (o) => ctl.enqueue(enc.encode(JSON.stringify(o) + '\n'));
       linea({ inicio: true, clientes: clientes.length, pendientes: pendientes.length, saltados: saltados.length });
       const resumen = [];
+      let caidas = 0;
       for (const t of pendientes.slice(0, 40)) {
+        // Kiosko caído en 2 tickets seguidos: no tiene caso seguir; lo demás sale en el siguiente reintento
+        if (caidas >= 2) { linea({ ticket: t.ticket, cliente: t.cliente, error: 'kiosko caído; se reintenta en la siguiente vuelta' }); continue; }
         try {
           const r = await facturarTicket(t.cliente, t.ticket, quien, { email: true, whatsapp: true });
+          caidas = 0;
           linea({ ticket: t.ticket, cliente: t.cliente, ...(r.error ? { error: r.error } : { ok: true, ya_estaba: !!r.ya_estaba, factura_id: r.factura_id }) });
           resumen.push(`${r.error ? '❌' : r.ya_estaba ? '↩️' : '✅'} ${t.nombre} #${t.cliente} · ticket ${t.ticket}${r.error ? ` · ${r.error}` : r.ya_estaba ? ' · ya estaba facturado' : ''}`);
         } catch (e) {
-          // Ticket de ayer que el kiosko aún no tiene (no se ha liquidado): no es error, sale mañana
-          const espera = e.status === 404 && t.fecha === new Date(Date.now() - 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
-          linea({ ticket: t.ticket, cliente: t.cliente, error: espera ? 'aún no está en el kiosko; se reintenta mañana' : e.message });
-          resumen.push(`${espera ? '⏳' : '❌'} ${t.nombre} #${t.cliente} · ticket ${t.ticket} · ${espera ? 'aún no está en el kiosko (sin liquidar); se reintenta mañana' : e.message}`);
+          // Ticket de hoy/ayer que el kiosko aún no tiene (no se ha liquidado): no es error, sale en la siguiente ronda
+          const ayer = new Date(Date.now() - 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+          const espera = e.status === 404 && t.fecha >= ayer;
+          if ([502, 503, 504].includes(e.status)) caidas += 1;
+          // Se registra como intento fallido para contar los 3 reintentos de la ronda
+          await registrar({ codigo_cliente: t.cliente, ticket: String(t.ticket), fecha_ticket: t.fecha, estado: 'error', error: String(espera ? 'aún no está en el kiosko (sin liquidar)' : e.message).slice(0, 500), creado_por: quien }).catch(() => {});
+          linea({ ticket: t.ticket, cliente: t.cliente, error: espera ? 'aún no está en el kiosko; se reintenta en la siguiente vuelta' : e.message });
+          resumen.push(`${espera ? '⏳' : '❌'} ${t.nombre} #${t.cliente} · ticket ${t.ticket} · ${espera ? 'aún no está en el kiosko (sin liquidar)' : e.message}`);
         }
       }
       // Aviso si la cartera no es la de hoy en la noche (p. ej. el robot no pudo con el captcha): se usó la anterior
       // Debe ser la de anoche (8 pm o después) o una de hoy; si es más vieja, se avisa
       const ayer8pm = new Date(`${new Date(Date.now() - 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' })}T20:00:00-06:00`).getTime();
       const reciente = carteraEn && new Date(carteraEn).getTime() >= ayer8pm;
-      if (resumen.length && !reciente) resumen.unshift(`⚠ Se usó la cartera del ${horaCartera || '?'} (la de anoche no se cargó); lo que falte sale mañana.`);
-      await avisarResumen(resumen);
+      // WhatsApp: en los reintentos intermedios (ronda 1 y 2) solo lo facturado; en el último (ronda 3) o a mano, todo
+      const final = !ronda || ronda >= 3;
+      const aviso = final ? resumen : resumen.filter((x) => x.startsWith('✅'));
+      if (final && resumen.length && !reciente) aviso.unshift(`⚠ Se usó la cartera del ${horaCartera || '?'} (la de anoche no se cargó); lo que falte sale en la siguiente ronda.`);
+      if (final && aviso.some((x) => !x.startsWith('✅') && !x.startsWith('↩'))) aviso.push(`🔁 Lo que no salió se reintenta ${horaMxActual() >= 20 ? 'mañana a las 8:30 am' : 'hoy a las 11:30 pm'}.`);
+      await avisarResumen(aviso);
       linea({ fin: true });
       ctl.close();
     },
@@ -324,7 +354,8 @@ export default async function handler(req) {
   const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
   const accion = body.accion || q.get('accion') || '';
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '') || q.get('t') || '';
-  const esCron = !!process.env.CRON_SECRET && token === process.env.CRON_SECRET && accion === 'automatica';
+  const bot = req.headers.get('x-bot-token') || '';
+  const esCron = accion === 'automatica' && ((!!process.env.CRON_SECRET && token === process.env.CRON_SECRET) || (!!process.env.BOT_TOKEN && bot === process.env.BOT_TOKEN));
   const u = esCron ? { email: 'automático (diario)' } : await usuario(token);
   if (!u) return json({ error: 'Inicia sesión en SMART-TRACK.' }, 401);
   if (!SUPABASE_URL || !SERVICE_KEY) return json({ error: 'Faltan variables de Supabase en Vercel.' }, 500);
@@ -341,7 +372,7 @@ export default async function handler(req) {
       return json(r.error ? { error: r.error, orden: r.orden, detalle: r.detalle } : r, r.error ? (r.status || 400) : 200);
     }
 
-    if (accion === 'automatica') return await automatica(req, q.get('prueba') === '1', u.email || 'automático');
+    if (accion === 'automatica') return await automatica(req, q.get('prueba') === '1', u.email || 'automático', Number(q.get('ronda')) || 0);
 
     // Quitar / regresar un ticket de la facturación automática (p. ej. porque ya se facturó por otro medio)
     if ((accion === 'excluir' || accion === 'incluir') && req.method === 'POST') {
