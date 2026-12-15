@@ -333,7 +333,7 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
           <select style={inp} value={c.state} onChange={set("state")}>{ESTADOS.map((e) => <option key={e}>{e}</option>)}</select></label>
       </div>
       <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12, fontSize: 13 }}>
-        <input type="checkbox" checked={!!c.automatica} onChange={set("automatica")} /> Facturar sus tickets automáticamente, contado y crédito (diario, 8:40 am)
+        <input type="checkbox" checked={!!c.automatica} onChange={set("automatica")} /> Facturar sus tickets automáticamente, contado y crédito (diario, 11:30 pm y 8:30 am)
       </label>
       <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
         <button className="btn" disabled={guardando} onClick={guardar}>{guardando ? "Guardando…" : "Guardar cliente"}</button>
@@ -422,7 +422,7 @@ function Automatica({ onHecho }) {
       await revisar();
     } catch (e) { setMsg({ tipo: "error", t: e.message }); } finally { setMoviendo(""); }
   };
-  // 🔁 Reintentar a mano un ticket que falló hoy (no esperar a mañana)
+  // 🔁 Reintentar a mano un ticket que falló (no esperar a la siguiente ronda)
   const reintentar = async (t) => {
     setMoviendo(`${t.cliente}-${t.ticket}`); setMsg(null);
     try {
@@ -439,8 +439,9 @@ function Automatica({ onHecho }) {
     <div className="card" style={card}>
       <div style={{ fontWeight: 800, marginBottom: 6 }}>🤖 Facturación automática</div>
       <div style={{ fontSize: 12.5, color: "#9AA7BD", marginBottom: 10 }}>
-        Todos los días a las <b>8:40 am</b> se facturan solos los tickets <b>a crédito</b> de este mes (del día anterior para atrás, con la cartera de la noche) de los clientes marcados como
-        "automática". Los tickets salen de la cartera que baja el robot de PowerStreet. Cada factura se manda a sus correos y por WhatsApp.
+        Todos los días a las <b>11:30 pm</b> se facturan solos los tickets del <b>mismo día</b> (y los que falten del mes) de los clientes marcados como
+        "automática", con 2 reintentos (11:35 y 11:40). Lo que no salga se vuelve a intentar a las <b>8:30 am</b> (8:35 y 8:40).
+        Los tickets salen de la cartera que baja el robot de PowerStreet. Cada factura se manda a sus correos y por WhatsApp.
         Los tickets de <b>contado</b> no vienen en la cartera: esos se facturan a mano en "Facturar ticket".
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
