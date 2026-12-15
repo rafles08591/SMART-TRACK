@@ -46,13 +46,23 @@ const correosDe = (txt) => [...new Set((String(txt || '').match(/[A-Za-z0-9._%+-
 const limpiarTicket = (t) => String(t || '').trim().replace(/\D/g, '');
 
 async function kiosko(path, opts = {}) {
-  const r = await fetch(`${KIOSKO}/${path}`, { ...opts, headers: { Accept: 'application/json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } });
+  // Las consultas (GET) se reintentan si el servidor del kiosko está caído un momento (502/503); el POST de crear no,
+  // porque ese ya tiene su propia revisión de "¿sí se generó?".
+  const intentos = opts.method && opts.method !== 'GET' ? 1 : 3;
+  let r;
+  for (let i = 0; i < intentos; i++) {
+    r = await fetch(`${KIOSKO}/${path}`, { ...opts, headers: { Accept: 'application/json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } });
+    if (![502, 503].includes(r.status) || i === intentos - 1) break;
+    await new Promise((ok) => setTimeout(ok, 3000 * (i + 1)));
+  }
   const t = await r.text();
   let j = null;
   try { j = t ? JSON.parse(t) : null; } catch { j = { texto: t.slice(0, 300) }; }
   if (!r.ok) {
     const extra = j?.errors || j?.detalle || j?.details || j?.error?.message || j?.data?.message || null;
     let msg = j?.mensaje || j?.message || (typeof j?.error === 'string' ? j.error : null) || j?.texto || `El kiosko respondió ${r.status}`;
+    // Página de error del servidor (nginx) en lugar de JSON: se cambia por un texto claro
+    if (typeof msg === 'string' && /<html|<title/i.test(msg)) msg = [502, 503].includes(r.status) ? `el servidor del kiosko está caído (${r.status}); se reintenta en la próxima corrida o con "Reintentar"` : textoError(`${msg} ${r.status}`);
     if (extra) msg += ` — ${typeof extra === 'string' ? extra : JSON.stringify(extra).slice(0, 400)}`;
     const e = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg).slice(0, 300));
     e.status = r.status; e.datos = j;
