@@ -493,7 +493,34 @@ function CargaOtcContenido({ data, persistFresco, puedeEditar = true, quien = ""
 
   // Cálculo de una ruta: actual → a cargar → ✓ (activa sola si hay que cargar) → surtido real
   // Artículos de la carga: la carga básica de la ruta + los ADICIONALES que almacén agregó con ➕ (basica 0)
-  const calcularRuta = (r, reg, conStockVendedor) => {
+  // 🏬 Almacén central (PowerStreet, depósito 2609 → fila ALMACEN de stock_rutas): lo que hay para surtir.
+  // A cada ruta le toca lo que queda después de lo ya GUARDADO hoy para las otras rutas.
+  const hayAlmacen = !!stock.ALMACEN?.articulos?.length;
+  const claveCod = (cod) => codigos(cod)[0] || String(cod);
+  const guardadoPorRuta = useMemo(() => {
+    const m = {};
+    if (!hayAlmacen) return m;
+    for (const [k, reg] of Object.entries(co.registros || {})) {
+      const [f, r] = k.split("|");
+      if (f !== fecha || !reg?.filas) continue;
+      for (const x of calcularRuta(r, reg.filas, false, true)) {
+        if (!x.ok || !(x.surtido > 0)) continue;
+        const c = claveCod(x.codigo);
+        m[r] = m[r] || {};
+        m[r][c] = (m[r][c] || 0) + x.surtido;
+      }
+    }
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hayAlmacen, co.registros, fecha, stock]);
+  const disponibleAlmacen = (r, cod) => {
+    if (!hayAlmacen) return null;
+    const c = claveCod(cod);
+    const usado = Object.entries(guardadoPorRuta).reduce((t, [rr, m]) => t + (rr === r ? 0 : m[c] || 0), 0);
+    return Math.max(0, (saldoEn("ALMACEN", cod) || 0) - usado);
+  };
+
+  function calcularRuta(r, reg, conStockVendedor, sinAlmacen = false) {
     const deBase = base[r] || [];
     const enBase = new Set(deBase.map((p) => p.codigo));
     const extras = Object.entries(reg || {})
@@ -503,13 +530,18 @@ function CargaOtcContenido({ data, persistFresco, puedeEditar = true, quien = ""
       const f = reg[p.codigo] || {};
       const actual = numero(f.actual) ?? (conStockVendedor || p.extra ? saldoEn(r, p.codigo) : null);
       const aCargar = p.extra ? numero(f.cantidad) ?? 0 : actual == null ? null : Math.max(0, p.basica - actual);
-      const ok = f.ok !== undefined ? !!f.ok : !!aCargar; // ✓ automática cuando hay que surtir
-      const surtido = numero(f.surtido) ?? (aCargar == null ? null : ok ? aCargar : 0);
-      const obs = f.obs ?? (aCargar && !ok ? OBS_FALTA : p.extra ? "Carga adicional" : "");
+      // Sin inventario en almacén: se descarta sola (✕ Falta de inventario); si alcanza para una parte, se surte esa parte.
+      // Si almacén ya movió la ✓ o la cantidad a mano, se respeta lo que puso.
+      const alm = sinAlmacen ? null : disponibleAlmacen(r, p.codigo);
+      const manual = f.ok !== undefined || numero(f.surtido) != null;
+      const corto = !manual && alm != null && !!aCargar && alm < aCargar;
+      const ok = f.ok !== undefined ? !!f.ok : corto ? alm > 0 : !!aCargar; // ✓ automática cuando hay que surtir
+      const surtido = numero(f.surtido) ?? (aCargar == null ? null : !ok ? 0 : corto ? alm : aCargar);
+      const obs = f.obs ?? (corto ? (alm > 0 ? `Parcial: almacén solo tiene ${alm}` : OBS_FALTA) : aCargar && !ok ? OBS_FALTA : p.extra ? "Carga adicional" : "");
       const sv = diasSinVentaDe(r, p.codigo);
-      return { ...p, actual, aCargar, ok, surtido, obs, venta: ventaDe(r, p.codigo), diasSin: sv.dias, nuncaVendio: sv.nunca, ultimaVenta: sv.ult };
+      return { ...p, actual, aCargar, ok, surtido, obs, almacen: alm, sinAlmacen: corto, venta: ventaDe(r, p.codigo), diasSin: sv.dias, nuncaVendio: sv.nunca, ultimaVenta: sv.ult };
     });
-  };
+  }
 
   const lista = base[ruta] || [];
   const set = (cod, campo, valor) => { setFilas((f) => ({ ...f, [cod]: { ...(f[cod] || {}), [campo]: valor } })); setSucio(true); };
@@ -1077,6 +1109,7 @@ function CargaOtcContenido({ data, persistFresco, puedeEditar = true, quien = ""
               <span>Trae <b style={{ color: "var(--al-ci, #38bdf8)" }}>{x.actual ?? "—"}</b></span>
               {x.venta ? <span>Vende <b style={{ color: "var(--al-mo, #a78bfa)" }}>{x.venta}</b></span> : null}
               {alerta && <span style={{ color: "var(--al-am, #fbbf24)", fontWeight: 800 }}>⚠ {x.diasSin}d sin venta</span>}
+              {x.almacen != null && necesita && <span title="Inventario del almacén central (PowerStreet), descontando lo ya guardado para otras rutas" style={{ color: x.almacen <= 0 ? "var(--al-ro, #FF9B9B)" : x.sinAlmacen ? "var(--al-am, #fbbf24)" : "var(--al-tx2, #94a3b8)", fontWeight: x.sinAlmacen ? 800 : 500 }}>🏬 {x.almacen <= 0 ? "sin inventario" : `almacén ${x.almacen}`}</span>}
               {tachado && <span style={{ color: "var(--al-ro, #FF9B9B)" }}>{x.obs || OBS_FALTA}</span>}
             </div>
           </div>
@@ -1401,15 +1434,23 @@ function CargaOtcContenido({ data, persistFresco, puedeEditar = true, quien = ""
               {listaPed.map((p, i) => {
                 const c = pedidoTmp[p.codigo]?.cantidad || 0;
                 const trae = saldoDe(p.codigo);
+                // 🏬 Lo que hay en almacén para esta ruta (si ya está en la carga sugerida, eso ya se apartó)
+                const enCarga = calc.find((x) => x.codigo === p.codigo && !x.extra);
+                const almP = disponibleAlmacen(ruta, p.codigo);
+                const libre = almP == null ? null : Math.max(0, almP - (enCarga?.ok ? enCarga.surtido || 0 : 0));
+                const agotado = libre != null && libre <= 0;
+                const tope = libre != null && c >= libre;
                 return (
                   <div key={p.codigo} className="cotc-in" style={{ animationDelay: `${Math.min(i, 12) * 18}ms`, display: "flex", alignItems: "center", gap: 8, padding: 10, marginBottom: 6, borderRadius: 12, background: c ? "var(--al-t-mo, #1c1638)" : "var(--al-bg2, #0b1220)", border: `1px solid ${c ? "#a78bfa88" : "var(--al-bd, #1E2A42)"}` }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 800, fontSize: 14 }}>{p.articulo}</div>
                       <div style={{ fontSize: 11, color: "var(--al-tx2, #94a3b8)" }}>{p.codigo} · {p.familia}{trae != null ? ` · traes ${trae}` : ""}</div>
+                      {agotado && <div style={{ fontSize: 11.5, fontWeight: 800, color: "var(--al-ro, #FF9B9B)", marginTop: 2 }}>🚫 Falta de inventario en almacén</div>}
+                      {!agotado && libre != null && libre <= 10 && <div style={{ fontSize: 11, fontWeight: 700, color: "var(--al-am, #fbbf24)", marginTop: 2 }}>🏬 Solo hay {libre} en almacén</div>}
                     </div>
                     {c > 0 && <button className="cotc-tap" onClick={() => { vibrar(8); cantPed(p, c - 1); }} style={stepBtn}>−</button>}
                     {c > 0 && <div key={`c-${c}`} className="cotc-num cotc-pop" style={{ minWidth: 26, textAlign: "center", fontWeight: 900, fontSize: 18, color: "var(--al-mo, #c4b5fd)" }}>{c}</div>}
-                    <button className="cotc-tap" onClick={() => { vibrar(10); cantPed(p, c + 1); }} style={{ ...stepBtn, background: c ? "#8b5cf6" : "var(--al-bg2, #0f172a)", borderColor: c ? "#8b5cf6" : "var(--al-bd, #334155)", color: "#fff" }}>+</button>
+                    <button className="cotc-tap" disabled={agotado || tope} onClick={() => { if (agotado || tope) { setEstado(agotado ? `🚫 ${p.articulo}: falta de inventario en almacén.` : `🏬 ${p.articulo}: solo hay ${libre} en almacén.`); return; } vibrar(10); cantPed(p, c + 1); }} style={{ ...stepBtn, background: c ? "#8b5cf6" : "var(--al-bg2, #0f172a)", borderColor: c ? "#8b5cf6" : "var(--al-bd, #334155)", color: agotado || tope ? "var(--al-tx2, #94a3b8)" : "#fff", opacity: agotado || tope ? 0.45 : 1, cursor: agotado || tope ? "not-allowed" : "pointer" }}>+</button>
                   </div>
                 );
               })}
