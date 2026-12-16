@@ -76,6 +76,9 @@ function limpiarParaExcel(wb) {
           .filter((r) => !(r.formulae || []).some((f) => /#REF!/i.test(String(f)))) }))
         .filter((cf) => cf.rules.length);
     }
+    // ExcelJS escribe <sheetPr> con pageSetUpPr ANTES de outlinePr (al revés de lo que pide Excel) y Excel tira la
+    // hoja entera ("error de XML, línea 2"). outlinePr solo trae los valores por omisión: se quita.
+    if (h.properties?.outlineProperties && h.pageSetup?.fitToPage) delete h.properties.outlineProperties;
     const dv = h.dataValidations?.model;
     if (dv) for (const [k, v] of Object.entries(dv)) if ((v?.formulae || []).some((f) => /#REF!/i.test(String(f)))) delete dv[k];
   }
