@@ -548,9 +548,9 @@ export default function RemisionesView({ alm, persistFresco, puedeEditar, quien,
         </div>
 
         {modoCamara && (
-          <div style={{ marginTop: 12, padding: 12, background: "#1e293b", borderRadius: 10 }}>
+          <div style={{ marginTop: 12, padding: 12, background: "var(--al-bd, #1e293b)", borderRadius: 10 }}>
             <div style={{ fontWeight: 600, marginBottom: 8 }}>📱 Escanear documentos</div>
-            <div style={{ fontSize: 13, color: "#94a3b8", marginBottom: 10 }}>
+            <div style={{ fontSize: 13, color: "var(--al-tx2, #94a3b8)", marginBottom: 10 }}>
               Toma las fotos de la remisión. Puedes tomar varias. Cuando termines, presiona Procesar.
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
@@ -570,8 +570,8 @@ export default function RemisionesView({ alm, persistFresco, puedeEditar, quien,
               <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 6 }}>
                 {fotosCamara.map((f, i) => (
                   <div key={i} style={{ position: "relative" }}>
-                    <img src={f.url} alt={`Foto ${i + 1}`} style={{ height: 80, borderRadius: 6, border: "1px solid #334155" }} />
-                    <div style={{ fontSize: 10, textAlign: "center", color: "#94a3b8" }}>{i + 1}</div>
+                    <img src={f.url} alt={`Foto ${i + 1}`} style={{ height: 80, borderRadius: 6, border: "1px solid var(--al-bd, #334155)" }} />
+                    <div style={{ fontSize: 10, textAlign: "center", color: "var(--al-tx2, #94a3b8)" }}>{i + 1}</div>
                   </div>
                 ))}
               </div>
@@ -579,7 +579,7 @@ export default function RemisionesView({ alm, persistFresco, puedeEditar, quien,
           </div>
         )}
 
-        {estado && <div style={{ fontSize: 12.5, color: estado.startsWith("❌") ? "#f87171" : "#cbd5e1" }}>{estado}</div>}
+        {estado && <div style={{ fontSize: 12.5, color: estado.startsWith("❌") ? "#f87171" : "var(--al-tx3, #cbd5e1)" }}>{estado}</div>}
       </div>
 
       {renglones.length > 0 && (
@@ -601,27 +601,27 @@ export default function RemisionesView({ alm, persistFresco, puedeEditar, quien,
               <tbody>
                 {paginas.map((p, ip) => p.esRemision && p.renglones.map((r, ir) => (
                   <tr key={`${ip}-${ir}`} style={S.tr}>
-                    <td style={{ ...S.td, fontSize: 12, color: "#94a3b8" }}>{p.folio || "—"}</td>
+                    <td style={{ ...S.td, fontSize: 12, color: "var(--al-tx2, #94a3b8)" }}>{p.folio || "—"}</td>
                     <td style={S.td}>{r.descripcion || r.clave}</td>
-                    <td style={{ ...S.td, fontSize: 12, color: "#94a3b8" }}>{r.ean}</td>
+                    <td style={{ ...S.td, fontSize: 12, color: "var(--al-tx2, #94a3b8)" }}>{r.ean}</td>
                     <td style={{ ...S.tdR, color: r.revisar ? "#f59e0b" : undefined }}>{r.cajetillas?.toLocaleString("es-MX") ?? "—"}</td>
                     <td style={{ ...S.tdR, color: r.revisar ? "#f59e0b" : undefined }}>{r.paquetes?.toLocaleString("es-MX") ?? "—"}{r.revisar && " ⚠️"}</td>
                     <td style={S.tdR}>
                       <input
-                        style={{ ...S.inputCelda, width: 90, borderColor: r.codigo ? "#334155" : "#f59e0b" }}
+                        style={{ ...S.inputCelda, width: 90, borderColor: r.codigo ? "var(--al-bd, #334155)" : "#f59e0b" }}
                         defaultValue={r.codigo} placeholder="FA0…" disabled={!puedeEditar}
                         onBlur={(e) => { if (aFA(e.target.value) !== r.codigo) cambiarCodigo(ip, ir, e.target.value); }}
                       />
                       <div style={{ fontSize: 10, color: "#64748b" }}>{r.origen}</div>
                     </td>
                     <td style={{ ...S.td, fontSize: 11.5 }}>
-                      {r.validacion === "doble" && <span style={{ color: "#4ade80" }}>✅ EAN + nombre</span>}
-                      {r.validacion === "nombre" && <span style={{ color: "#38bdf8" }}>🔤 por nombre{r.ean ? "" : " (EAN ilegible)"}</span>}
-                      {r.validacion === "ean" && <span style={{ color: "#cbd5e1" }}>🔢 solo EAN <span style={{ color: "#64748b" }}>(nombre nuevo: se aprende al guardar)</span></span>}
-                      {r.validacion === "capturado" && <span style={{ color: "#cbd5e1" }}>✍️ capturado</span>}
-                      {r.validacion === "ninguna" && <span style={{ color: "#f59e0b" }}>⚠️ sin código: escríbelo</span>}
+                      {r.validacion === "doble" && <span style={{ color: "var(--al-ve, #4ade80)" }}>✅ EAN + nombre</span>}
+                      {r.validacion === "nombre" && <span style={{ color: "var(--al-ci, #38bdf8)" }}>🔤 por nombre{r.ean ? "" : " (EAN ilegible)"}</span>}
+                      {r.validacion === "ean" && <span style={{ color: "var(--al-tx3, #cbd5e1)" }}>🔢 solo EAN <span style={{ color: "#64748b" }}>(nombre nuevo: se aprende al guardar)</span></span>}
+                      {r.validacion === "capturado" && <span style={{ color: "var(--al-tx3, #cbd5e1)" }}>✍️ capturado</span>}
+                      {r.validacion === "ninguna" && <span style={{ color: "var(--al-am, #f59e0b)" }}>⚠️ sin código: escríbelo</span>}
                       {r.validacion === "conflicto" && (
-                        <div style={{ color: "#f87171" }}>
+                        <div style={{ color: "var(--al-ro, #f87171)" }}>
                           ⚠️ No coinciden. Elige:
                           <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
                             <button style={{ ...S.btnSec, padding: "3px 8px", fontSize: 11 }} disabled={!puedeEditar} onClick={() => cambiarCodigo(ip, ir, r.codigoEan)}>EAN → {codigoCorto(r.codigoEan)}</button>
@@ -660,9 +660,9 @@ export default function RemisionesView({ alm, persistFresco, puedeEditar, quien,
 
       {paginas.map((p, i) => (
         <div key={i} style={S.card}>
-          <div style={{ fontSize: 12.5, color: "#94a3b8" }}>
+          <div style={{ fontSize: 12.5, color: "var(--al-tx2, #94a3b8)" }}>
             Página {i + 1} · {p.esRemision ? `Remisión ${p.folio}` : p.esFactura ? `Factura ${p.folio}` : "Otro documento"} {p.fecha && `· ${p.fecha}`}
-            {p.esRemision && !p.renglones.length && <span style={{ color: "#f59e0b" }}> · no encontré renglones (¿foto borrosa o chueca?)</span>}
+            {p.esRemision && !p.renglones.length && <span style={{ color: "var(--al-am, #f59e0b)" }}> · no encontré renglones (¿foto borrosa o chueca?)</span>}
           </div>
           <img src={p.marcada || p.url} alt={`Página ${i + 1}`} style={{ width: "100%", borderRadius: 10, background: "#fff" }} />
         </div>

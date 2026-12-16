@@ -204,14 +204,22 @@ export default function AlmacenView({ data, persistFresco, puedeEditar = true, q
   const [pestana, setPestana] = useState(pestanaInicial);
   // Fecha de los Excel (pestaña "." escondida abajo a la derecha). Si no se mueve, es la del día.
   const [fechaDoc, setFechaDoc] = useState(hoyISO());
+  // ☀️ Modo claro (fondo blanco) solo para Almacén; se recuerda en este celular / computadora
+  const [claro, setClaro] = useState(() => { try { return localStorage.getItem("almacen_tema") !== "oscuro"; } catch { return true; } });
+  const cambiarTema = () => setClaro((c) => { const n = !c; try { localStorage.setItem("almacen_tema", n ? "claro" : "oscuro"); } catch { /* sin almacenamiento */ } return n; });
 
   return (
-    <div className="contenedor-app" style={S.wrap}>
+    <div className={`contenedor-app${claro ? " almacen-claro" : ""}`} style={S.wrap}>
+      <style>{CSS_TEMA_CLARO}</style>
       <div style={S.header}>
         <div>
           <div style={S.titulo}>📦 Almacén</div>
           <div style={S.sub}>Base de mínimos, existencias y pedido de surtido</div>
         </div>
+        <button onClick={cambiarTema} title={claro ? "Cambiar a fondo oscuro" : "Cambiar a fondo blanco"}
+          style={{ padding: "7px 12px", borderRadius: 999, border: "1px solid var(--al-bd, #334155)", background: "var(--al-bg2, #0b1220)", color: "var(--al-tx, #e2e8f0)", cursor: "pointer", fontSize: 13, fontWeight: 700 }}>
+          {claro ? "🌙 Oscuro" : "☀️ Blanco"}
+        </button>
       </div>
       <div style={S.tabs}>
         {[["base", "📋 Base de mínimos"], ["pedido", "🧮 Calcular pedido"], ["inventario", "📦 Inventario"], ["picking", "🚚 Picking"], ["carga_otc", "🛒 Carga OTC"], ["remisiones", "🧾 Remisiones"]].map(([k, l]) => (
@@ -246,7 +254,7 @@ export default function AlmacenView({ data, persistFresco, puedeEditar = true, q
       {/* Pestaña escondida "." para cambiar la fecha de los Excel */}
       <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>
         <button onClick={() => setPestana(pestana === "fecha" ? "inventario" : "fecha")} aria-label="."
-          style={{ border: "none", background: "transparent", color: fechaDoc !== hoyISO() ? "#64748b" : "#334155", cursor: "pointer", fontSize: 14, padding: "2px 8px", lineHeight: 1 }}>.</button>
+          style={{ border: "none", background: "transparent", color: fechaDoc !== hoyISO() ? "#64748b" : "var(--al-bd, #334155)", cursor: "pointer", fontSize: 14, padding: "2px 8px", lineHeight: 1 }}>.</button>
       </div>
     </div>
   );
@@ -398,7 +406,7 @@ function BaseMinimos({ alm, persistFresco, puedeEditar, quien, fechaDoc }) {
         <div style={S.resumen}>
           <span>📦 <b>{lista.length}</b> productos</span>
           <span>✅ <b>{conMin}</b> con mínimo</span>
-          {lista.length - conMin > 0 && <span style={{ color: "#f59e0b" }}>⚠️ {lista.length - conMin} sin mínimo</span>}
+          {lista.length - conMin > 0 && <span style={{ color: "var(--al-am, #f59e0b)" }}>⚠️ {lista.length - conMin} sin mínimo</span>}
         </div>
         <div style={S.filtros}>
           <label style={{ ...S.campo, flex: 1, minWidth: 180 }}>
@@ -426,7 +434,7 @@ function BaseMinimos({ alm, persistFresco, puedeEditar, quien, fechaDoc }) {
                 <tr key={p.codigo} style={S.tr}>
                   <td style={S.td}>{p.codigo}</td>
                   <td style={S.td}>{p.articulo || <span style={{ color: "#64748b" }}>—</span>}</td>
-                  <td style={{ ...S.tdR, color: p.unidades ? "#cbd5e1" : "#f59e0b" }}>{p.unidades || "¿?"}</td>
+                  <td style={{ ...S.tdR, color: p.unidades ? "var(--al-tx3, #cbd5e1)" : "#f59e0b" }}>{p.unidades || "¿?"}</td>
                   <td style={S.tdR}>
                     <input style={S.inputCelda} type="number" onFocus={selTodo} min={0} disabled={!puedeEditar} placeholder="—"
                       value={p.minimo ?? ""} onChange={(e) => setMinimo(p.codigo, e.target.value)} />
@@ -439,7 +447,7 @@ function BaseMinimos({ alm, persistFresco, puedeEditar, quien, fechaDoc }) {
                 </tr>
               ))}
               {!visibles.length && (
-                <tr><td colSpan={5} style={{ ...S.td, textAlign: "center", color: "#94a3b8", padding: 20 }}>
+                <tr><td colSpan={5} style={{ ...S.td, textAlign: "center", color: "var(--al-tx2, #94a3b8)", padding: 20 }}>
                   {lista.length ? "Sin resultados." : "La base está vacía: sube tu archivo de mínimos arriba."}
                 </td></tr>
               )}
@@ -452,7 +460,7 @@ function BaseMinimos({ alm, persistFresco, puedeEditar, quien, fechaDoc }) {
             <button style={{ ...S.btnPrimario, opacity: sucio && !guardando ? 1 : 0.45 }} disabled={!sucio || guardando} onClick={guardar}>
               {guardando ? "Guardando…" : "Guardar base"}
             </button>
-            <span style={{ fontSize: 12, color: sucio ? "#f59e0b" : "#94a3b8" }}>{sucio ? "Tienes cambios sin guardar" : estado}</span>
+            <span style={{ fontSize: 12, color: sucio ? "#f59e0b" : "var(--al-tx2, #94a3b8)" }}>{sucio ? "Tienes cambios sin guardar" : estado}</span>
           </div>
         )}
         {!puedeEditar && estado && <div style={S.nota}>{estado}</div>}
@@ -594,7 +602,7 @@ function CalcularPedido({ alm, persistFresco, puedeEditar, quien, irABase, fecha
     <div>
       {totalBase === 0 && (
         <div style={{ ...S.card, borderColor: "#f59e0b66" }}>
-          <div style={{ color: "#fbbf24", fontWeight: 700 }}>⚠️ Todavía no hay base de mínimos.</div>
+          <div style={{ color: "var(--al-am, #fbbf24)", fontWeight: 700 }}>⚠️ Todavía no hay base de mínimos.</div>
           <div style={S.nota}>Primero carga los mínimos de cada producto; esa es la base para calcular el pedido.</div>
           <div><button style={S.btnExcel} onClick={irABase}>📋 Ir a Base de mínimos</button></div>
         </div>
@@ -636,7 +644,7 @@ function CalcularPedido({ alm, persistFresco, puedeEditar, quien, irABase, fecha
                   <button type="button" style={S.btnMini} onClick={() => aplicarSugerido(false)}>Aplicar a todas</button>
                   {buscar && <button type="button" style={S.btnMini} onClick={() => aplicarSugerido(true)}>Solo a las filtradas ({visibles.length})</button>}
                   {Object.keys(sugeridos).length > 0 && (
-                    <button type="button" style={{ ...S.btnMini, borderColor: "#f87171", color: "#f87171" }}
+                    <button type="button" style={{ ...S.btnMini, borderColor: "#f87171", color: "var(--al-ro, #f87171)" }}
                       onClick={() => { setSugeridos({}); setSucio(true); }}>Borrar</button>
                   )}
                 </div>
@@ -657,7 +665,7 @@ function CalcularPedido({ alm, persistFresco, puedeEditar, quien, irABase, fecha
             <span>🛒 <b>{aPedir.length}</b> productos a pedir</span>
             {ocultosChicos > 0 && <span>🙈 {ocultosChicos} ocultos (menos de {u} paq)</span>}
             {sinMinimo > 0 && (
-              <span style={{ color: "#f59e0b" }}>
+              <span style={{ color: "var(--al-am, #f59e0b)" }}>
                 ⚠️ {sinMinimo} sin mínimo en la base{" "}
                 <button style={{ ...S.btnMini, padding: "2px 8px" }} onClick={irABase}>capturar</button>
               </span>
@@ -690,8 +698,8 @@ function CalcularPedido({ alm, persistFresco, puedeEditar, quien, irABase, fecha
                         </div>
                       </td>
                       <td style={{ ...S.tdR, whiteSpace: "nowrap" }}>{fmtExist(p)}</td>
-                      <td style={{ ...S.tdR, color: p.minMostrar === null ? "#f59e0b" : "#cbd5e1" }}>{p.minMostrar === null ? "sin mín." : p.minMostrar}</td>
-                      <td style={{ ...S.tdR, color: "#94a3b8" }}>{fmtN(p.falta)}</td>
+                      <td style={{ ...S.tdR, color: p.minMostrar === null ? "#f59e0b" : "var(--al-tx3, #cbd5e1)" }}>{p.minMostrar === null ? "sin mín." : p.minMostrar}</td>
+                      <td style={{ ...S.tdR, color: "var(--al-tx2, #94a3b8)" }}>{fmtN(p.falta)}</td>
                       <td style={S.tdR}>
                         <input style={S.inputCelda} type="number" onFocus={selTodo} min={0} disabled={!puedeEditar} placeholder="0"
                           value={p.sugCj === null ? "" : p.sug} onChange={(e) => setSugerido(p.codigo, e.target.value, p.unidades)} />
@@ -699,7 +707,7 @@ function CalcularPedido({ alm, persistFresco, puedeEditar, quien, irABase, fecha
                       <td style={{ ...S.tdR, fontWeight: 800, fontSize: 15, color: p.pedir > 0 ? "#fbbf24" : "#64748b" }}>
                         {p.pedir === null ? "—" : p.pedir}
                         {p.pedir > 0 && p.carton && p.pedir % (p.carton / 2) === 0 && (
-                          <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 400 }}>
+                          <div style={{ fontSize: 11, color: "var(--al-tx2, #94a3b8)", fontWeight: 400 }}>
                             {(p.pedir / p.carton).toLocaleString("es-MX", { maximumFractionDigits: 1 })} cartón{p.pedir / p.carton > 1 ? "es" : ""}
                           </div>
                         )}
@@ -708,7 +716,7 @@ function CalcularPedido({ alm, persistFresco, puedeEditar, quien, irABase, fecha
                   );
                 })}
                 {!visibles.length && (
-                  <tr><td colSpan={7} style={{ ...S.td, textAlign: "center", color: "#94a3b8", padding: 20 }}>
+                  <tr><td colSpan={7} style={{ ...S.td, textAlign: "center", color: "var(--al-tx2, #94a3b8)", padding: 20 }}>
                     {soloPedir ? "No hay nada que pedir con los mínimos actuales." : "Sin resultados."}
                   </td></tr>
                 )}
@@ -728,7 +736,7 @@ function CalcularPedido({ alm, persistFresco, puedeEditar, quien, irABase, fecha
             )}
             <button style={{ ...S.btnSec, borderStyle: "solid" }} onClick={excelCalculado}>⬇️ Excel calculado</button>
             <button style={S.btnExcel} onClick={excelModificado}>⬇️ Exportar Excel modificado</button>
-            <span style={{ fontSize: 12, color: sucio ? "#f59e0b" : "#94a3b8" }}>{sucio ? "Tienes cambios sin guardar" : estado}</span>
+            <span style={{ fontSize: 12, color: sucio ? "#f59e0b" : "var(--al-tx2, #94a3b8)" }}>{sucio ? "Tienes cambios sin guardar" : estado}</span>
           </div>
         </div>
       )}
@@ -1025,7 +1033,7 @@ function Inventario({ alm, persistFresco, puedeEditar, quien, irABase, irAPickin
         )}
         <div style={S.nota}>El saldo de PWST se lee como <b>paquetes.cajetillas</b>: 2025.07 = 2025 paquetes y 7 cajetillas. Las cajas salen de "Paq/cartón" de la Base de mínimos.</div>
         {sinCarton > 0 && (
-          <div style={{ fontSize: 12, color: "#f59e0b" }}>
+          <div style={{ fontSize: 12, color: "var(--al-am, #f59e0b)" }}>
             ⚠️ {sinCarton} productos sin paquetes por caja en la base: sus cajas no se pueden calcular.{" "}
             <button style={{ ...S.btnMini, padding: "2px 8px" }} onClick={irABase}>completar en la base</button>
             {" "}(puedes subir ahí tu "Tabla de Conversiones").
@@ -1039,9 +1047,9 @@ function Inventario({ alm, persistFresco, puedeEditar, quien, irABase, irAPickin
           {/* Switch discreto (chuki) */}
           <button type="button" onClick={() => setChuki((v) => !v)} aria-label="modo"
             style={{ width: 22, height: 12, borderRadius: 6, border: "none", padding: 0, position: "relative", cursor: "pointer", flexShrink: 0,
-              background: chuki ? "#334155" : "#1e293b", opacity: 0.5 }}>
+              background: chuki ? "var(--al-bd, #334155)" : "var(--al-bd, #1e293b)", opacity: 0.5 }}>
             <span style={{ position: "absolute", top: 2, left: chuki ? 12 : 2, width: 8, height: 8, borderRadius: 4,
-              background: chuki ? "#94a3b8" : "#475569", transition: "left .15s" }} />
+              background: chuki ? "var(--al-tx2, #94a3b8)" : "#475569", transition: "left .15s" }} />
           </button>
         </div>
         <div style={S.nota}>
@@ -1086,7 +1094,7 @@ function Inventario({ alm, persistFresco, puedeEditar, quien, irABase, irAPickin
                 <th style={S.thR} title="Paquetes por caja · cajetillas por paquete">Conv.</th>
                 <th style={S.thR}>Físico</th>
                 <th style={S.thR}>PWST</th>
-                <th style={{ ...S.thR, color: "#f87171" }}>Diferencia</th>
+                <th style={{ ...S.thR, color: "var(--al-ro, #f87171)" }}>Diferencia</th>
               </tr>
             </thead>
             <tbody>
@@ -1095,12 +1103,12 @@ function Inventario({ alm, persistFresco, puedeEditar, quien, irABase, irAPickin
                   <td style={{ ...S.td, color: "#64748b", fontSize: 12 }}>{filas.indexOf(f) + 1}</td>
                   <td style={S.td}>
                     <div style={{ fontWeight: 700 }}>{f.codigo}</div>
-                    <div style={{ fontSize: 11, color: "#94a3b8" }}>{f.articulo || "—"}</div>
+                    <div style={{ fontSize: 11, color: "var(--al-tx2, #94a3b8)" }}>{f.articulo || "—"}</div>
                   </td>
                   {["cajas", "paquetes", "cajetillas"].map((k) => (
                     <td key={k} style={S.tdR}>
                       {chuki ? (
-                        <span style={{ color: f.cap[k] ? "#e2e8f0" : "#475569" }}>{f.cap[k] || "–"}</span>
+                        <span style={{ color: f.cap[k] ? "var(--al-tx, #e2e8f0)" : "#475569" }}>{f.cap[k] || "–"}</span>
                       ) : (
                         <input style={{ ...S.inputCelda, width: 58 }} type="number" onFocus={selTodo} inputMode="numeric" min={0}
                           disabled={!puedeEditar || (k === "cajas" && !f.ppc)} value={f.cap[k]} placeholder="0"
@@ -1111,14 +1119,14 @@ function Inventario({ alm, persistFresco, puedeEditar, quien, irABase, irAPickin
                   <td style={{ ...S.tdR, color: f.picking ? "#22d3ee" : "#475569" }}>{f.picking || "–"}</td>
                   <td style={{ ...S.tdR, fontSize: 11, color: f.ppc ? "#64748b" : "#f59e0b", whiteSpace: "nowrap" }}>{f.ppc || "¿?"} · {f.cpp}</td>
                   <td style={{ ...S.tdR, whiteSpace: "nowrap" }}>{f.contado ? f.fisicoExcel.toFixed(2) : "—"}</td>
-                  <td style={{ ...S.tdR, whiteSpace: "nowrap", color: "#94a3b8" }}>{f.saldoNum.toFixed(2)}</td>
+                  <td style={{ ...S.tdR, whiteSpace: "nowrap", color: "var(--al-tx2, #94a3b8)" }}>{f.saldoNum.toFixed(2)}</td>
                   <td style={{ ...S.tdR, fontWeight: 800, whiteSpace: "nowrap", color: f.difCaj === null ? "#475569" : f.difCaj ? "#f87171" : "#4ade80" }}>
                     {f.difCaj === null ? "—" : fmtDif(f.difCaj, f.cpp)}
                   </td>
                 </tr>
               ))}
               {!visibles.length && (
-                <tr><td colSpan={10} style={{ ...S.td, textAlign: "center", color: "#94a3b8", padding: 20 }}>
+                <tr><td colSpan={10} style={{ ...S.td, textAlign: "center", color: "var(--al-tx2, #94a3b8)", padding: 20 }}>
                   {filas.length ? "Sin resultados." : "Carga el inventario de PWST para empezar."}
                 </td></tr>
               )}
@@ -1143,11 +1151,11 @@ function Inventario({ alm, persistFresco, puedeEditar, quien, irABase, irAPickin
             📝 Hoja de conteo ciego
           </button>
           {puedeEditar && (
-            <button style={{ ...S.btnMini, borderColor: "#f87171", color: "#f87171" }} onClick={nuevoConteo}>
+            <button style={{ ...S.btnMini, borderColor: "#f87171", color: "var(--al-ro, #f87171)" }} onClick={nuevoConteo}>
               {confirmarNuevo ? "¿Seguro? toca otra vez" : "🧹 Nuevo conteo"}
             </button>
           )}
-          <span style={{ fontSize: 12, color: sucio ? "#f59e0b" : "#94a3b8" }}>{sucio ? "Tienes cambios sin guardar" : estado}</span>
+          <span style={{ fontSize: 12, color: sucio ? "#f59e0b" : "var(--al-tx2, #94a3b8)" }}>{sucio ? "Tienes cambios sin guardar" : estado}</span>
         </div>
         {sucio && estado && <div style={S.nota}>{estado}</div>}
       </div>
@@ -1254,8 +1262,8 @@ function Picking({ alm, persistFresco, puedeEditar, quien, irAInventario }) {
                     <tr key={x.codigo} style={S.tr}>
                       <td style={S.td}>{x.codigo}</td>
                       <td style={{ ...S.td, fontSize: 12 }}>{x.descripcion}</td>
-                      <td style={{ ...S.tdR, color: "#94a3b8" }}>{x.vendedores}</td>
-                      <td style={{ ...S.tdR, fontWeight: 800, color: "#22d3ee" }}>{fmtN(x.total)}</td>
+                      <td style={{ ...S.tdR, color: "var(--al-tx2, #94a3b8)" }}>{x.vendedores}</td>
+                      <td style={{ ...S.tdR, fontWeight: 800, color: "var(--al-ci, #22d3ee)" }}>{fmtN(x.total)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1267,8 +1275,8 @@ function Picking({ alm, persistFresco, puedeEditar, quien, irAInventario }) {
                   {porVendedor.map((x) => (
                     <tr key={x.vendedor} style={S.tr}>
                       <td style={S.td}>{x.vendedor}</td>
-                      <td style={{ ...S.tdR, color: "#94a3b8" }}>{x.skus}</td>
-                      <td style={{ ...S.tdR, fontWeight: 800, color: "#22d3ee" }}>{fmtN(x.total)}</td>
+                      <td style={{ ...S.tdR, color: "var(--al-tx2, #94a3b8)" }}>{x.skus}</td>
+                      <td style={{ ...S.tdR, fontWeight: 800, color: "var(--al-ci, #22d3ee)" }}>{fmtN(x.total)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1286,11 +1294,11 @@ function Picking({ alm, persistFresco, puedeEditar, quien, irAInventario }) {
         )}
         <button style={{ ...S.btnSec, borderStyle: "solid" }} onClick={irAInventario}>✍️ Ir a la Cédula de conteo</button>
         {puedeEditar && guardado && (
-          <button style={{ ...S.btnMini, borderColor: "#f87171", color: "#f87171" }} onClick={borrar}>
+          <button style={{ ...S.btnMini, borderColor: "#f87171", color: "var(--al-ro, #f87171)" }} onClick={borrar}>
             {confirmar ? "¿Seguro? toca otra vez" : "🧹 Borrar picking"}
           </button>
         )}
-        <span style={{ fontSize: 12, color: sucio ? "#f59e0b" : "#94a3b8" }}>{sucio ? "Tienes cambios sin guardar" : estado}</span>
+        <span style={{ fontSize: 12, color: sucio ? "#f59e0b" : "var(--al-tx2, #94a3b8)" }}>{sucio ? "Tienes cambios sin guardar" : estado}</span>
       </div>
       {sucio && estado && <div style={S.nota}>{estado}</div>}
     </div>
@@ -1514,40 +1522,55 @@ async function excelCedula({ filas, pwstFilas, picking, base, clo, fecha, capaci
   await guardarWb(wb, archivo);
 }
 
+// Colores del modo claro: cada color de Almacén usa var(--al-…, <color oscuro>), así fuera de .almacen-claro todo queda igual
+const CSS_TEMA_CLARO = `
+.almacen-claro{
+  --al-tx:#0f172a; --al-tx2:#475569; --al-tx3:#334155; --al-bg2:#ffffff; --al-bd:#cbd5e1; --al-bd2:#e2e8f0; --al-card:#ffffff;
+  --al-t-am:#fef3c7; --al-t-ve:#dcfce7; --al-t-ro:#fee2e2; --al-t-mo:#ede9fe;
+  --al-am:#b45309; --al-ci:#0369a1; --al-ve:#15803d; --al-ro:#dc2626; --al-mo:#6d28d9;
+  background:#f1f5f9 !important; color:#0f172a !important; border-radius:16px; color-scheme:light; min-height:85vh;
+}
+.almacen-claro .card,.almacen-claro .cotc-card{background:#fff !important;border-color:#e2e8f0 !important;box-shadow:0 1px 3px #0f172a14 !important;color:#0f172a}
+.almacen-claro .btn-ghost{background:#fff !important;border-color:#cbd5e1 !important;color:#334155 !important}
+.almacen-claro input,.almacen-claro select,.almacen-claro textarea{background:#fff !important;color:#0f172a !important;border-color:#cbd5e1 !important}
+.almacen-claro input::placeholder,.almacen-claro textarea::placeholder{color:#94a3b8 !important}
+.almacen-claro table tr{border-color:#e2e8f0}
+`;
+
 const S = {
-  wrap: { padding: 16, color: "#e2e8f0", maxWidth: 1000, margin: "0 auto", textAlign: "left" },
+  wrap: { padding: 16, color: "var(--al-tx, #e2e8f0)", maxWidth: 1000, margin: "0 auto", textAlign: "left" },
   header: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" },
   titulo: { fontSize: 22, fontWeight: 800 },
-  sub: { fontSize: 13, color: "#94a3b8" },
+  sub: { fontSize: 13, color: "var(--al-tx2, #94a3b8)" },
   tabs: { display: "flex", gap: 8, margin: "16px 0", flexWrap: "wrap" },
-  tab: { padding: "8px 14px", borderRadius: 999, border: "1px solid #334155", background: "transparent", color: "#cbd5e1", cursor: "pointer", fontSize: 14 },
-  tabOn: { padding: "8px 14px", borderRadius: 999, border: "1px solid #f59e0b", background: "#f59e0b22", color: "#f59e0b", cursor: "pointer", fontSize: 14, fontWeight: 700 },
-  card: { padding: 14, borderRadius: 14, border: "1px solid #ffffff1a", background: "#ffffff08", marginBottom: 14, display: "flex", flexDirection: "column", gap: 10, textAlign: "left" },
-  cardTitulo: { fontSize: 15, fontWeight: 800, color: "#f8fafc" },
-  textarea: { width: "100%", minHeight: 110, padding: 12, borderRadius: 12, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontSize: 13, fontFamily: "ui-monospace, Menlo, monospace", boxSizing: "border-box" },
+  tab: { padding: "8px 14px", borderRadius: 999, border: "1px solid var(--al-bd, #334155)", background: "transparent", color: "var(--al-tx3, #cbd5e1)", cursor: "pointer", fontSize: 14 },
+  tabOn: { padding: "8px 14px", borderRadius: 999, border: "1px solid #f59e0b", background: "#f59e0b22", color: "var(--al-am, #f59e0b)", cursor: "pointer", fontSize: 14, fontWeight: 700 },
+  card: { padding: 14, borderRadius: 14, border: "1px solid var(--al-bd2, #ffffff1a)", background: "var(--al-card, #ffffff08)", marginBottom: 14, display: "flex", flexDirection: "column", gap: 10, textAlign: "left" },
+  cardTitulo: { fontSize: 15, fontWeight: 800, color: "var(--al-tx, #f8fafc)" },
+  textarea: { width: "100%", minHeight: 110, padding: 12, borderRadius: 12, border: "1px solid var(--al-bd, #334155)", background: "var(--al-bg2, #0b1220)", color: "var(--al-tx, #e2e8f0)", fontSize: 13, fontFamily: "ui-monospace, Menlo, monospace", boxSizing: "border-box" },
   botones: { display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" },
-  barra: { display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", position: "sticky", bottom: 0, background: "linear-gradient(transparent, #0b1220 35%)", padding: "14px 0 4px" },
+  barra: { display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", position: "sticky", bottom: 0, background: "linear-gradient(transparent, var(--al-bg2, #0b1220) 35%)", padding: "14px 0 4px" },
   btnPrimario: { padding: "10px 18px", borderRadius: 12, border: "none", background: "#22c55e", color: "#04130a", fontWeight: 800, cursor: "pointer" },
-  btnSec: { padding: "10px 14px", borderRadius: 12, border: "1px dashed #22d3ee", background: "transparent", color: "#22d3ee", cursor: "pointer", fontWeight: 700 },
-  btnMini: { padding: "8px 10px", borderRadius: 10, border: "1px solid #22d3ee", background: "transparent", color: "#22d3ee", cursor: "pointer", fontWeight: 700, fontSize: 12, whiteSpace: "nowrap" },
-  btnExcel: { padding: "10px 16px", borderRadius: 12, border: "1px solid #f59e0b", background: "#f59e0b1a", color: "#fbbf24", cursor: "pointer", fontWeight: 800 },
+  btnSec: { padding: "10px 14px", borderRadius: 12, border: "1px dashed #22d3ee", background: "transparent", color: "var(--al-ci, #22d3ee)", cursor: "pointer", fontWeight: 700 },
+  btnMini: { padding: "8px 10px", borderRadius: 10, border: "1px solid #22d3ee", background: "transparent", color: "var(--al-ci, #22d3ee)", cursor: "pointer", fontWeight: 700, fontSize: 12, whiteSpace: "nowrap" },
+  btnExcel: { padding: "10px 16px", borderRadius: 12, border: "1px solid #f59e0b", background: "#f59e0b1a", color: "var(--al-am, #fbbf24)", cursor: "pointer", fontWeight: 800 },
   btnX: { border: "none", background: "transparent", color: "#64748b", cursor: "pointer", fontSize: 14 },
-  nota: { fontSize: 12, color: "#94a3b8", lineHeight: 1.5 },
+  nota: { fontSize: 12, color: "var(--al-tx2, #94a3b8)", lineHeight: 1.5 },
   filtros: { display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" },
   campo: { display: "flex", flexDirection: "column", gap: 4, textAlign: "left" },
-  lbl: { fontSize: 12, color: "#94a3b8" },
-  input: { padding: "9px 10px", borderRadius: 10, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontSize: 14 },
-  inputCelda: { width: 70, padding: "6px 8px", borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#e2e8f0", fontSize: 14, textAlign: "right" },
-  resumen: { display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", fontSize: 13, color: "#cbd5e1" },
+  lbl: { fontSize: 12, color: "var(--al-tx2, #94a3b8)" },
+  input: { padding: "9px 10px", borderRadius: 10, border: "1px solid var(--al-bd, #334155)", background: "var(--al-bg2, #0b1220)", color: "var(--al-tx, #e2e8f0)", fontSize: 14 },
+  inputCelda: { width: 70, padding: "6px 8px", borderRadius: 8, border: "1px solid var(--al-bd, #334155)", background: "var(--al-bg2, #0b1220)", color: "var(--al-tx, #e2e8f0)", fontSize: 14, textAlign: "right" },
+  resumen: { display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", fontSize: 13, color: "var(--al-tx3, #cbd5e1)" },
   tabla: { width: "100%", borderCollapse: "collapse", fontSize: 13 },
-  tr: { borderTop: "1px solid #1e2a42" },
-  th: { padding: "8px 8px", textAlign: "left", color: "#94a3b8", fontWeight: 600, whiteSpace: "nowrap" },
-  thR: { padding: "8px 8px", textAlign: "right", color: "#94a3b8", fontWeight: 600, whiteSpace: "nowrap" },
+  tr: { borderTop: "1px solid var(--al-bd, #1e2a42)" },
+  th: { padding: "8px 8px", textAlign: "left", color: "var(--al-tx2, #94a3b8)", fontWeight: 600, whiteSpace: "nowrap" },
+  thR: { padding: "8px 8px", textAlign: "right", color: "var(--al-tx2, #94a3b8)", fontWeight: 600, whiteSpace: "nowrap" },
   td: { padding: "7px 8px", verticalAlign: "middle", textAlign: "left" },
   tdR: { padding: "7px 8px", verticalAlign: "middle", textAlign: "right" },
   kpis: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginBottom: 14 },
-  kpi: { padding: "12px 14px", borderRadius: 14, border: "1px solid #f59e0b44", background: "radial-gradient(120% 140% at 50% -10%, #f59e0b18, transparent 60%), #0e1626", textAlign: "center" },
-  kpiLbl: { fontSize: 11, color: "#94a3b8", fontWeight: 700, letterSpacing: 0.5 },
-  kpiVal: { fontSize: 24, fontWeight: 800, color: "#fbbf24", marginTop: 4 },
-  kpiUni: { fontSize: 13, color: "#94a3b8", fontWeight: 600 },
+  kpi: { padding: "12px 14px", borderRadius: 14, border: "1px solid #f59e0b44", background: "radial-gradient(120% 140% at 50% -10%, #f59e0b18, transparent 60%), var(--al-bg2, #0e1626)", textAlign: "center" },
+  kpiLbl: { fontSize: 11, color: "var(--al-tx2, #94a3b8)", fontWeight: 700, letterSpacing: 0.5 },
+  kpiVal: { fontSize: 24, fontWeight: 800, color: "var(--al-am, #fbbf24)", marginTop: 4 },
+  kpiUni: { fontSize: 13, color: "var(--al-tx2, #94a3b8)", fontWeight: 600 },
 };
