@@ -28,6 +28,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import RemisionesView from "./RemisionesView";
 import CargaOtcView from "./CargaOtcView";
+import { CSS_TEMA_CLARO, useTemaAlmacen } from "../temaAlmacen";
 
 const hoyISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
 const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/<br\s*\/?>/gi, " ").replace(/\s+/g, " ").trim();
@@ -205,8 +206,7 @@ export default function AlmacenView({ data, persistFresco, puedeEditar = true, q
   // Fecha de los Excel (pestaña "." escondida abajo a la derecha). Si no se mueve, es la del día.
   const [fechaDoc, setFechaDoc] = useState(hoyISO());
   // ☀️ Modo claro (fondo blanco) solo para Almacén; se recuerda en este celular / computadora
-  const [claro, setClaro] = useState(() => { try { return localStorage.getItem("almacen_tema") !== "oscuro"; } catch { return true; } });
-  const cambiarTema = () => setClaro((c) => { const n = !c; try { localStorage.setItem("almacen_tema", n ? "claro" : "oscuro"); } catch { /* sin almacenamiento */ } return n; });
+  const [claro, cambiarTema] = useTemaAlmacen();
 
   return (
     <div className={`contenedor-app${claro ? " almacen-claro" : ""}`} style={S.wrap}>
@@ -234,7 +234,7 @@ export default function AlmacenView({ data, persistFresco, puedeEditar = true, q
         <Inventario alm={alm} persistFresco={persistFresco} puedeEditar={puedeEditar} quien={quien} fechaDoc={fechaDoc}
           irABase={() => setPestana("base")} irAPicking={() => setPestana("picking")} />
       )}
-      {pestana === "carga_otc" && <CargaOtcView data={data} persistFresco={persistFresco} puedeEditar={puedeEditar} quien={quien} />}
+      {pestana === "carga_otc" && <CargaOtcView data={data} persistFresco={persistFresco} puedeEditar={puedeEditar} quien={quien} enAlmacen />}
       {pestana === "remisiones" && (
         <RemisionesView alm={alm} persistFresco={persistFresco} puedeEditar={puedeEditar} quien={quien} fechaDoc={fechaDoc} S={S} />
       )}
@@ -1521,21 +1521,6 @@ async function excelCedula({ filas, pwstFilas, picking, base, clo, fecha, capaci
 
   await guardarWb(wb, archivo);
 }
-
-// Colores del modo claro: cada color de Almacén usa var(--al-…, <color oscuro>), así fuera de .almacen-claro todo queda igual
-const CSS_TEMA_CLARO = `
-.almacen-claro{
-  --al-tx:#0f172a; --al-tx2:#475569; --al-tx3:#334155; --al-bg2:#ffffff; --al-bd:#cbd5e1; --al-bd2:#e2e8f0; --al-card:#ffffff;
-  --al-t-am:#fef3c7; --al-t-ve:#dcfce7; --al-t-ro:#fee2e2; --al-t-mo:#ede9fe;
-  --al-am:#b45309; --al-ci:#0369a1; --al-ve:#15803d; --al-ro:#dc2626; --al-mo:#6d28d9;
-  background:#f1f5f9 !important; color:#0f172a !important; border-radius:16px; color-scheme:light; min-height:85vh;
-}
-.almacen-claro .card,.almacen-claro .cotc-card{background:#fff !important;border-color:#e2e8f0 !important;box-shadow:0 1px 3px #0f172a14 !important;color:#0f172a}
-.almacen-claro .btn-ghost{background:#fff !important;border-color:#cbd5e1 !important;color:#334155 !important}
-.almacen-claro input,.almacen-claro select,.almacen-claro textarea{background:#fff !important;color:#0f172a !important;border-color:#cbd5e1 !important}
-.almacen-claro input::placeholder,.almacen-claro textarea::placeholder{color:#94a3b8 !important}
-.almacen-claro table tr{border-color:#e2e8f0}
-`;
 
 const S = {
   wrap: { padding: 16, color: "var(--al-tx, #e2e8f0)", maxWidth: 1000, margin: "0 auto", textAlign: "left" },
