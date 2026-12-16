@@ -12,6 +12,7 @@ import * as XLSX from "xlsx";
 import { adaptarOtcCargado } from "../otcParser";
 import { useBack } from "../backNav";
 import FirmaPad from "./FirmaPad";
+import { CSS_TEMA_CLARO, useTemaAlmacen } from "../temaAlmacen";
 import { codigos, MACHOTE_ARCHIVO, prepararMachote, descargarMachote, excelCargaFirmada, excelPlantillaBase, subirFirma, leerFirma } from "../cargaOtcExcel";
 
 const RUTAS_C = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
@@ -322,7 +323,7 @@ function ticketCargaTxt({ ruta, fecha, vendedor, items, piezas, monto }) {
   return t;
 }
 
-export default function CargaOtcView({ data, persistFresco, puedeEditar = true, quien = "", rutaFija = null, onRegresar = null, onRefrescar = null, refrescando = false }) {
+function CargaOtcContenido({ data, persistFresco, puedeEditar = true, quien = "", rutaFija = null, onRegresar = null, onRefrescar = null, refrescando = false }) {
   const co = data?.almacen?.cargaOtc || {};
   const base = co.base || BASE_INICIAL;
   const meta = { ...META_INICIAL, ...(co.meta || {}) };
@@ -1475,6 +1476,25 @@ export default function CargaOtcView({ data, persistFresco, puedeEditar = true, 
           <div style={{ fontSize: 11, color: "#64748b", marginTop: 6, textAlign: "center" }}>Última captura: {guardado.quien || "—"} · {new Date(guardado.en).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}</div>
         )}
       </div>
+    </div>
+  );
+}
+
+// Carga OTC sola (pantalla completa de almacén y la del vendedor): con su propio botón de fondo blanco / oscuro.
+// Dentro de Almacén (enAlmacen) el tema lo pone Almacén.
+export default function CargaOtcView({ enAlmacen = false, ...props }) {
+  const [claro, cambiarTema] = useTemaAlmacen();
+  if (enAlmacen) return <CargaOtcContenido {...props} />;
+  return (
+    <div className={claro ? "almacen-claro" : ""} style={{ position: "relative", padding: claro ? "10px 10px 16px" : 0, minHeight: claro ? undefined : 0 }}>
+      <style>{CSS_TEMA_CLARO}</style>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
+        <button onClick={cambiarTema} title={claro ? "Cambiar a fondo oscuro" : "Cambiar a fondo blanco"}
+          style={{ padding: "5px 11px", borderRadius: 999, border: "1px solid var(--al-bd, #334155)", background: "var(--al-bg2, #0b1220)", color: "var(--al-tx, #e2e8f0)", cursor: "pointer", fontSize: 12, fontWeight: 700 }}>
+          {claro ? "🌙 Oscuro" : "☀️ Blanco"}
+        </button>
+      </div>
+      <CargaOtcContenido {...props} />
     </div>
   );
 }

@@ -63,13 +63,26 @@ export async function prepararMachote(file) {
 // ExcelJS no entiende algunos formatos condicionales del machote (p. ej. "valores duplicados") y los escribe
 // vacíos (<conditionalFormatting/> sin regla): Excel marca el archivo como dañado y BORRA la hoja. Se quitan.
 const CF_SOPORTADOS = new Set(["expression", "cellIs", "top10", "aboveAverage", "colorScale", "iconSet", "dataBar", "containsText", "timePeriod"]);
+// Otras cosas que ExcelJS escribe mal y hacen que Excel diga "Hemos encontrado un problema con contenido":
+//  · "el texto contiene" sin el atributo text → se convierte en regla de fórmula (se ve igual)
+//  · validaciones de lista que apuntan a #REF! (rangos borrados) → se quitan
+//  · el nombre oculto _xlnm._FilterDatabase lo escribe sin hoja (global) → se quita; Excel lo vuelve a crear con el filtro
 function limpiarParaExcel(wb) {
   for (const h of wb.worksheets) {
-    if (!Array.isArray(h.conditionalFormattings)) continue;
-    h.conditionalFormattings = h.conditionalFormattings
-      .map((cf) => ({ ...cf, rules: (cf?.rules || []).filter((r) => CF_SOPORTADOS.has(r?.type)) }))
-      .filter((cf) => cf.rules.length);
+    if (Array.isArray(h.conditionalFormattings)) {
+      h.conditionalFormattings = h.conditionalFormattings
+        .map((cf) => ({ ...cf, rules: (cf?.rules || []).filter((r) => CF_SOPORTADOS.has(r?.type))
+          .map((r) => (r.type === "containsText" && !r.text ? { type: "expression", priority: r.priority, formulae: r.formulae, style: r.style } : r))
+          .filter((r) => !(r.formulae || []).some((f) => /#REF!/i.test(String(f)))) }))
+        .filter((cf) => cf.rules.length);
+    }
+    const dv = h.dataValidations?.model;
+    if (dv) for (const [k, v] of Object.entries(dv)) if ((v?.formulae || []).some((f) => /#REF!/i.test(String(f)))) delete dv[k];
   }
+  try {
+    const dn = wb.definedNames;
+    if (dn?.model) dn.model = dn.model.filter((d) => !/^_xlnm\._FilterDatabase$/i.test(d.name) && !(d.ranges || []).some((r) => /#REF!/i.test(r)));
+  } catch { /* sin nombres */ }
 }
 
 // Valor "plano" de una celda (resultado guardado si es fórmula)
