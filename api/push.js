@@ -134,6 +134,26 @@ function enClo(rutas, ahora) {
     .filter(([, x]) => x?.areas?.ingreso_clo_fin?.ts && !x.areas.salida_clo_final?.ts)
     .map(([ruta, x]) => ({ ruta, llegada: x.areas.ingreso_clo_fin.ts, total: ahora - x.areas.ingreso_clo_fin.ts, paso: pasoDe(x.areas) }));
 }
+// ⏰ Control de avisos de retraso (Staff → Avisos): quién del staff los recibe y ajustes del día.
+// Se guarda en mesa_control_config id=3 (columna pedido) como { tipo:'alarmas', apagados:{clave:{hasta,por}}, dia:{fecha,extraMin,apagado,por,en} }
+const hoyMxISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+async function leerAlarmas() {
+  const [c] = await sb('mesa_control_config?id=eq.3&select=pedido').catch(() => []);
+  const p = c?.pedido?.tipo === 'alarmas' ? c.pedido : {};
+  return { tipo: 'alarmas', apagados: p.apagados || {}, dia: p.dia || null };
+}
+async function guardarAlarmas(cfg) {
+  await sb('mesa_control_config?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ id: 3, pedido: cfg, actualizado_en: new Date().toISOString() }]) });
+}
+const clavePersona = (s) => String(s.usuario || s.quien || s.endpoint || '').trim().toLowerCase();
+const personaApagada = (cfg, clave, hoy) => { const a = cfg.apagados?.[clave]; return !!a && (!a.hasta || a.hasta >= hoy); };
+const ajusteHoy = (cfg, hoy) => (cfg?.dia?.fecha === hoy ? cfg.dia : null);
+// Staff que recibe los avisos de retraso HOY (quita a quien está en descanso / apagado)
+async function staffAlarmas(cfg, hoy) {
+  const subs = await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys,usuario,quien');
+  return subs.filter((s) => !personaApagada(cfg, clavePersona(s), hoy));
+}
+
 async function yaEnviado(clave, nivel) {
   const [prev] = await sb(`push_avisos?clave=eq.${encodeURIComponent(clave)}&select=nivel`);
   return !!prev && prev.nivel >= nivel;
@@ -256,17 +276,21 @@ async function marcarLlegada(ruta, quien) {
 }
 
 // 🌅 Mañana: entró al CLO y no ha salido a ruta → aviso a los 45 min y ALARMA INTENSA a la hora (luego cada 15 min)
-async function revisarManana(rutas, hoy, ahora) {
+async function revisarManana(rutas, hoy, ahora, cfg) {
+  const aj = ajusteHoy(cfg, hoy);
+  if (aj?.apagado) return 0; // 🔕 avisos apagados hoy (junta, etc.)
+  const META = META_MIN + (Number(aj?.extraMin) || 0); // ⏳ tiempo extra para salir hoy
   const sinSalir = Object.entries(rutas || {})
     .filter(([, x]) => x?.areas?.ingreso_clo?.ts && !x.areas.salida_ruta?.ts)
     .map(([ruta, x]) => ({ ruta, llegada: x.areas.ingreso_clo.ts, total: ahora - x.areas.ingreso_clo.ts }))
-    .filter((x) => x.total >= META_MIN * 60000);
+    .filter((x) => x.total >= META * 60000);
   if (!sinSalir.length) return 0;
-  const staff = await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys');
+  const staff = await staffAlarmas(cfg, hoy);
   let avisos = 0;
   revisarManana.detalle = [];
   for (const x of sinSalir) {
-    const nivel = x.total < 60 * 60000 ? 1 : 2 + Math.floor((x.total - 60 * 60000) / (15 * 60000));
+    const lim = (META + 15) * 60000; // la alarma "intensa" llega 15 min después de la meta (60 min con la meta normal)
+    const nivel = x.total < lim ? 1 : 2 + Math.floor((x.total - lim) / (15 * 60000));
     const intensa = nivel >= 2;
     const min = Math.floor(x.total / 60000);
     // staff
@@ -274,7 +298,7 @@ async function revisarManana(rutas, hoy, ahora) {
     if (staff.length && !(await yaEnviado(clave, nivel))) {
       await enviar(staff, {
         title: intensa ? `🚨🚨 ${x.ruta} lleva ${min} min y NO ha salido a ruta` : `⏰ ${x.ruta} lleva ${min} min en CLO sin salir a ruta`,
-        body: `Entró al CLO a las ${horaMx(x.llegada)}.${intensa ? ' Ya pasó la hora: revisa qué lo detiene.' : ` Meta: salir antes de ${META_MIN} min.`}`,
+        body: `Entró al CLO a las ${horaMx(x.llegada)}.${intensa ? ' Ya pasó el tiempo: revisa qué lo detiene.' : ` Meta: salir antes de ${META} min.`}`,
         tag: `manana-${x.ruta}`, url: '/', fcm: { tipo: 'aviso', intensa: intensa ? '1' : '0' },
       });
       await marcarEnviado(clave, x.ruta, nivel);
@@ -287,7 +311,7 @@ async function revisarManana(rutas, hoy, ahora) {
     if (subsV.length && !(await yaEnviado(claveV, nivel))) {
       await enviar(subsV, {
         title: intensa ? `🚨 Llevas ${min} min en CLO: ¡sal a ruta ya!` : `⏰ Llevas ${min} min en CLO`,
-        body: intensa ? 'Ya pasó la hora desde que entraste. Tus clientes te esperan.' : `La meta es salir a ruta antes de ${META_MIN} min.`,
+        body: intensa ? 'Ya pasó el tiempo desde que entraste. Tus clientes te esperan.' : `La meta es salir a ruta antes de ${META} min.`,
         tag: 'manana-mio', url: '/', fcm: { tipo: 'aviso', intensa: intensa ? '1' : '0', voz: azar(intensa ? VOZ.manana60 : VOZ.manana45) },
       });
       await marcarEnviado(claveV, x.ruta, nivel);
@@ -328,16 +352,18 @@ async function revisarClo() {
   const recordatorios = await recordarCelularEnClo(hoy, rutas).catch(() => 0);
   if (!rutas) return { avisos: 0, recordatorios, nota: 'sin tablero de hoy' };
   const ahora = Date.now();
+  const cfg = await leerAlarmas().catch(() => ({ apagados: {}, dia: null }));
   revisarManana.detalle = [];
-  const avisosManana = await revisarManana(rutas, hoy, ahora);
+  const avisosManana = await revisarManana(rutas, hoy, ahora, cfg);
   const sinSalir = revisarManana.detalle;
+  if (ajusteHoy(cfg, hoy)?.apagado) return { avisos: 0, avisosManana, sinSalir, nota: 'avisos apagados hoy' };
   const dentro = enClo(rutas, ahora);
   if (!dentro.length) return { avisos: 0, avisosManana, sinSalir };
   const avisosVendedor = await avisarVendedores(dentro, hoy);
   // 🚨 Alarma al STAFF: al pasar la meta y luego cada 30 min mientras siga en CLO
   let avisos = 0;
   const pasados = dentro.filter((x) => x.total > META_MIN * 60000);
-  const subs = pasados.length ? await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys') : [];
+  const subs = pasados.length ? await staffAlarmas(cfg, hoy) : [];
   for (const x of subs.length ? pasados : []) {
     const nivel = 1 + Math.floor((x.total - META_MIN * 60000) / (30 * 60000));
     const clave = `${hoy}|${x.ruta}|${x.llegada}`;
@@ -474,6 +500,36 @@ export default async function handler(req, res) {
         body: JSON.stringify([{ endpoint: s.endpoint, keys: s.keys || {}, usuario: String(u.email || '').replace(/@.*/, ''), quien: String(body.quien || '').slice(0, 60), puesto: String(body.puesto || '').slice(0, 30), ruta: body.ruta ? String(body.ruta).toUpperCase().slice(0, 10) : null, tipo_clo: !body.ruta, actualizado_en: new Date().toISOString() }]),
       });
       return res.json({ ok: true });
+    }
+    // ⏰ Avisos de retraso: quién del staff los recibe y ajustes del día
+    if (accion === 'alarmas_estado' || accion === 'alarmas_persona' || accion === 'alarmas_dia') {
+      const hoy = hoyMxISO();
+      const cfg = await leerAlarmas();
+      const por = String(body.quien || u.email || '').replace(/@.*/, '').slice(0, 40);
+      if (accion === 'alarmas_persona') {
+        const clave = String(body.clave || '').trim().toLowerCase();
+        if (!clave) return res.status(400).json({ error: 'Falta la persona.' });
+        if (body.activo) delete cfg.apagados[clave];
+        else cfg.apagados[clave] = { hasta: /^\d{4}-\d{2}-\d{2}$/.test(body.hasta || '') ? body.hasta : null, por, en: new Date().toISOString() };
+      }
+      if (accion === 'alarmas_dia') {
+        cfg.dia = { fecha: hoy, extraMin: Math.max(0, Math.min(240, Math.round(Number(body.extraMin) || 0))), apagado: !!body.apagado, por, en: new Date().toISOString() };
+      }
+      // limpia descansos vencidos
+      for (const [k, v] of Object.entries(cfg.apagados)) if (v?.hasta && v.hasta < hoy) delete cfg.apagados[k];
+      if (accion !== 'alarmas_estado') await guardarAlarmas(cfg);
+      const subs = await sb('push_suscripciones?tipo_clo=eq.true&select=usuario,quien,puesto,actualizado_en');
+      const personas = {};
+      for (const sub of subs) {
+        const k = clavePersona(sub);
+        const p = personas[k] || (personas[k] = { clave: k, quien: sub.quien || sub.usuario || k, puesto: sub.puesto || '', cels: 0, ultimo: null });
+        p.cels += 1;
+        if (!p.ultimo || sub.actualizado_en > p.ultimo) { p.ultimo = sub.actualizado_en; if (sub.quien) p.quien = sub.quien; if (sub.puesto) p.puesto = sub.puesto; }
+      }
+      const lista = Object.values(personas).map((p) => ({ ...p, activo: !personaApagada(cfg, p.clave, hoy), apagado: cfg.apagados[p.clave] || null }))
+        .sort((a, b) => String(a.quien).localeCompare(String(b.quien)));
+      const aj = ajusteHoy(cfg, hoy);
+      return res.json({ ok: true, hoy, meta: META_MIN, dia: aj, personas: lista });
     }
     if (accion === 'aviso_vendedor') {
       // Se llama al marcar "Ingreso a CLO (fin de ruta)" en Tiempos → el vendedor recibe su aviso al instante

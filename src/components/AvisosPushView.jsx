@@ -189,6 +189,8 @@ export default function AvisosPushView({ quien = "", puesto = "", onRegresar = n
         </div>
       </div>
 
+      <AlarmasRetraso quien={quien} puesto={puesto} />
+
       {/* Estado de push de ESTE dispositivo */}
       {miPush && !miPush.activo && (
         <div className="av-card av-in" style={{ border: "1px solid #F2B13444", background: "#1a1500" }}>
@@ -371,6 +373,90 @@ export default function AvisosPushView({ quien = "", puesto = "", onRegresar = n
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+
+// ⏰ Avisos de retraso (vendedor que no sale del CLO): quién del staff los recibe y ajustes del día
+const hoyMx = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+const fechaBonita = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" }) : "");
+async function apiAlarmas(cuerpo) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const r = await fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json", ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}) }, body: JSON.stringify(cuerpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+  return j;
+}
+function AlarmasRetraso({ quien, puesto }) {
+  const puede = ["gerente", "supervisor", "supervisor2"].includes(String(puesto || "").toLowerCase());
+  const [d, setD] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [abierto, setAbierto] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const accion = async (cuerpo, texto) => {
+    setOcupado(true); setMsg("");
+    try { const j = await apiAlarmas({ ...cuerpo, quien }); setD(j); if (texto) setMsg(texto); }
+    catch (e) { setMsg("❌ " + e.message); } finally { setOcupado(false); }
+  };
+  useEffect(() => { accion({ accion: "alarmas_estado" }); }, []);
+  if (!d) return null;
+  const extra = Number(d.dia?.extraMin) || 0;
+  const apagado = !!d.dia?.apagado;
+  const activos = d.personas.filter((p) => p.activo).length;
+  const btn = (on) => ({ padding: "7px 11px", borderRadius: 10, fontSize: 12.5, fontWeight: 800, cursor: puede ? "pointer" : "default", border: `1.5px solid ${on ? "#a78bfa" : "#1E2A42"}`, background: on ? "#a78bfa22" : "#0f172a", color: on ? "#c4b5fd" : "#cbd5e1", opacity: ocupado ? 0.6 : 1 });
+  return (
+    <div className="av-card av-in" style={{ borderColor: apagado ? "#7f1d1d" : extra ? "#78350f" : "#1E2A42" }}>
+      <button onClick={() => setAbierto(!abierto)} style={{ all: "unset", cursor: "pointer", display: "flex", width: "100%", alignItems: "center", gap: 8 }}>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontWeight: 900, fontSize: 15 }}>⏰ Avisos de retraso</div>
+          <div style={{ fontSize: 12, color: apagado ? "#f87171" : extra ? "#fbbf24" : "#94a3b8", marginTop: 2 }}>
+            {apagado ? "🔕 Apagados hoy" : `Meta de salida hoy: ${d.meta + extra} min${extra ? ` (+${extra})` : ""}`} · {activos} de {d.personas.length} del staff los reciben
+          </div>
+        </div>
+        <span style={{ color: "#94a3b8", fontSize: 18 }}>{abierto ? "▾" : "▸"}</span>
+      </button>
+      {abierto && (
+        <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 12, fontWeight: 800, color: "#94a3b8", marginBottom: 6 }}>HOY ({fechaBonita(d.hoy)})</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {[0, 30, 60, 90, 120].map((m) => (
+              <button key={m} disabled={!puede || ocupado} style={btn(!apagado && extra === m)} onClick={() => accion({ accion: "alarmas_dia", extraMin: m, apagado: false }, m ? `⏳ Hoy tienen ${d.meta + m} min para salir a ruta.` : "Meta normal de hoy.")}>
+                {m ? `+${m} min` : "Normal"}
+              </button>
+            ))}
+            <button disabled={!puede || ocupado} style={{ ...btn(apagado), borderColor: apagado ? "#ef4444" : "#1E2A42", color: apagado ? "#fca5a5" : "#cbd5e1", background: apagado ? "#ef444422" : "#0f172a" }}
+              onClick={() => accion({ accion: "alarmas_dia", extraMin: extra, apagado: !apagado }, apagado ? "🔔 Avisos encendidos otra vez." : "🔕 Hoy no se mandan avisos de retraso (ni al staff ni a los vendedores).")}>
+              {apagado ? "🔔 Encender" : "🔕 Apagar hoy"}
+            </button>
+          </div>
+          <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>El tiempo extra o el apagado aplica solo hoy; mañana regresa normal.{d.dia?.por ? ` Último cambio: ${d.dia.por}.` : ""}</div>
+
+          <div style={{ fontSize: 12, fontWeight: 800, color: "#94a3b8", margin: "14px 0 6px" }}>PERSONAL A CARGO (quién recibe los avisos)</div>
+          {!d.personas.length && <div style={{ fontSize: 12.5, color: "#94a3b8" }}>Nadie del staff tiene activadas las notificaciones en su celular.</div>}
+          {d.personas.map((p) => (
+            <div key={p.clave} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderTop: "1px solid #1E2A42" }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 800, fontSize: 13.5, color: p.activo ? "#E8EDF5" : "#64748b" }}>{p.activo ? "🔔" : "🔕"} {p.quien}</div>
+                <div style={{ fontSize: 11.5, color: "#64748b" }}>
+                  {p.puesto || "staff"} · {p.cels} cel{p.cels === 1 ? "" : "s"}
+                  {!p.activo && p.apagado && <> · {p.apagado.hasta ? `descanso hasta ${fechaBonita(p.apagado.hasta)}` : "apagado"}{p.apagado.por ? ` (${p.apagado.por})` : ""}</>}
+                </div>
+              </div>
+              {puede && (p.activo ? (
+                <>
+                  <button disabled={ocupado} style={btn(false)} onClick={() => accion({ accion: "alarmas_persona", clave: p.clave, activo: false, hasta: hoyMx() }, `🔕 ${p.quien} no recibe avisos hoy (descanso).`)}>Descansa hoy</button>
+                  <button disabled={ocupado} style={btn(false)} onClick={() => accion({ accion: "alarmas_persona", clave: p.clave, activo: false, hasta: null }, `🔕 ${p.quien} ya no recibe avisos de retraso.`)}>Apagar</button>
+                </>
+              ) : (
+                <button disabled={ocupado} style={btn(true)} onClick={() => accion({ accion: "alarmas_persona", clave: p.clave, activo: true }, `🔔 ${p.quien} vuelve a recibir los avisos.`)}>Activar</button>
+              ))}
+            </div>
+          ))}
+          {!puede && <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>Solo gerente y supervisores pueden cambiar esto.</div>}
+        </div>
+      )}
+      {msg && <div style={{ marginTop: 8, fontSize: 12.5, color: msg.startsWith("❌") ? "#f87171" : "#a7f3d0" }}>{msg}</div>}
     </div>
   );
 }
