@@ -3,6 +3,7 @@ import React, { useState, useEffect } from "react";
 import { Upload, Download, CheckCircle2, RefreshCw, Zap, Clock, Trash2, AlertTriangle } from "lucide-react";
 import { RUTAS, NOMBRES, DIAS_SEMANA_VISITAS } from "../constants";
 import { fechaHoyISO } from "../utils";
+import { supabase } from "../supabaseClient";
 
 function sumarDiasISO(fechaISO, dias) {
   const [y, m, d] = fechaISO.split("-").map(Number);
@@ -266,6 +267,8 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
 
               {verPivote && <TablaPivote items={cargaActiva.items} />}
 
+              <HacerCargaPS carga={cargaActiva} etiqueta={etiquetaDe(cargaActiva.dia)} />
+
               {cargaActiva.bloqueado && esGerente && (
                 <button className="btn-ghost" onClick={() => persistCargas(cargaActivoDia, { campos: { bloqueado: false, bloqueadoPor: null, bloqueadoEn: null } })} style={{ marginTop: 8 }}>
                   <RefreshCw size={13} /> Reactivar edición
@@ -336,6 +339,73 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
         </>
       ) : (
         <div className="card" style={{ padding: 16, color: "#9AA7BD" }}>{cargaActiva.items.length} artículos cargados.</div>
+      )}
+    </div>
+  );
+}
+
+// 🤖 Carga en PowerStreet: el robot entra a Módulo CT Client → 2.1 Solicitud de pedido CT (Excel), pega la lista
+// (Codigo_Vendedor · Codigo_Articulo · Cantidad), valida y crea las solicitudes. Fecha = mañana. Rutas en 0 no van.
+const mananaMX = () => { const d = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Mexico_City" })); d.setDate(d.getDate() + 1); return d.toLocaleDateString("en-CA"); };
+const dmy = (iso) => (iso ? iso.split("-").reverse().join("-") : "");
+async function apiCarga(cuerpo) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const opts = { headers: { "Content-Type": "application/json", ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) } };
+  const r = cuerpo ? await fetch("/api/mesa-control", { ...opts, method: "POST", body: JSON.stringify(cuerpo) }) : await fetch("/api/mesa-control?accion=carga_ps_estado", opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+  return j;
+}
+function HacerCargaPS({ carga, etiqueta }) {
+  const [tarea, setTarea] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [verLog, setVerLog] = useState(false);
+  const lineas = [];
+  for (const it of carga?.items || []) for (const ruta of RUTAS) {
+    const q = Number(it.porRuta?.[ruta]?.modificada ?? it.porRuta?.[ruta]?.inicial ?? 0) || 0;
+    if (q > 0) lineas.push([ruta.replace(/^RUTA\s*/i, ""), it.fa, q]);
+  }
+  const rutas = [...new Set(lineas.map((l) => l[0]))];
+  const leer = async () => { try { const j = await apiCarga(); setTarea(j.tarea); } catch { /* sin conexión */ } };
+  const activa = tarea && (tarea.estado === "pedido" || tarea.estado === "corriendo");
+  useEffect(() => { leer(); }, []);
+  useEffect(() => {
+    if (!activa) return;
+    const t = setInterval(() => { if (document.visibilityState === "visible") leer(); }, 8000);
+    return () => clearInterval(t);
+  }, [activa]);
+  async function hacer() {
+    const fecha = mananaMX();
+    if (!lineas.length) { setMsg("La carga no tiene cantidades."); return; }
+    if (!window.confirm(`¿Hacer la carga en PowerStreet?\n\n${etiqueta} · fecha ${dmy(fecha)}\nRutas: ${rutas.join(", ")}\n${lineas.length} renglones\n\nSi ya había solicitudes de esas rutas para esa fecha, PowerStreet las reemplaza.`)) return;
+    setEnviando(true); setMsg("");
+    try { const j = await apiCarga({ accion: "carga_ps_pedir", fecha, lineas, etiqueta }); setMsg(j.nota || "Enviado al robot."); await leer(); }
+    catch (e) { setMsg("❌ " + e.message); } finally { setEnviando(false); }
+  }
+  const est = tarea?.estado;
+  const color = est === "ok" ? "#3DDC97" : est === "error" || est === "atorada" || est === "vencida" ? "#FF6B6B" : "#fbbf24";
+  const texto = { pedido: "⏳ Esperando al robot (te pedirá el captcha por WhatsApp)…", corriendo: `🤖 Haciendo la carga… ${tarea?.paso || ""}`, ok: "✅ Carga creada en PowerStreet", error: `❌ No se pudo: ${tarea?.error || ""}`, atorada: "⚠️ El robot no terminó (más de 20 min). Revisa PowerStreet o vuelve a intentar.", vencida: "⚠️ El robot nunca la tomó. Vuelve a intentar." }[est] || "";
+  return (
+    <div style={{ marginTop: 12, padding: 12, borderRadius: 10, border: "1px solid #1E2A42", background: "#0b1220" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <button className="btn" disabled={enviando || activa} onClick={hacer} style={{ background: "linear-gradient(135deg,#6366f1,#8b5cf6)", opacity: enviando || activa ? 0.6 : 1 }}>
+          🤖 {enviando ? "Enviando…" : activa ? "Robot trabajando…" : "Hacer carga en PowerStreet"}
+        </button>
+        <div style={{ fontSize: 12, color: "#9AA7BD" }}>Fecha {dmy(mananaMX())} · {rutas.length ? rutas.join(", ") : "sin rutas con cantidad"} · {lineas.length} renglones</div>
+      </div>
+      {msg && <div style={{ marginTop: 8, fontSize: 12.5, color: msg.startsWith("❌") ? "#FF6B6B" : "#9AA7BD" }}>{msg}</div>}
+      {tarea && (
+        <div style={{ marginTop: 10, fontSize: 12.5 }}>
+          <div style={{ color, fontWeight: 700 }}>{texto}</div>
+          <div style={{ color: "#5b6478", marginTop: 2 }}>{tarea.etiqueta ? `${tarea.etiqueta} · ` : ""}fecha {dmy(tarea.fecha)} · {(tarea.rutas || []).join(", ")} · {tarea.renglones} renglones · pedida por {tarea.por} {tarea.en ? `· ${new Date(tarea.en).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : ""}</div>
+          {!!tarea.log?.length && (
+            <>
+              <button className="btn-ghost" onClick={() => setVerLog(!verLog)} style={{ marginTop: 6, fontSize: 11.5, padding: "3px 8px" }}>{verLog ? "Ocultar" : "Ver"} log de PowerStreet</button>
+              {verLog && <pre style={{ marginTop: 6, whiteSpace: "pre-wrap", fontSize: 11.5, color: "#cbd5e1", background: "#070b14", padding: 8, borderRadius: 8, maxHeight: 220, overflowY: "auto" }}>{tarea.log.join("\n")}</pre>}
+            </>
+          )}
+        </div>
       )}
     </div>
   );

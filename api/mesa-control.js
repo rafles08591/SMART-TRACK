@@ -15,6 +15,9 @@
 //   POST {accion:'programar', fecha, ruta, nota} / {accion:'quitar', id}
 //   POST {accion:'evaluar', fecha, ruta, guardar_erp, enviar}  → calificar una ruta a mano (con datos ya bajados)
 //   POST {accion:'pedir', fecha}           → pedir al robot que baje los reportes ahora
+//   POST {accion:'carga_ps_pedir', fecha, lineas:[[ruta,articulo,cantidad]], etiqueta} → 🤖 el robot hace la carga en
+//        PowerStreet (Módulo CT Client → 2.1 Solicitud de pedido CT (Excel)) · GET ?accion=carga_ps_estado
+// Robot (x-bot-token): GET ?accion=carga_ps_pendiente · POST {accion:'carga_ps_avance'|'carga_ps_resultado', id, log, ok, error}
 // Robot (x-bot-token): GET ?accion=pendiente · POST {accion:'datos', fecha, visitas:{J201:[[celdas]]}, pedidos:[[celdas]]}
 //
 // Variables en Vercel: ERP_USUARIO / ERP_CONTRASENA (las mismas del km), EVOLUTION_URL / EVOLUTION_APIKEY / EVOLUTION_INSTANCE.
@@ -702,6 +705,14 @@ async function mandarRetro({ ruta, fecha, empleado, cal, cfg, cfgBot }) {
 }
 
 // ───────────────────────────────────────────── Selección de rutas y proceso
+async function leerCargaPs() {
+  const [c] = await sb('mesa_control_config?id=eq.2&select=pedido').catch(() => []);
+  return c?.pedido?.tipo === 'carga_ps' ? c.pedido : null;
+}
+async function guardarCargaPs(t) {
+  await upsert('mesa_control_config', [{ id: 2, pedido: t, actualizado_en: new Date().toISOString() }], 'id');
+}
+
 async function leerConfig() {
   const [c] = await sb('mesa_control_config?id=eq.1&select=*').catch(() => []);
   return { activo: true, rutas_por_dia: 3, guardar_erp: true, enviar_whatsapp: true, destinatarios: [], ...(c || {}) };
@@ -809,6 +820,21 @@ export default async function handler(req) {
       if (!p?.en || p.atendido || Date.now() - new Date(p.en).getTime() > 60 * 60000) return json({ pendiente: false });
       await upsert('mesa_control_config', [{ id: 1, pedido: { ...p, atendido: true } }], 'id');
       return json({ pendiente: true, por: p.por, fecha: p.fecha || null, stock: !!p.stock });
+    }
+    // 🤖 Carga en PowerStreet pedida desde SMART-TRACK → Cargas (se guarda en mesa_control_config id=2)
+    if (robot && accion === 'carga_ps_pendiente') {
+      const t = await leerCargaPs();
+      if (!t || t.estado !== 'pedido' || Date.now() - new Date(t.en).getTime() > 2 * 60 * 60000) return json({ pendiente: false });
+      await guardarCargaPs({ ...t, estado: 'corriendo', inicio: new Date().toISOString(), log: [] });
+      return json({ pendiente: true, tarea: { id: t.id, fecha: t.fecha, lineas: t.lineas, etiqueta: t.etiqueta, por: t.por } });
+    }
+    if (robot && (accion === 'carga_ps_avance' || accion === 'carga_ps_resultado')) {
+      const t = await leerCargaPs();
+      if (!t || t.id !== body.id) return json({ ok: false, error: 'tarea no encontrada' });
+      const log = Array.isArray(body.log) ? body.log.map((x) => String(x).slice(0, 300)).slice(-80) : t.log || [];
+      const fin = accion === 'carga_ps_resultado';
+      await guardarCargaPs({ ...t, log, paso: String(body.paso || t.paso || '').slice(0, 120), ...(fin ? { estado: body.ok ? 'ok' : 'error', error: body.ok ? null : String(body.error || 'Error').slice(0, 500), fin: new Date().toISOString() } : {}) });
+      return json({ ok: true });
     }
     // 📦 Inventario de cada ruta (Toma de Stock de PowerStreet) → Almacén / Carga OTC
     if (robot && accion === 'stock') {
@@ -982,6 +1008,27 @@ export default async function handler(req) {
       if (body.fecha < hoyMX()) return json({ error: 'La fecha ya pasó.' }, 400);
       await upsert('mesa_control_programadas', [{ fecha: body.fecha, ruta, nota: String(body.nota || '').slice(0, 200), creado_por: quien }], 'fecha,ruta');
       return json({ ok: true });
+    }
+    if (accion === 'carga_ps_estado') {
+      const t = await leerCargaPs();
+      if (!t) return json({ tarea: null });
+      const { lineas, ...resto } = t;
+      // si el robot se quedó "corriendo" más de 20 min, se da por caído
+      if (resto.estado === 'corriendo' && Date.now() - new Date(resto.inicio || resto.en).getTime() > 20 * 60000) resto.estado = 'atorada';
+      if (resto.estado === 'pedido' && Date.now() - new Date(resto.en).getTime() > 2 * 60 * 60000) resto.estado = 'vencida';
+      return json({ tarea: { ...resto, renglones: (lineas || []).length } });
+    }
+    if (accion === 'carga_ps_pedir') {
+      const lineas = (Array.isArray(body.lineas) ? body.lineas : [])
+        .map((l) => [String(l?.[0] || '').toUpperCase().replace(/^RUTA\s*/, '').trim(), String(l?.[1] || '').trim(), Math.round(Number(l?.[2]) || 0)])
+        .filter(([r, a, c]) => /^J\d{3}$/.test(r) && a && c > 0);
+      if (!lineas.length) return json({ error: 'La carga no tiene cantidades para mandar.' }, 400);
+      const fecha = esFecha(body.fecha) ? body.fecha : sumarDiasISO(hoyMX(), 1);
+      const prev = await leerCargaPs();
+      if (prev?.estado === 'corriendo' && Date.now() - new Date(prev.inicio || prev.en).getTime() < 20 * 60000) return json({ error: 'El robot está haciendo una carga ahorita; espera a que termine.' }, 409);
+      const t = { id: `c${Date.now()}`, tipo: 'carga_ps', estado: 'pedido', en: new Date().toISOString(), por: quien, fecha, etiqueta: String(body.etiqueta || '').slice(0, 60), lineas, rutas: [...new Set(lineas.map((l) => l[0]))].sort(), log: [] };
+      await guardarCargaPs(t);
+      return json({ ok: true, nota: `El robot la toma en máximo 1 minuto (te pedirá el captcha por WhatsApp). ${lineas.length} renglones · ${t.rutas.join(', ')} · fecha ${fecha}.` });
     }
     if (accion === 'quitar') {
       await sb(`mesa_control_programadas?id=eq.${Number(body.id) || 0}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
