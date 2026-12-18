@@ -51,6 +51,9 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
 
   const esStaffConPermiso = rol === "staff" && (puesto === "gerente" || puesto === "supervisor" || puesto === "almacen");
   const esGerente = rol === "staff" && puesto === "gerente";
+  // ✏️ Gerente y Almacén pueden modificar las cantidades de cualquier ruta, aunque la ruta ya haya enviado su carga
+  // o la carga ya esté bloqueada/descargada (también bloquean y reactivan la edición).
+  const puedeModificar = rol === "staff" && (puesto === "gerente" || puesto === "almacen");
   const yaEnviado = !!cargaActiva?.enviosPorRuta?.[vendedorActual];
   const [rutaVistaStaff, setRutaVistaStaff] = useState(null);
   const [diaParaSubir, setDiaParaSubir] = useState(() => siguienteDiaHabil().dia);
@@ -61,7 +64,7 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
   const [verPivote, setVerPivote] = useState(false);
   const [reactivando, setReactivando] = useState(null);
   // gerente y supervisores pueden regresarle a una ruta su carga para que la corrija y la vuelva a enviar
-  const puedeReactivarRuta = rol === "staff" && (puesto === "gerente" || puesto === "supervisor");
+  const puedeReactivarRuta = rol === "staff" && (puesto === "gerente" || puesto === "supervisor" || puesto === "almacen");
   async function reactivarRuta(nombreRuta) {
     if (!cargaActivoDia) return;
     if (!window.confirm(`¿Reactivar ${nombreRuta}? La ruta podrá modificar su carga y tendrá que volver a enviarla.`)) return;
@@ -127,7 +130,8 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
       const v = borrador[i];
       valores[i] = { fa: it.fa, valor: v === "" ? null : Number(v) };
     });
-    await persistCargas(cargaActivoDia, { ruta: nombreRuta, valores, enviado: true });
+    // porStaff: el cambio de gerente/almacén se guarda aunque la carga ya esté bloqueada
+    await persistCargas(cargaActivoDia, { ruta: nombreRuta, valores, enviado: true, ...(rol === "staff" ? { porStaff: true } : {}) });
     setBorrador({});
   }
 
@@ -177,7 +181,7 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
     
     XLSX.writeFile(wb, `Cargas_${cargaActiva.dia}_${new Date().toISOString().slice(0, 10)}.xlsx`);
     
-    if (bloquear && esGerente && !cargaActiva.bloqueado) {
+    if (bloquear && puedeModificar && !cargaActiva.bloqueado) {
       persistCargas(cargaActivoDia, { campos: { bloqueado: true, bloqueadoPor: vendedorActual || puesto || "Gerente", bloqueadoEn: new Date().toISOString() } });
     }
   }
@@ -259,7 +263,7 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button className="btn-ghost" onClick={() => setVerPivote(!verPivote)}>{verPivote ? "Ocultar" : "Ver"} pivote</button>
                   <button className="btn-ghost" onClick={() => descargarExcel(false)}><Download size={14} /> Descargar</button>
-                  {esGerente && !cargaActiva.bloqueado && (
+                  {puedeModificar && !cargaActiva.bloqueado && (
                     <button className="btn" onClick={() => descargarExcel(true)} style={{ background: "#FF6B6B" }}><Download size={14} /> Descargar y cerrar</button>
                   )}
                 </div>
@@ -269,7 +273,7 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
 
               <HacerCargaPS carga={cargaActiva} etiqueta={etiquetaDe(cargaActiva.dia)} />
 
-              {cargaActiva.bloqueado && esGerente && (
+              {cargaActiva.bloqueado && puedeModificar && (
                 <button className="btn-ghost" onClick={() => persistCargas(cargaActivoDia, { campos: { bloqueado: false, bloqueadoPor: null, bloqueadoEn: null } })} style={{ marginTop: 8 }}>
                   <RefreshCw size={13} /> Reactivar edición
                 </button>
@@ -311,11 +315,18 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
                         </button>
                       </div>
                     )}
-                    <TablaCargaVendedor items={cargaActiva.items} nombreRuta={rutaVistaStaff} bloqueado={cargaActiva.bloqueado || !esGerente} valoresLocales={borrador} onCambiarLocal={cambiarLocal} />
-                    {esGerente && !cargaActiva.bloqueado && (
-                      <button className="btn" style={{ marginTop: 12, width: "100%" }} onClick={() => manejarEnviarConConfirmacion(rutaVistaStaff)} disabled={enviando}>
-                        <CheckCircle2 size={14} /> Guardar
-                      </button>
+                    <TablaCargaVendedor items={cargaActiva.items} nombreRuta={rutaVistaStaff} bloqueado={!puedeModificar} valoresLocales={borrador} onCambiarLocal={cambiarLocal} />
+                    {puedeModificar && (
+                      <>
+                        {(cargaActiva.bloqueado || cargaActiva.enviosPorRuta?.[rutaVistaStaff]) && (
+                          <div style={{ fontSize: 11.5, color: "#fbbf24", marginTop: 8 }}>
+                            ✏️ {cargaActiva.bloqueado ? "La carga ya está bloqueada" : `${rutaVistaStaff} ya envió su carga`}: tu cambio se guarda igual. Si ya se descargó el Excel o se hizo la carga en PowerStreet, vuelve a descargarlo / hacerla.
+                          </div>
+                        )}
+                        <button className="btn" style={{ marginTop: 12, width: "100%" }} onClick={() => manejarEnviarConConfirmacion(rutaVistaStaff)} disabled={enviando || !Object.keys(borrador).length}>
+                          <CheckCircle2 size={14} /> {Object.keys(borrador).length ? `Guardar cambios de ${rutaVistaStaff}` : "Cambia una cantidad para guardar"}
+                        </button>
+                      </>
                     )}
                   </div>
                 )}
