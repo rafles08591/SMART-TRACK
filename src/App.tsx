@@ -227,7 +227,8 @@ function aplicarCambiosSobreFresca(fresca, cambios) {
     if (!actual) return null;
     if ((actual.fechaSubida || null) !== (p.fechaSubida || null)) return null; // es de otra semana
     // un envío de ruta que llega cuando la carga ya está cerrada no se aplica (llegó tarde)
-    if (p.ruta && p.enviado === true && actual.bloqueado) return null;
+    // (gerente/almacén sí pueden corregir una carga bloqueada: su parche trae porStaff)
+    if (p.ruta && p.enviado === true && actual.bloqueado && !p.porStaff) return null;
     let c = { ...actual };
     if (p.ruta && p.valores) {
       c.items = (c.items || []).map((it, i) => {
