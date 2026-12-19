@@ -21,7 +21,7 @@ export default function Catalogo({ productos, carrito, cambiar, soloPromos = fal
           {categorias.map((c) => <button key={c} className={cat === c ? 'chip on' : 'chip'} onClick={() => setCat(c)}>{c}</button>)}
         </div>
       )}
-      {lista.length ? <div className="cuadricula">{lista.map((p) => <Producto key={p.id} p={p} cantidad={carrito[p.id] || 0} cambiar={cambiar} />)}</div>
+      {lista.length ? <div className="cuadricula" key={`${cat}|${buscar}`}>{lista.map((p, i) => <Producto key={p.id} p={p} i={i} cantidad={carrito[p.id] || 0} cambiar={cambiar} />)}</div>
         : <div className="vacio">{soloPromos && !base.length ? 'Por ahora no hay promociones. Te avisamos cuando haya nuevas.' : `No encontramos productos${buscar ? ` con "${buscar}"` : ''}.`}</div>}
     </div>
   );
