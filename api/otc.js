@@ -354,10 +354,23 @@ const telOculto = (t) => (t ? `•••• ${String(t).slice(-4)}` : '');
 //  · clientes_base (base de clientes de JMD que se sube del Excel UX; vive en el 2º Supabase): acepta "Codigo" o "Codigo Pwst"
 //  · clientes_ruta (principal)
 // Regresa { ruta: {codigo_cliente,nombre,ruta,dia}, otc }
+// 🧪 Cuenta de prueba para el revisor de Google Play (OTC_APP_DEMO='99999:246810'): si no existe, se crea sola,
+// inactiva (no le llegan cuponeras ni recordatorios por WhatsApp) y con un teléfono ficticio.
+const TEL_DEMO = '520000099999';
+async function asegurarDemo(v) {
+  if (!APP_DEMO[0] || !v.some((x) => codigoVariantes(APP_DEMO[0]).includes(x))) return null;
+  const fila = { telefono: TEL_DEMO, codigo_cliente: APP_DEMO[0], nombre: 'CUENTA DE PRUEBA (Google Play) - NO SURTIR', ruta: 'J201', dia_visita: 'LUNES', activo: false, actualizado_en: new Date().toISOString() };
+  try { await rest('clientes_otc?on_conflict=telefono', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(fila) }); } catch { /* ya existe */ }
+  let [otc] = await rest(`clientes_otc?telefono=eq.${TEL_DEMO}&select=*&limit=1`);
+  if (!otc) { await rest('clientes_otc', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(fila) }).catch(() => {}); [otc] = await rest(`clientes_otc?telefono=eq.${TEL_DEMO}&select=*&limit=1`); }
+  return otc || null;
+}
+
 async function buscarPorCodigo(codigo) {
   const v = codigoVariantes(codigo);
   if (!v.length) return { error: 'Escribe un código de cliente válido.' };
   let [otc] = await rest(`clientes_otc?codigo_cliente=${enLista(v)}&select=*&limit=1`);
+  if (!otc) otc = await asegurarDemo(v);
   let base = null;
   try {
     [base] = await restApp(`clientes_base?or=(codigo.${enLista(v)},codigo_pwst.${enLista(v)})&select=codigo,codigo_pwst,nombre,ruta,dia&limit=1`);
