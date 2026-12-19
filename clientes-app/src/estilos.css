@@ -9,7 +9,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: radial-gradient(120% 50% at 50% -10%, #142614 0%, var(--bg) 55%) fixed, var(--bg); font-size: 15px; }
+body { margin: 0; background: radial-gradient(120% 50% at 50% -10%, #142614 0%, var(--bg) 55%) no-repeat, var(--bg); font-size: 15px; }
 button { font: inherit; cursor: pointer; color: inherit; }
 input, textarea { font: inherit; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); }
 input:focus, textarea:focus { outline: none; border-color: var(--lima); box-shadow: 0 0 0 3px rgba(184,242,44,.18); }
@@ -43,7 +43,7 @@ small { color: var(--muted); }
 /* Estructura */
 .app { padding-bottom: 170px; }
 .barra { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 10px 16px; padding-top: max(12px, env(safe-area-inset-top));
-  background: rgba(7,10,7,.82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  background: rgba(7,10,7,.96); }
 .marca { all: unset; display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .marca-ico { color: var(--lima); display: flex; filter: drop-shadow(0 0 8px rgba(184,242,44,.55)); }
 .marca-txt { display: flex; flex-direction: column; line-height: 1; }
@@ -59,7 +59,7 @@ small { color: var(--muted); }
 .titulo-pag small { display: block; margin-bottom: 12px; }
 
 .tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; display: flex; margin: 0 10px calc(10px + env(safe-area-inset-bottom)); padding: 6px 4px;
-  background: rgba(17,24,17,.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 24px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+  background: #111811; border: 1px solid var(--line); border-radius: 24px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
 .tabs button { flex: 1; border: 0; background: none; color: var(--muted); font-size: 11px; font-weight: 600; padding: 6px 0 5px; display: flex; flex-direction: column; align-items: center; gap: 3px; border-radius: 16px; }
 .tabs button.on { color: var(--lima); font-weight: 800; }
 .tabs button.on .ico { filter: drop-shadow(0 0 7px rgba(184,242,44,.7)); }
@@ -228,9 +228,9 @@ textarea { margin-top: 4px; }
 
 /* ═══════════════════════ ✨ ANIMACIONES ═══════════════════════ */
 /* Fondo vivo: dos luces verdes que se mueven despacio */
-body::before, body::after { content: ""; position: fixed; z-index: -1; width: 70vw; height: 70vw; border-radius: 50%; filter: blur(70px); opacity: .22; pointer-events: none; }
-body::before { background: #6fbf12; top: -20vw; left: -25vw; animation: orbe1 18s ease-in-out infinite alternate; }
-body::after { background: #1f7a3a; bottom: -25vw; right: -30vw; animation: orbe2 22s ease-in-out infinite alternate; }
+body::before, body::after { content: ""; position: fixed; z-index: -1; width: 90vw; height: 90vw; border-radius: 50%; opacity: .5; pointer-events: none; }
+body::before { background: radial-gradient(circle, rgba(111,191,18,.35), transparent 65%); top: -30vw; left: -35vw; }
+body::after { background: radial-gradient(circle, rgba(31,122,58,.35), transparent 65%); bottom: -35vw; right: -40vw; }
 @keyframes orbe1 { to { transform: translate(30vw, 40vh) scale(1.2); } }
 @keyframes orbe2 { to { transform: translate(-35vw, -45vh) scale(.85); } }
 
@@ -269,11 +269,11 @@ body::after { background: #1f7a3a; bottom: -25vw; right: -30vw; animation: orbe2
 @keyframes textoEntra { from { opacity: 0; transform: translateX(-18px); } }
 .banner-slide.activo .banner-img { animation: imgEntra .7s cubic-bezier(.2,.9,.25,1.2) both; }
 @keyframes imgEntra { from { opacity: 0; transform: translateX(30px) scale(.8) rotate(8deg); } }
-.banner-pct { animation: pctBrillo 1.8s ease-in-out infinite; }
+.banner-pct { animation: pctBrinco 2.4s ease-in-out infinite; }
 @keyframes pctBrillo { 0%, 100% { box-shadow: 0 0 10px rgba(184,242,44,.3); transform: scale(1); } 50% { box-shadow: 0 0 26px rgba(184,242,44,.75); transform: scale(1.07) rotate(-3deg); } }
-.banner-precio b { animation: precioLatido 2.4s ease-in-out infinite; display: inline-block; }
+.banner-precio b { display: inline-block; }
 @keyframes precioLatido { 0%, 100% { text-shadow: 0 0 0 transparent; } 50% { text-shadow: 0 0 18px rgba(184,242,44,.7); } }
-.btn-lima { position: relative; overflow: hidden; animation: botonRespira 2.2s ease-in-out infinite; }
+.btn-lima { position: relative; overflow: hidden; }
 .btn-lima::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.6) 50%, transparent 70%); transform: translateX(-130%); animation: barrido 3s ease-in-out .6s infinite; }
 @keyframes botonRespira { 0%, 100% { box-shadow: 0 6px 18px rgba(184,242,44,.3); } 50% { box-shadow: 0 6px 30px rgba(184,242,44,.7); } }
 .btn-lima svg { animation: flechita 1.2s ease-in-out infinite; }
@@ -281,26 +281,24 @@ body::after { background: #1f7a3a; bottom: -25vw; right: -30vw; animation: orbe2
 
 /* Insignias con destello */
 .insignia { position: relative; overflow: hidden; }
-.insignia::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(184,242,44,.55) 50%, transparent 70%); transform: translateX(-130%); animation: barrido 3.2s ease-in-out infinite; }
-.insignia svg { animation: girar 6s linear infinite; }
+.banner .insignia::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(184,242,44,.55) 50%, transparent 70%); transform: translateX(-130%); animation: barrido 3.2s ease-in-out infinite; }
+
 @keyframes girar { to { transform: rotate(360deg); } }
-.pcard .pct { animation: pctBrinco 2s ease-in-out infinite; }
+
 @keyframes pctBrinco { 0%, 70%, 100% { transform: scale(1) rotate(0); } 80% { transform: scale(1.18) rotate(-8deg); } 90% { transform: scale(1.05) rotate(5deg); } }
 
 /* Tarjetas: borde que respira, foto que flota y reacción al tocar */
 .pcard { transition: transform .18s ease, box-shadow .25s ease, border-color .25s ease; }
 .pcard:active { transform: scale(.97); }
-.pcard.brilla { animation: subeTarjeta .55s cubic-bezier(.2,.9,.25,1.15) both, bordeVivo 3s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 65ms), calc(var(--i, 0) * 200ms); }
 @keyframes bordeVivo { 0%, 100% { box-shadow: 0 0 10px rgba(184,242,44,.10), var(--sombra); } 50% { box-shadow: 0 0 24px rgba(184,242,44,.32), var(--sombra); } }
-.pcard-img img { transition: transform .3s cubic-bezier(.2,.9,.25,1.3); animation: flotar 4.2s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -0.7s); }
+.pcard-img img { transition: transform .3s cubic-bezier(.2,.9,.25,1.3); }
 .pcard:active .pcard-img img { transform: scale(1.12) rotate(-4deg); }
-.pcard.en-carrito { animation: subeTarjeta .55s both, enCarrito .5s cubic-bezier(.2,.9,.25,1.4); }
-@keyframes enCarrito { 40% { transform: scale(1.04); box-shadow: 0 0 34px rgba(184,242,44,.55); } }
+.pcard.en-carrito { animation: enCarrito .5s cubic-bezier(.2,.9,.25,1.4); }
+@keyframes enCarrito { 40% { transform: scale(1.04); } }
 .pcard-precio b { transition: color .2s; }
 
 /* Botón + con onda */
 .mas { position: relative; }
-.mas::before { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--lima); animation: onda 2s ease-out infinite; }
 @keyframes onda { 0% { transform: scale(1); opacity: .8; } 100% { transform: scale(1.7); opacity: 0; } }
 .mas:active { transform: scale(.85) rotate(90deg); transition: transform .12s; }
 .contador { animation: contadorAbre .35s cubic-bezier(.2,.9,.25,1.4) both; }
@@ -314,7 +312,7 @@ body::after { background: #1f7a3a; bottom: -25vw; right: -30vw; animation: orbe2
 @keyframes rebote { 0% { transform: scale(1); } 30% { transform: scale(1.25) rotate(-6deg); } 60% { transform: scale(.92) rotate(4deg); } 100% { transform: scale(1); } }
 
 /* Barra del carrito: aparece con rebote y respira */
-.barra-carrito { animation: barraEntra .5s cubic-bezier(.2,.9,.25,1.3) both, barraRespira 2.6s ease-in-out .5s infinite; }
+.barra-carrito { animation: barraEntra .5s cubic-bezier(.2,.9,.25,1.3) both; }
 @keyframes barraEntra { from { transform: translateY(40px) scale(.9); opacity: 0; } }
 @keyframes barraRespira { 0%, 100% { box-shadow: 0 0 18px rgba(184,242,44,.2), 0 12px 28px rgba(0,0,0,.5); } 50% { box-shadow: 0 0 34px rgba(184,242,44,.45), 0 12px 28px rgba(0,0,0,.5); } }
 .barra-carrito.rebote { animation: rebote .5s cubic-bezier(.2,.9,.25,1.6); }
@@ -332,7 +330,7 @@ body::after { background: #1f7a3a; bottom: -25vw; right: -30vw; animation: orbe2
 @keyframes icoActivo { 40% { transform: translateY(-5px) scale(1.18); } }
 
 /* Juegos: brillo dorado y emoji que baila */
-.juego { position: relative; overflow: hidden; animation: subeTarjeta .6s .2s both, juegoBrillo 2.4s ease-in-out infinite; }
+.juego { position: relative; overflow: hidden; animation: subeTarjeta .6s .2s both; }
 .juego::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(253,230,138,.35) 50%, transparent 70%); transform: translateX(-130%); animation: barrido 3s ease-in-out infinite; }
 @keyframes juegoBrillo { 0%, 100% { box-shadow: 0 0 14px rgba(251,191,36,.15); } 50% { box-shadow: 0 0 30px rgba(251,191,36,.45); } }
 .juego-ico { display: inline-block; animation: bailar 1.4s ease-in-out infinite; }
@@ -358,7 +356,7 @@ body::after { background: #1f7a3a; bottom: -25vw; right: -30vw; animation: orbe2
 .listo-pedido .ok-grande { animation: okSalta .9s cubic-bezier(.2,.9,.25,1.6) both; }
 @keyframes okSalta { 0% { transform: scale(0) rotate(-30deg); } 60% { transform: scale(1.25) rotate(8deg); } 100% { transform: scale(1); } }
 .listo-pedido h2, .listo-pedido p, .listo-pedido .btn { animation: pantallaEntra .5s .35s both; }
-.total b { display: inline-block; animation: precioLatido 2.4s ease-in-out infinite; }
+.total b { display: inline-block; }
 .pedido { animation: subeTarjeta .5s both; }
 .pedido:nth-child(2) { animation-delay: .07s; } .pedido:nth-child(3) { animation-delay: .14s; } .pedido:nth-child(4) { animation-delay: .21s; } .pedido:nth-child(n+5) { animation-delay: .28s; }
 .tarjeta { animation: subeTarjeta .5s both; }
@@ -375,13 +373,11 @@ body::after { background: #1f7a3a; bottom: -25vw; right: -30vw; animation: orbe2
 /* ═══════════ 🪟 EFECTO CRISTAL al deslizar los carruseles ═══════════ */
 .carrusel.cristal { perspective: 900px; padding-top: 10px; padding-bottom: 18px; }
 .carrusel.cristal .pcard {
-  background: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.025) 45%, rgba(184,242,44,.05));
-  backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%);
+  background: linear-gradient(160deg, #1e2a1e, #121a12 45%, #141f10);
   border: 1px solid rgba(255,255,255,.16); border-top-color: rgba(255,255,255,.28);
   rotate: y calc(var(--d, 0) * -22deg); scale: calc(1 - var(--ad, 0) * .1); translate: 0 calc(var(--ad, 0) * 8px);
   opacity: calc(1 - var(--ad, 0) * .35);
-  transition: rotate .12s linear, scale .12s linear, translate .12s linear, opacity .12s linear;
-  overflow: hidden; isolation: isolate;
+  overflow: hidden; will-change: transform;
 }
 .carrusel.cristal .pcard.brilla { border-color: rgba(184,242,44,.5); border-top-color: rgba(220,255,140,.7); }
 /* reflejo de vidrio que corre por la tarjeta al moverla */
@@ -389,12 +385,17 @@ body::after { background: #1f7a3a; bottom: -25vw; right: -30vw; animation: orbe2
   content: ""; position: absolute; inset: -40%; z-index: 3; pointer-events: none;
   background: linear-gradient(115deg, transparent 40%, rgba(255,255,255,.22) 48%, rgba(184,242,44,.18) 52%, transparent 60%);
   translate: calc(var(--d, 0) * 55%) 0; opacity: calc(.35 + var(--ad, 0) * .9);
-  transition: translate .12s linear, opacity .12s linear; mix-blend-mode: screen;
 }
 /* brillo en la orilla de arriba, como canto de vidrio */
 .carrusel.cristal .pcard::before {
   content: ""; position: absolute; left: 12%; right: 12%; top: 0; height: 1px; z-index: 3; pointer-events: none;
   background: linear-gradient(90deg, transparent, rgba(255,255,255,.75), transparent);
 }
-.carrusel.cristal .pcard-img img { translate: calc(var(--d, 0) * -14px) 0; transition: translate .12s linear; }
+.carrusel.cristal .pcard-img img { translate: calc(var(--d, 0) * -14px) 0; }
 @media (prefers-reduced-motion: reduce) { .carrusel.cristal .pcard { rotate: none; scale: none; translate: none; opacity: 1; } }
+
+/* ⚡ Rendimiento: tarjetas fuera de pantalla no se dibujan; celulares sencillos sin efectos 3D */
+.cuadricula .pcard { content-visibility: auto; contain-intrinsic-size: 160px 280px; }
+.ligero .carrusel.cristal .pcard { rotate: none; scale: none; translate: none; opacity: 1; will-change: auto; }
+.ligero .carrusel.cristal .pcard::after, .ligero .banner::after, .ligero .btn-lima::after, .ligero .juego::after { display: none; }
+.ligero .banner-img img, .ligero .marca-ico, .ligero .bc-ico svg, .ligero .c-whats svg, .ligero .juego-ico, .ligero .banner-pct { animation: none; }

@@ -4,17 +4,49 @@ import { useEffect, useState } from 'react';
 // Se borra solo el blanco que toca las orillas (relleno desde los bordes), así el blanco DENTRO del empaque
 // (letras, etiquetas) se respeta. El resultado se guarda en memoria y en el celular para no repetirlo.
 // Si la foto no se puede procesar (o casi no tiene fondo blanco) se muestra tal cual.
-const MAX = 480;
+const MAX = 320;
 const cache = new Map();
-const CLAVE = 'sinfondo:';
+
+// 💾 Las fotos ya procesadas se guardan en el celular (IndexedDB) para no volver a procesarlas al abrir la app
+let dbP = null;
+function db() {
+  if (!dbP) dbP = new Promise((ok) => {
+    try {
+      const r = indexedDB.open('fotos-sin-fondo', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('f');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => ok(null);
+    } catch { ok(null); }
+  });
+  return dbP;
+}
+async function leerGuardada(src) {
+  const d = await db(); if (!d) return null;
+  return new Promise((ok) => { try { const q = d.transaction('f').objectStore('f').get(src); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); } catch { ok(null); } });
+}
+async function guardarFoto(src, valor) {
+  const d = await db(); if (!d) return;
+  try { d.transaction('f', 'readwrite').objectStore('f').put(valor, src); } catch { /* lleno */ }
+}
+// ⏳ Una foto a la vez, dejando respirar al celular entre una y otra (para que la app no se trabe al cargar)
+let cola = Promise.resolve();
+const respiro = () => new Promise((ok) => (window.requestIdleCallback ? requestIdleCallback(() => ok(), { timeout: 300 }) : setTimeout(ok, 30)));
 
 function procesar(src) {
   if (cache.has(src)) return cache.get(src);
-  const p = new Promise((ok) => {
-    try {
-      const guardada = sessionStorage.getItem(CLAVE + src) || localStorage.getItem(CLAVE + src);
-      if (guardada) return ok(guardada === '-' ? src : guardada);
-    } catch { /* sin almacenamiento */ }
+  const p = (async () => {
+    const g = await leerGuardada(src);
+    if (g === '-') return src;
+    if (g instanceof Blob) return URL.createObjectURL(g);
+    const r = (cola = cola.then(respiro).then(() => quitarFondo(src)));
+    return r;
+  })().catch(() => src);
+  cache.set(src, p);
+  return p;
+}
+
+function quitarFondo(src) {
+  return new Promise((ok) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onerror = () => ok(src);
@@ -55,7 +87,7 @@ function procesar(src) {
           if (y < h - 1) pila.push(pos + w);
         }
         // Si casi no había fondo blanco (foto con fondo de color, banner), se deja la original
-        if (borrados < w * h * 0.04) { try { localStorage.setItem(CLAVE + src, '-'); } catch { /* lleno */ } return ok(src); }
+        if (borrados < w * h * 0.04) { guardarFoto(src, '-'); return ok(src); }
         cx.putImageData(datos, 0, 0);
         // Recorta el espacio vacío que quedó alrededor, para que el producto se vea más grande
         let x0 = w, y0 = h, x1 = -1, y1 = -1;
@@ -67,22 +99,19 @@ function procesar(src) {
           salida = document.createElement('canvas'); salida.width = x1 - x0 + 1; salida.height = y1 - y0 + 1;
           salida.getContext('2d').drawImage(cv, x0, y0, salida.width, salida.height, 0, 0, salida.width, salida.height);
         }
-        const url = salida.toDataURL('image/webp', 0.85);
-        try { sessionStorage.setItem(CLAVE + src, url); } catch { /* lleno */ }
-        ok(url);
+        salida.toBlob((blob) => {
+          if (!blob) return ok(src);
+          guardarFoto(src, blob);
+          ok(URL.createObjectURL(blob));
+        }, 'image/webp', 0.85);
       } catch { ok(src); } // la foto no permite leer sus pixeles (CORS): se deja igual
     };
     img.src = src;
   });
-  cache.set(src, p);
-  return p;
 }
 
 export default function ImgSinFondo({ src, alt = '', ...resto }) {
-  const [url, setUrl] = useState(() => {
-    try { const g = sessionStorage.getItem(CLAVE + src); if (g) return g; } catch { /* nada */ }
-    return null;
-  });
+  const [url, setUrl] = useState(null);
   useEffect(() => {
     let vivo = true;
     procesar(src).then((u) => { if (vivo) setUrl(u); });
