@@ -1,5 +1,7 @@
 import { dinero, textoPromo, fechaCorta } from '../precios';
+import ImgSinFondo from '../ImgSinFondo';
 import { IcoMas, IcoMenos, IcoEstrella } from '../iconos';
+import { volarAlCarrito } from '../animar';
 
 // % de descuento de un producto en promoción de precio (si aplica)
 export function pctDescuento(p) {
@@ -12,12 +14,12 @@ const primeraCantidad = (p) => (p.promo?.tipo === 'precio' ? Math.max(1, p.promo
 
 // Botón + / contador (se usa en tarjetas y en el carrito)
 export function Contador({ p, cantidad, cambiar, chico }) {
-  if (!cantidad) return <button className={`mas${chico ? ' chico' : ''}`} aria-label={`Agregar ${p.nombre}`} onClick={() => cambiar(p.id, primeraCantidad(p))}><IcoMas size={chico ? 18 : 20} /></button>;
+  if (!cantidad) return <button className={`mas${chico ? ' chico' : ''}`} aria-label={`Agregar ${p.nombre}`} onClick={(e) => { volarAlCarrito(e.currentTarget, p.imagen); cambiar(p.id, primeraCantidad(p)); }}><IcoMas size={chico ? 18 : 20} /></button>;
   return (
     <div className="contador">
       <button aria-label="Quitar uno" onClick={() => cambiar(p.id, cantidad - 1)}><IcoMenos size={16} /></button>
-      <span>{cantidad}</span>
-      <button aria-label="Agregar uno" onClick={() => cambiar(p.id, cantidad + 1)}><IcoMas size={16} /></button>
+      <span key={cantidad} className="num-pop">{cantidad}</span>
+      <button aria-label="Agregar uno" onClick={(e) => { volarAlCarrito(e.currentTarget, p.imagen); cambiar(p.id, cantidad + 1); }}><IcoMas size={16} /></button>
     </div>
   );
 }
@@ -29,13 +31,13 @@ export function Insignia({ p }) {
 }
 
 // Tarjeta vertical (carruseles de Inicio, cuadrícula de Catálogo y Promociones)
-export default function Producto({ p, cantidad, cambiar }) {
+export default function Producto({ p, cantidad, cambiar, i = 0 }) {
   const pct = pctDescuento(p);
   return (
-    <div className={`pcard${p.promo || p.destacado ? ' brilla' : ''}${cantidad ? ' en-carrito' : ''}`}>
+    <div className={`pcard entra${p.promo || p.destacado ? ' brilla' : ''}${cantidad ? ' en-carrito' : ''}`} style={{ '--i': Math.min(i, 12) }}>
       <Insignia p={p} />
       {pct > 0 && <span className="pct">−{pct}%</span>}
-      <div className="pcard-img">{p.imagen ? <img src={p.imagen} alt="" loading="lazy" /> : <span className="sin-img">🛒</span>}</div>
+      <div className="pcard-img">{p.imagen ? <ImgSinFondo src={p.imagen} /> : <span className="sin-img">🛒</span>}</div>
       <div className="pcard-nombre">{p.nombre}</div>
       {p.presentacion && <div className="pcard-pres">{p.presentacion}</div>}
       {p.promo && p.promo.tipo !== 'precio' && <div className="pcard-promo">{p.promo.texto || textoPromo(p.promo)}</div>}

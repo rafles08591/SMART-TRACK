@@ -13,6 +13,7 @@ import Cuenta from './pantallas/Cuenta';
 import Rascadito from './pantallas/Rascadito';
 import Ruleta from './pantallas/Ruleta';
 import { linea, dinero } from './precios';
+import { rebotar } from './animar';
 import { IcoInicio, IcoCatalogo, IcoPromo, IcoPedidos, IcoCuenta, IcoCarrito, IcoCampana, IcoChevron, IcoFlama } from './iconos';
 
 const TABS = [['inicio', IcoInicio, 'Inicio'], ['catalogo', IcoCatalogo, 'Catálogo'], ['promos', IcoPromo, 'Promociones'], ['pedidos', IcoPedidos, 'Pedidos'], ['cuenta', IcoCuenta, 'Cuenta']];
@@ -123,11 +124,11 @@ export default function App() {
         {TITULOS[tab] && <span className="barra-tit">{TITULOS[tab]}</span>}
         <div className="barra-acc">
           <button aria-label="Avisos" onClick={() => irA('promos')}><IcoCampana />{hayPromos && <i className="punto" />}</button>
-          <button aria-label="Carrito" onClick={() => irA('carrito')}><IcoCarrito />{piezas > 0 && <i className="num">{piezas > 99 ? '99+' : piezas}</i>}</button>
+          <button aria-label="Carrito" data-destino-carrito onClick={() => irA('carrito')}><IcoCarrito />{piezas > 0 && <i className="num">{piezas > 99 ? '99+' : piezas}</i>}</button>
         </div>
       </header>
       {act && <AvisoVersion act={act} />}
-      <main>
+      <main key={tab} className="pantalla">
         {error && <div className="error">{error} <button className="btn-link" onClick={cargar}>Reintentar</button></div>}
         {tab === 'inicio' && <Inicio sesion={sesion} productos={productos} rasca={rasca} carrito={carrito} cambiar={cambiar} irA={irA} abrirJuego={setJuego} />}
         {tab === 'catalogo' && <Catalogo productos={productos} carrito={carrito} cambiar={cambiar} />}
@@ -138,23 +139,43 @@ export default function App() {
         {tab === 'cuenta' && <Cuenta sesion={sesion} salir={salir} alTocarAviso={alTocarAviso} />}
       </main>
       {piezas > 0 && tab !== 'carrito' && tab !== 'cuenta' && (
-        <button className="barra-carrito" onClick={() => irA('carrito')}>
-          <span className="bc-ico"><IcoCarrito size={26} /><i>{enCarrito.length}</i></span>
+        <button className="barra-carrito" data-destino-carrito onClick={() => irA('carrito')}>
+          <span className="bc-ico"><IcoCarrito size={26} /><i key={enCarrito.length} className="num-pop">{enCarrito.length}</i></span>
           <span className="bc-txt"><b>{enCarrito.length} producto{enCarrito.length === 1 ? '' : 's'} en tu carrito</b><small>Ver carrito <IcoChevron size={13} /></small></span>
-          <span className="bc-total">{dinero(totalCarrito)}</span>
+          <span className="bc-total"><NumeroAnimado valor={totalCarrito} /></span>
         </button>
       )}
       {juego === 'rasca' && <Rascadito sesion={sesion} hayRuleta={!!rasca?.ruleta} alCerrar={(cambio) => { setJuego(null); if (cambio) cargar(); }} />}
       {juego === 'ruleta' && <Ruleta sesion={sesion} ruleta={rasca?.ruleta} alCerrar={(cambio) => { setJuego(null); if (cambio) cargar(); }} />}
       <nav className="tabs">
         {TABS.map(([k, Ico, txt]) => (
-          <button key={k} className={tab === k ? 'on' : ''} onClick={() => irA(k)}>
+          <button key={k} className={tab === k ? 'on' : ''} onClick={(e) => { rebotar(e.currentTarget.querySelector('.ico')); irA(k); }}>
             <span className="ico"><Ico size={23} /></span>{txt}
           </button>
         ))}
       </nav>
     </div>
   );
+}
+
+// 💲 Total que "corre" hasta el nuevo valor
+function NumeroAnimado({ valor }) {
+  const [v, setV] = useState(valor);
+  const ant = useRef(valor);
+  const caja = useRef(null);
+  useEffect(() => {
+    const de = ant.current, a = valor;
+    ant.current = valor;
+    if (de === a) return;
+    rebotar(caja.current);
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setV(a); return; }
+    const t0 = performance.now(), dur = 550;
+    let id;
+    const paso = (t) => { const k = Math.min(1, (t - t0) / dur); setV(de + (a - de) * (1 - Math.pow(1 - k, 3))); if (k < 1) id = requestAnimationFrame(paso); };
+    id = requestAnimationFrame(paso);
+    return () => cancelAnimationFrame(id);
+  }, [valor]);
+  return <span ref={caja} className="num-total">{dinero(Math.round(v * 100) / 100)}</span>;
 }
 
 // Barra de aviso de versión nueva (Google Play)

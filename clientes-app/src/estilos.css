@@ -172,6 +172,11 @@ textarea { margin-top: 4px; }
 .est-ok { background: var(--lima-bg); color: var(--lima); }
 .est-off { background: #262b26; color: var(--muted); }
 
+/* Foto sin fondo cargando */
+.img-cargando { display: block; width: 70%; height: 70%; border-radius: 16px; background: linear-gradient(90deg, #162016, #1f2c1f, #162016); background-size: 200% 100%; animation: brilloCarga 1.2s linear infinite; }
+@keyframes brilloCarga { to { background-position: -200% 0; } }
+.linea-img { background: transparent; }
+
 /* Contacto */
 .contacto { background: linear-gradient(135deg, #10241a, #0e160e); border: 1px solid rgba(37,211,102,.45); border-radius: 20px; padding: 14px; margin: 14px 0 10px; display: flex; flex-direction: column; gap: 10px; }
 .contacto-tit { display: flex; flex-direction: column; gap: 2px; }
@@ -220,3 +225,176 @@ textarea { margin-top: 4px; }
   background: #1e3a8a; color: #fff; font-size: 13.5px; font-weight: 600; padding: 9px 12px; padding-top: max(9px, env(safe-area-inset-top)); }
 .version.lista { background: #15803d; }
 .version button { background: #fff; color: #1c1917; border: 0; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; }
+
+/* ═══════════════════════ ✨ ANIMACIONES ═══════════════════════ */
+/* Fondo vivo: dos luces verdes que se mueven despacio */
+body::before, body::after { content: ""; position: fixed; z-index: -1; width: 70vw; height: 70vw; border-radius: 50%; filter: blur(70px); opacity: .22; pointer-events: none; }
+body::before { background: #6fbf12; top: -20vw; left: -25vw; animation: orbe1 18s ease-in-out infinite alternate; }
+body::after { background: #1f7a3a; bottom: -25vw; right: -30vw; animation: orbe2 22s ease-in-out infinite alternate; }
+@keyframes orbe1 { to { transform: translate(30vw, 40vh) scale(1.2); } }
+@keyframes orbe2 { to { transform: translate(-35vw, -45vh) scale(.85); } }
+
+/* Cambio de pantalla */
+.pantalla { animation: pantallaEntra .38s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes pantallaEntra { from { opacity: 0; transform: translateY(14px) scale(.99); } }
+
+/* Entrada escalonada de tarjetas y renglones */
+.entra { animation: subeTarjeta .55s cubic-bezier(.2,.9,.25,1.15) both; animation-delay: calc(var(--i, 0) * 65ms); }
+@keyframes subeTarjeta { from { opacity: 0; transform: translateY(26px) scale(.92); } }
+.seccion h2 { position: relative; }
+.seccion h2::after { content: ""; position: absolute; left: 0; bottom: -5px; height: 3px; width: 34px; border-radius: 3px; background: var(--lima); box-shadow: 0 0 10px var(--lima); animation: raya .8s .2s ease-out both; }
+@keyframes raya { from { width: 0; } }
+.saludo { animation: pantallaEntra .5s ease-out both; }
+.mano { display: inline-block; transform-origin: 70% 80%; animation: saludar 2.2s ease-in-out .4s 2; }
+@keyframes saludar { 0%, 60%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(18deg); } 20%, 40% { transform: rotate(-10deg); } }
+
+/* Logo con flama viva */
+.marca-ico { animation: flama 1.8s ease-in-out infinite; transform-origin: 50% 90%; }
+@keyframes flama { 0%, 100% { transform: scale(1) rotate(-2deg); filter: drop-shadow(0 0 6px rgba(184,242,44,.5)); } 50% { transform: scale(1.12, 1.06) rotate(2deg); filter: drop-shadow(0 0 14px rgba(184,242,44,.95)); } }
+.barra-acc .punto { animation: latido 1.6s ease-in-out infinite; }
+@keyframes latido { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.6); opacity: .55; } }
+
+/* Banner: brillo que barre, producto que flota y contenido que entra */
+.banner::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 35%, rgba(184,242,44,.10) 47%, rgba(255,255,255,.14) 50%, transparent 62%); transform: translateX(-120%); animation: barrido 4.5s ease-in-out 1s infinite; }
+@keyframes barrido { 0% { transform: translateX(-120%); } 45%, 100% { transform: translateX(120%); } }
+.banner { animation: bannerEntra .7s cubic-bezier(.2,.9,.25,1.1) both; }
+@keyframes bannerEntra { from { opacity: 0; transform: scale(.94); } }
+.banner-img img { animation: flotar 3.6s ease-in-out infinite; }
+@keyframes flotar { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-10px) rotate(2deg); } }
+.banner-slide.activo .banner-txt > * { animation: textoEntra .55s cubic-bezier(.2,.9,.25,1.1) both; }
+.banner-slide.activo .banner-txt > *:nth-child(2) { animation-delay: .06s; }
+.banner-slide.activo .banner-txt > *:nth-child(3) { animation-delay: .12s; }
+.banner-slide.activo .banner-txt > *:nth-child(4) { animation-delay: .18s; }
+.banner-slide.activo .banner-txt > *:nth-child(5) { animation-delay: .24s; }
+@keyframes textoEntra { from { opacity: 0; transform: translateX(-18px); } }
+.banner-slide.activo .banner-img { animation: imgEntra .7s cubic-bezier(.2,.9,.25,1.2) both; }
+@keyframes imgEntra { from { opacity: 0; transform: translateX(30px) scale(.8) rotate(8deg); } }
+.banner-pct { animation: pctBrillo 1.8s ease-in-out infinite; }
+@keyframes pctBrillo { 0%, 100% { box-shadow: 0 0 10px rgba(184,242,44,.3); transform: scale(1); } 50% { box-shadow: 0 0 26px rgba(184,242,44,.75); transform: scale(1.07) rotate(-3deg); } }
+.banner-precio b { animation: precioLatido 2.4s ease-in-out infinite; display: inline-block; }
+@keyframes precioLatido { 0%, 100% { text-shadow: 0 0 0 transparent; } 50% { text-shadow: 0 0 18px rgba(184,242,44,.7); } }
+.btn-lima { position: relative; overflow: hidden; animation: botonRespira 2.2s ease-in-out infinite; }
+.btn-lima::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.6) 50%, transparent 70%); transform: translateX(-130%); animation: barrido 3s ease-in-out .6s infinite; }
+@keyframes botonRespira { 0%, 100% { box-shadow: 0 6px 18px rgba(184,242,44,.3); } 50% { box-shadow: 0 6px 30px rgba(184,242,44,.7); } }
+.btn-lima svg { animation: flechita 1.2s ease-in-out infinite; }
+@keyframes flechita { 50% { transform: translateX(4px); } }
+
+/* Insignias con destello */
+.insignia { position: relative; overflow: hidden; }
+.insignia::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(184,242,44,.55) 50%, transparent 70%); transform: translateX(-130%); animation: barrido 3.2s ease-in-out infinite; }
+.insignia svg { animation: girar 6s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+.pcard .pct { animation: pctBrinco 2s ease-in-out infinite; }
+@keyframes pctBrinco { 0%, 70%, 100% { transform: scale(1) rotate(0); } 80% { transform: scale(1.18) rotate(-8deg); } 90% { transform: scale(1.05) rotate(5deg); } }
+
+/* Tarjetas: borde que respira, foto que flota y reacción al tocar */
+.pcard { transition: transform .18s ease, box-shadow .25s ease, border-color .25s ease; }
+.pcard:active { transform: scale(.97); }
+.pcard.brilla { animation: subeTarjeta .55s cubic-bezier(.2,.9,.25,1.15) both, bordeVivo 3s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 65ms), calc(var(--i, 0) * 200ms); }
+@keyframes bordeVivo { 0%, 100% { box-shadow: 0 0 10px rgba(184,242,44,.10), var(--sombra); } 50% { box-shadow: 0 0 24px rgba(184,242,44,.32), var(--sombra); } }
+.pcard-img img { transition: transform .3s cubic-bezier(.2,.9,.25,1.3); animation: flotar 4.2s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -0.7s); }
+.pcard:active .pcard-img img { transform: scale(1.12) rotate(-4deg); }
+.pcard.en-carrito { animation: subeTarjeta .55s both, enCarrito .5s cubic-bezier(.2,.9,.25,1.4); }
+@keyframes enCarrito { 40% { transform: scale(1.04); box-shadow: 0 0 34px rgba(184,242,44,.55); } }
+.pcard-precio b { transition: color .2s; }
+
+/* Botón + con onda */
+.mas { position: relative; }
+.mas::before { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--lima); animation: onda 2s ease-out infinite; }
+@keyframes onda { 0% { transform: scale(1); opacity: .8; } 100% { transform: scale(1.7); opacity: 0; } }
+.mas:active { transform: scale(.85) rotate(90deg); transition: transform .12s; }
+.contador { animation: contadorAbre .35s cubic-bezier(.2,.9,.25,1.4) both; }
+@keyframes contadorAbre { from { transform: scale(.6); opacity: 0; } }
+.num-pop { display: inline-block; animation: numPop .4s cubic-bezier(.2,.9,.25,1.6); }
+@keyframes numPop { from { transform: scale(1.8); color: #fff; } }
+
+/* Miniatura que vuela al carrito */
+.volando { position: fixed; top: 0; left: 0; z-index: 100; width: 44px; height: 44px; border-radius: 50%; pointer-events: none; background: var(--lima) center / 80% no-repeat; box-shadow: 0 0 0 3px var(--lima), 0 0 26px rgba(184,242,44,.9); }
+.rebote { animation: rebote .5s cubic-bezier(.2,.9,.25,1.6); }
+@keyframes rebote { 0% { transform: scale(1); } 30% { transform: scale(1.25) rotate(-6deg); } 60% { transform: scale(.92) rotate(4deg); } 100% { transform: scale(1); } }
+
+/* Barra del carrito: aparece con rebote y respira */
+.barra-carrito { animation: barraEntra .5s cubic-bezier(.2,.9,.25,1.3) both, barraRespira 2.6s ease-in-out .5s infinite; }
+@keyframes barraEntra { from { transform: translateY(40px) scale(.9); opacity: 0; } }
+@keyframes barraRespira { 0%, 100% { box-shadow: 0 0 18px rgba(184,242,44,.2), 0 12px 28px rgba(0,0,0,.5); } 50% { box-shadow: 0 0 34px rgba(184,242,44,.45), 0 12px 28px rgba(0,0,0,.5); } }
+.barra-carrito.rebote { animation: rebote .5s cubic-bezier(.2,.9,.25,1.6); }
+.bc-ico svg { animation: carritoMueve 2.6s ease-in-out infinite; }
+@keyframes carritoMueve { 0%, 80%, 100% { transform: translateX(0); } 85% { transform: translateX(3px) rotate(-6deg); } 92% { transform: translateX(-2px) rotate(4deg); } }
+.num-total { display: inline-block; }
+
+/* Pestañas */
+.tabs { animation: tabsEntran .6s cubic-bezier(.2,.9,.25,1.2) both; }
+@keyframes tabsEntran { from { transform: translateY(100%); opacity: 0; } }
+.tabs button { position: relative; transition: color .2s; }
+.tabs button.on::after { content: ""; position: absolute; bottom: -2px; width: 22px; height: 3px; border-radius: 3px; background: var(--lima); box-shadow: 0 0 10px var(--lima); animation: indicador .35s cubic-bezier(.2,.9,.25,1.5) both; }
+@keyframes indicador { from { width: 0; opacity: 0; } }
+.tabs button.on .ico { animation: icoActivo .45s cubic-bezier(.2,.9,.25,1.6); }
+@keyframes icoActivo { 40% { transform: translateY(-5px) scale(1.18); } }
+
+/* Juegos: brillo dorado y emoji que baila */
+.juego { position: relative; overflow: hidden; animation: subeTarjeta .6s .2s both, juegoBrillo 2.4s ease-in-out infinite; }
+.juego::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(253,230,138,.35) 50%, transparent 70%); transform: translateX(-130%); animation: barrido 3s ease-in-out infinite; }
+@keyframes juegoBrillo { 0%, 100% { box-shadow: 0 0 14px rgba(251,191,36,.15); } 50% { box-shadow: 0 0 30px rgba(251,191,36,.45); } }
+.juego-ico { display: inline-block; animation: bailar 1.4s ease-in-out infinite; }
+@keyframes bailar { 0%, 100% { transform: rotate(-10deg) scale(1); } 50% { transform: rotate(12deg) scale(1.15); } }
+
+/* Chips, buscador y botones */
+.chip { transition: transform .15s, background .2s, color .2s; }
+.chip.on { animation: chipPop .35s cubic-bezier(.2,.9,.25,1.6); }
+@keyframes chipPop { 50% { transform: scale(1.12); } }
+.chip:active, .btn:active, .btn-mini:active, .barra-acc button:active { transform: scale(.93); }
+.buscar { transition: border-color .2s, box-shadow .2s; }
+.buscar:focus-within { box-shadow: 0 0 0 4px rgba(184,242,44,.15), 0 0 20px rgba(184,242,44,.2); }
+.btn { transition: transform .12s; }
+
+/* Contacto */
+.contacto { animation: subeTarjeta .6s .15s both; }
+.c-whats svg { animation: latidoW 2s ease-in-out infinite; }
+@keyframes latidoW { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.25); } 30% { transform: scale(1); } 45% { transform: scale(1.15); } }
+
+/* Pedido enviado: confeti y palomita que salta */
+.confeti-capa { position: fixed; inset: 0; pointer-events: none; z-index: 60; overflow: hidden; }
+.confeti-capa .conf { position: absolute; top: -30px; font-size: 22px; animation: rcae linear forwards; }
+.listo-pedido .ok-grande { animation: okSalta .9s cubic-bezier(.2,.9,.25,1.6) both; }
+@keyframes okSalta { 0% { transform: scale(0) rotate(-30deg); } 60% { transform: scale(1.25) rotate(8deg); } 100% { transform: scale(1); } }
+.listo-pedido h2, .listo-pedido p, .listo-pedido .btn { animation: pantallaEntra .5s .35s both; }
+.total b { display: inline-block; animation: precioLatido 2.4s ease-in-out infinite; }
+.pedido { animation: subeTarjeta .5s both; }
+.pedido:nth-child(2) { animation-delay: .07s; } .pedido:nth-child(3) { animation-delay: .14s; } .pedido:nth-child(4) { animation-delay: .21s; } .pedido:nth-child(n+5) { animation-delay: .28s; }
+.tarjeta { animation: subeTarjeta .5s both; }
+
+/* Carga de fotos */
+.pcard-img img, .banner-img img, .linea-img img { animation-fill-mode: both; }
+
+/* Respeta a quien pidió menos movimiento en su celular */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  body::before, body::after { display: none; }
+}
+
+/* ═══════════ 🪟 EFECTO CRISTAL al deslizar los carruseles ═══════════ */
+.carrusel.cristal { perspective: 900px; padding-top: 10px; padding-bottom: 18px; }
+.carrusel.cristal .pcard {
+  background: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.025) 45%, rgba(184,242,44,.05));
+  backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%);
+  border: 1px solid rgba(255,255,255,.16); border-top-color: rgba(255,255,255,.28);
+  rotate: y calc(var(--d, 0) * -22deg); scale: calc(1 - var(--ad, 0) * .1); translate: 0 calc(var(--ad, 0) * 8px);
+  opacity: calc(1 - var(--ad, 0) * .35);
+  transition: rotate .12s linear, scale .12s linear, translate .12s linear, opacity .12s linear;
+  overflow: hidden; isolation: isolate;
+}
+.carrusel.cristal .pcard.brilla { border-color: rgba(184,242,44,.5); border-top-color: rgba(220,255,140,.7); }
+/* reflejo de vidrio que corre por la tarjeta al moverla */
+.carrusel.cristal .pcard::after {
+  content: ""; position: absolute; inset: -40%; z-index: 3; pointer-events: none;
+  background: linear-gradient(115deg, transparent 40%, rgba(255,255,255,.22) 48%, rgba(184,242,44,.18) 52%, transparent 60%);
+  translate: calc(var(--d, 0) * 55%) 0; opacity: calc(.35 + var(--ad, 0) * .9);
+  transition: translate .12s linear, opacity .12s linear; mix-blend-mode: screen;
+}
+/* brillo en la orilla de arriba, como canto de vidrio */
+.carrusel.cristal .pcard::before {
+  content: ""; position: absolute; left: 12%; right: 12%; top: 0; height: 1px; z-index: 3; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.75), transparent);
+}
+.carrusel.cristal .pcard-img img { translate: calc(var(--d, 0) * -14px) 0; transition: translate .12s linear; }
+@media (prefers-reduced-motion: reduce) { .carrusel.cristal .pcard { rotate: none; scale: none; translate: none; opacity: 1; } }

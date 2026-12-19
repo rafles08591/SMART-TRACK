@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import ImgSinFondo from '../ImgSinFondo';
 import Producto, { pctDescuento, precioActual, Contador } from './Producto';
 import { dinero, textoPromo, fechaCorta } from '../precios';
 import { IcoEstrella, IcoFlecha, IcoChevron } from '../iconos';
 import Contacto from './Contacto';
+import { volarAlCarrito } from '../animar';
 
 // 🖼️ Banner grande con las promociones (se desliza solo cada 5 s)
 function Banner({ promos, carrito, cambiar, irA }) {
@@ -22,7 +24,7 @@ function Banner({ promos, carrito, cambiar, irA }) {
         {promos.map((p) => {
           const pct = pctDescuento(p);
           return (
-            <div className="banner-slide" key={p.id}>
+            <div className={`banner-slide${promos[i]?.id === p.id ? ' activo' : ''}`} key={p.id}>
               <div className="banner-txt">
                 <span className="insignia"><IcoEstrella /> PROMOCIÓN DESTACADA</span>
                 <h3>{p.nombre}</h3>
@@ -34,12 +36,12 @@ function Banner({ promos, carrito, cambiar, irA }) {
                 </div>
                 {carrito[p.id]
                   ? <Contador p={p} cantidad={carrito[p.id]} cambiar={cambiar} />
-                  : <button className="btn-lima" onClick={() => cambiar(p.id, p.promo.tipo === 'precio' ? Math.max(1, p.promo.min || 1) : 1)}>LO QUIERO <IcoFlecha size={18} /></button>}
+                  : <button className="btn-lima" onClick={(e) => { volarAlCarrito(e.currentTarget, p.imagen); cambiar(p.id, p.promo.tipo === 'precio' ? Math.max(1, p.promo.min || 1) : 1); }}>LO QUIERO <IcoFlecha size={18} /></button>}
               </div>
               <div className="banner-img">
                 {pct > 0 && <span className="banner-pct"><IcoEstrella /> {pct}%<small>DTO</small></span>}
                 {p.promo.tipo === 'regalo' && <span className="banner-pct">{p.promo.lleva}x{p.promo.paga}<small>REGALO</small></span>}
-                {p.imagen ? <img src={p.imagen} alt="" /> : <span className="sin-img">🔥</span>}
+                {p.imagen ? <ImgSinFondo src={p.imagen} /> : <span className="sin-img">🔥</span>}
               </div>
             </div>
           );
@@ -50,12 +52,41 @@ function Banner({ promos, carrito, cambiar, irA }) {
   );
 }
 
+// 🪟 Efecto cristal al deslizar: cada tarjeta gira, se hace chica y le corre un reflejo según qué tan lejos
+// está del centro del carrusel (como si fueran placas de vidrio).
+function useCristal(n) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    let pendiente = 0;
+    const pintar = () => {
+      pendiente = 0;
+      const caja = el.getBoundingClientRect();
+      const centro = caja.left + caja.width / 2;
+      for (const c of el.children) {
+        const r = c.getBoundingClientRect();
+        const d = Math.max(-1, Math.min(1, (r.left + r.width / 2 - centro) / (caja.width * 0.6)));
+        c.style.setProperty('--d', d.toFixed(3));
+        c.style.setProperty('--ad', Math.abs(d).toFixed(3));
+      }
+    };
+    const alMover = () => { if (!pendiente) pendiente = requestAnimationFrame(pintar); };
+    pintar();
+    el.addEventListener('scroll', alMover, { passive: true });
+    window.addEventListener('resize', alMover);
+    return () => { el.removeEventListener('scroll', alMover); window.removeEventListener('resize', alMover); cancelAnimationFrame(pendiente); };
+  }, [n]);
+  return ref;
+}
+
 function Fila({ titulo, lista, carrito, cambiar, verTodas }) {
+  const ref = useCristal(lista.length);
   if (!lista.length) return null;
   return (
     <section>
       <div className="seccion"><h2>{titulo}</h2>{verTodas && <button onClick={verTodas}>Ver todas <IcoChevron size={16} /></button>}</div>
-      <div className="carrusel">{lista.map((p) => <Producto key={p.id} p={p} cantidad={carrito[p.id] || 0} cambiar={cambiar} />)}</div>
+      <div className="carrusel cristal" ref={ref}>{lista.map((p, i) => <Producto key={p.id} p={p} i={i} cantidad={carrito[p.id] || 0} cambiar={cambiar} />)}</div>
     </section>
   );
 }
@@ -71,7 +102,7 @@ export default function Inicio({ sesion, productos, rasca, carrito, cambiar, irA
   return (
     <div className="pagina">
       <div className="saludo">
-        <div>Hola{nombre ? `, ${nombre}` : ''} 👋</div>
+        <div>Hola{nombre ? `, ${nombre}` : ''} <span className="mano">👋</span></div>
         {sesion.cliente?.dia_visita && <small>Tu vendedor te visita el <b>{sesion.cliente.dia_visita.toLowerCase()}</b> · ahí se entrega tu pedido</small>}
       </div>
 

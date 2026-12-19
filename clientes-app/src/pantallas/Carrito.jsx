@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import ImgSinFondo from '../ImgSinFondo';
 import { post } from '../api';
 import { dinero, linea } from '../precios';
 import { Contador } from './Producto';
+import { Confeti } from './Rascadito';
 
 export default function Carrito({ sesion, productos, carrito, cambiar, vaciar, modificando, cancelarModificar, alTerminar }) {
   const [nota, setNota] = useState('');
@@ -29,7 +31,8 @@ export default function Carrito({ sesion, productos, carrito, cambiar, vaciar, m
   }
 
   if (listo) return (
-    <div className="pagina centrado">
+    <div className="pagina centrado listo-pedido">
+      <div className="confeti-capa"><Confeti /></div>
       <div className="ok-grande">✅</div>
       <h2>{listo.modificado ? `Pedido #${listo.folio} actualizado` : `¡Pedido #${listo.folio} recibido!`}</h2>
       <p>Total {dinero(listo.total)}{listo.ahorro > 0 ? ` · ahorraste ${dinero(listo.ahorro)}` : ''}{listo.regalos ? ` · ${listo.regalos} pzas de regalo 🎁` : ''}</p>
@@ -47,9 +50,9 @@ export default function Carrito({ sesion, productos, carrito, cambiar, vaciar, m
       {quitados > 0 && <div className="nota">Algunos productos de tu carrito ya no están disponibles y se quitaron.</div>}
       {!lineas.length ? <div className="vacio">Tu carrito está vacío.<br />Agrega productos desde el catálogo.</div> : (
         <>
-          {lineas.map((l) => (
-            <div key={l.p.id} className="linea">
-              <div className="linea-img">{l.p.imagen ? <img src={l.p.imagen} alt="" loading="lazy" /> : <span>🛒</span>}</div>
+          {lineas.map((l, i) => (
+            <div key={l.p.id} className="linea entra" style={{ '--i': Math.min(i, 12) }}>
+              <div className="linea-img">{l.p.imagen ? <ImgSinFondo src={l.p.imagen} /> : <span>🛒</span>}</div>
               <div className="linea-info">
                 <div className="linea-nombre">{l.p.nombre}</div>
                 <small>{dinero(l.precio)} c/u{l.promo ? ' · promo' : ''}{l.regalo ? ` · +${l.regalo} de regalo 🎁` : ''}</small>
