@@ -3,6 +3,7 @@ import { post, URL_PRIVACIDAD } from '../api';
 import { App as CapApp } from '@capacitor/app';
 import { activarAvisos, estadoAvisos } from '../push';
 import { revisarActualizacion } from '../actualizar';
+import Contacto from './Contacto';
 
 export default function Cuenta({ sesion, salir, alTocarAviso }) {
   const [avisos, setAvisos] = useState('...');
@@ -26,6 +27,7 @@ export default function Cuenta({ sesion, salir, alTocarAviso }) {
         <div className="prod-nombre">{c.nombre}</div>
         <small>Cliente #{c.codigo} · Ruta {c.ruta}{c.dia_visita ? ` · visita ${c.dia_visita.toLowerCase()}` : ''}</small>
       </div>
+      <Contacto cliente={c} />
       <div className="tarjeta">
         <div className="prod-nombre">🔔 Notificaciones</div>
         <small>{avisos === 'activo' ? 'Activadas: te avisamos de promociones y de tus pedidos.' : avisos === 'web' ? 'Solo en la app de Android.' : 'Desactivadas.'}</small>

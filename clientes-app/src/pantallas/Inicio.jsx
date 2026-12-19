@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Producto, { pctDescuento, precioActual, Contador } from './Producto';
 import { dinero, textoPromo, fechaCorta } from '../precios';
 import { IcoEstrella, IcoFlecha, IcoChevron } from '../iconos';
+import Contacto from './Contacto';
 
 // 🖼️ Banner grande con las promociones (se desliza solo cada 5 s)
 function Banner({ promos, carrito, cambiar, irA }) {
@@ -96,6 +97,7 @@ export default function Inicio({ sesion, productos, rasca, carrito, cambiar, irA
       <Fila titulo="Los más vendidos" lista={destacados} carrito={carrito} cambiar={cambiar} verTodas={() => irA('catalogo')} />
       <Fila titulo="Te puede interesar" lista={masProductos} carrito={carrito} cambiar={cambiar} verTodas={() => irA('catalogo')} />
       <button className="btn secundario" onClick={() => irA('catalogo')}>Ver todo el catálogo</button>
+      <Contacto cliente={sesion.cliente} compacto />
     </div>
   );
 }

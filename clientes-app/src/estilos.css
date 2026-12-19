@@ -172,6 +172,15 @@ textarea { margin-top: 4px; }
 .est-ok { background: var(--lima-bg); color: var(--lima); }
 .est-off { background: #262b26; color: var(--muted); }
 
+/* Contacto */
+.contacto { background: linear-gradient(135deg, #10241a, #0e160e); border: 1px solid rgba(37,211,102,.45); border-radius: 20px; padding: 14px; margin: 14px 0 10px; display: flex; flex-direction: column; gap: 10px; }
+.contacto-tit { display: flex; flex-direction: column; gap: 2px; }
+.contacto-tit b { font-size: 15px; }
+.contacto-btns { display: flex; gap: 8px; }
+.contacto-btns a { flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 12px 8px; border-radius: 14px; font-weight: 800; font-size: 14px; text-decoration: none; }
+.c-whats { background: #25d366; color: #062b14; box-shadow: 0 6px 18px rgba(37,211,102,.25); }
+.c-tel { background: var(--card2); color: var(--ink); border: 1px solid var(--line); }
+
 /* Cuenta */
 .tarjeta { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px; margin-bottom: 10px; }
 .tarjeta small { display: block; margin-top: 4px; }
