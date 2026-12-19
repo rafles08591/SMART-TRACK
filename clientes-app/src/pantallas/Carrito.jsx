@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { post } from '../api';
 import { dinero, linea } from '../precios';
+import { Contador } from './Producto';
 
 export default function Carrito({ sesion, productos, carrito, cambiar, vaciar, modificando, cancelarModificar, alTerminar }) {
   const [nota, setNota] = useState('');
@@ -48,16 +49,13 @@ export default function Carrito({ sesion, productos, carrito, cambiar, vaciar, m
         <>
           {lineas.map((l) => (
             <div key={l.p.id} className="linea">
+              <div className="linea-img">{l.p.imagen ? <img src={l.p.imagen} alt="" loading="lazy" /> : <span>🛒</span>}</div>
               <div className="linea-info">
-                <div className="prod-nombre">{l.p.nombre}</div>
+                <div className="linea-nombre">{l.p.nombre}</div>
                 <small>{dinero(l.precio)} c/u{l.promo ? ' · promo' : ''}{l.regalo ? ` · +${l.regalo} de regalo 🎁` : ''}</small>
+                <div className="linea-imp">{dinero(l.importe)}</div>
               </div>
-              <div className="prod-cant">
-                <button aria-label="Quitar uno" onClick={() => cambiar(l.p.id, l.cant - 1)}>−</button>
-                <span>{l.cant}</span>
-                <button aria-label="Agregar uno" onClick={() => cambiar(l.p.id, l.cant + 1)}>+</button>
-              </div>
-              <div className="linea-imp">{dinero(l.importe)}</div>
+              <Contador p={l.p} cantidad={l.cant} cambiar={cambiar} />
             </div>
           ))}
           <div className="total"><span>Total estimado</span><b>{dinero(total)}</b></div>

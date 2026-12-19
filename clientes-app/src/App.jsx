@@ -12,8 +12,11 @@ import Pedidos from './pantallas/Pedidos';
 import Cuenta from './pantallas/Cuenta';
 import Rascadito from './pantallas/Rascadito';
 import Ruleta from './pantallas/Ruleta';
+import { linea, dinero } from './precios';
+import { IcoInicio, IcoCatalogo, IcoPromo, IcoPedidos, IcoCuenta, IcoCarrito, IcoCampana, IcoChevron, IcoFlama } from './iconos';
 
-const TABS = [['inicio', '🏠', 'Inicio'], ['catalogo', '🛒', 'Catálogo'], ['carrito', '🧺', 'Carrito'], ['pedidos', '📦', 'Pedidos'], ['cuenta', '👤', 'Cuenta']];
+const TABS = [['inicio', IcoInicio, 'Inicio'], ['catalogo', IcoCatalogo, 'Catálogo'], ['promos', IcoPromo, 'Promociones'], ['pedidos', IcoPedidos, 'Pedidos'], ['cuenta', IcoCuenta, 'Cuenta']];
+const TITULOS = { carrito: 'Tu carrito' };
 
 export default function App() {
   const [sesion, setSesion] = useState(undefined); // undefined = cargando, null = sin sesión
@@ -106,26 +109,47 @@ export default function App() {
   if (!sesion) return <>{act && <AvisoVersion act={act} />}<Login alEntrar={entrar} /></>;
 
   const piezas = Object.values(carrito).reduce((a, b) => a + b, 0);
+  const porId = new Map(productos.map((p) => [p.id, p]));
+  const enCarrito = Object.entries(carrito).filter(([id, c]) => porId.has(Number(id)) && c > 0);
+  const totalCarrito = enCarrito.reduce((s, [id, c]) => s + linea(porId.get(Number(id)), c).importe, 0);
+  const hayPromos = productos.some((p) => p.promo);
   return (
     <div className="app">
-      <header className="barra"><img src="./logo-marjus.png" alt="J&Marjus" /><span>{TABS.find((t) => t[0] === tab)?.[2]}</span></header>
+      <header className="barra">
+        <button className="marca" onClick={() => irA('inicio')} aria-label="Inicio">
+          <span className="marca-ico"><IcoFlama /></span>
+          <span className="marca-txt"><b>MARJUS</b><small>PEDIDOS</small></span>
+        </button>
+        {TITULOS[tab] && <span className="barra-tit">{TITULOS[tab]}</span>}
+        <div className="barra-acc">
+          <button aria-label="Avisos" onClick={() => irA('promos')}><IcoCampana />{hayPromos && <i className="punto" />}</button>
+          <button aria-label="Carrito" onClick={() => irA('carrito')}><IcoCarrito />{piezas > 0 && <i className="num">{piezas > 99 ? '99+' : piezas}</i>}</button>
+        </div>
+      </header>
       {act && <AvisoVersion act={act} />}
       <main>
         {error && <div className="error">{error} <button className="btn-link" onClick={cargar}>Reintentar</button></div>}
         {tab === 'inicio' && <Inicio sesion={sesion} productos={productos} rasca={rasca} carrito={carrito} cambiar={cambiar} irA={irA} abrirJuego={setJuego} />}
         {tab === 'catalogo' && <Catalogo productos={productos} carrito={carrito} cambiar={cambiar} />}
+        {tab === 'promos' && <Catalogo productos={productos} carrito={carrito} cambiar={cambiar} soloPromos />}
         {tab === 'carrito' && <Carrito sesion={sesion} productos={productos} carrito={carrito} cambiar={cambiar} vaciar={() => { setCarrito({}); setModificando(null); }}
           modificando={modificando} cancelarModificar={() => { setModificando(null); setCarrito({}); }} alTerminar={(t) => { cargar(); irA('inicio' === t ? 'inicio' : t); if (t === 'inicio') abrirRuletaTrasPedido(); }} />}
         {tab === 'pedidos' && <Pedidos sesion={sesion} cargarEnCarrito={cargarEnCarrito} alExpirar={salir} />}
         {tab === 'cuenta' && <Cuenta sesion={sesion} salir={salir} alTocarAviso={alTocarAviso} />}
       </main>
-      {piezas > 0 && (tab === 'inicio' || tab === 'catalogo') && <button className="flotante" onClick={() => irA('carrito')}>🧺 Ver carrito · {piezas} pzas</button>}
+      {piezas > 0 && tab !== 'carrito' && tab !== 'cuenta' && (
+        <button className="barra-carrito" onClick={() => irA('carrito')}>
+          <span className="bc-ico"><IcoCarrito size={26} /><i>{enCarrito.length}</i></span>
+          <span className="bc-txt"><b>{enCarrito.length} producto{enCarrito.length === 1 ? '' : 's'} en tu carrito</b><small>Ver carrito <IcoChevron size={13} /></small></span>
+          <span className="bc-total">{dinero(totalCarrito)}</span>
+        </button>
+      )}
       {juego === 'rasca' && <Rascadito sesion={sesion} hayRuleta={!!rasca?.ruleta} alCerrar={(cambio) => { setJuego(null); if (cambio) cargar(); }} />}
       {juego === 'ruleta' && <Ruleta sesion={sesion} ruleta={rasca?.ruleta} alCerrar={(cambio) => { setJuego(null); if (cambio) cargar(); }} />}
       <nav className="tabs">
-        {TABS.map(([k, ico, txt]) => (
+        {TABS.map(([k, Ico, txt]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => irA(k)}>
-            <span className="ico">{ico}{k === 'carrito' && piezas > 0 && <i>{piezas}</i>}</span>{txt}
+            <span className="ico"><Ico size={23} /></span>{txt}
           </button>
         ))}
       </nav>

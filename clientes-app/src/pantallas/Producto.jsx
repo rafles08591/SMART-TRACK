@@ -1,26 +1,51 @@
 import { dinero, textoPromo, fechaCorta } from '../precios';
+import { IcoMas, IcoMenos, IcoEstrella } from '../iconos';
 
-// Tarjeta de producto con botones − / + (la usan Inicio y Catálogo)
-export default function Producto({ p, cantidad, cambiar }) {
+// % de descuento de un producto en promoción de precio (si aplica)
+export function pctDescuento(p) {
+  if (p.promo?.pct) return Math.round(p.promo.pct);
+  if (p.promo?.tipo === 'precio' && p.precio > 0 && p.promo.precio < p.precio) return Math.round((1 - p.promo.precio / p.precio) * 100);
+  return 0;
+}
+export const precioActual = (p) => (p.promo?.tipo === 'precio' ? p.promo.precio : p.precio);
+const primeraCantidad = (p) => (p.promo?.tipo === 'precio' ? Math.max(1, p.promo.min || 1) : 1);
+
+// Botón + / contador (se usa en tarjetas y en el carrito)
+export function Contador({ p, cantidad, cambiar, chico }) {
+  if (!cantidad) return <button className={`mas${chico ? ' chico' : ''}`} aria-label={`Agregar ${p.nombre}`} onClick={() => cambiar(p.id, primeraCantidad(p))}><IcoMas size={chico ? 18 : 20} /></button>;
   return (
-    <div className={`prod${p.promo ? ' con-promo' : ''}`}>
-      <div className="prod-img">{p.imagen ? <img src={p.imagen} alt="" loading="lazy" /> : <span>🛒</span>}</div>
-      <div className="prod-info">
-        <div className="prod-nombre">{p.nombre}</div>
-        {p.presentacion && <div className="prod-pres">{p.presentacion}</div>}
-        <div className="prod-precio">
-          {p.promo?.tipo === 'precio' ? <><s>{dinero(p.precio)}</s> <b>{dinero(p.promo.precio)}</b></> : <b>{dinero(p.precio)}</b>}
+    <div className="contador">
+      <button aria-label="Quitar uno" onClick={() => cambiar(p.id, cantidad - 1)}><IcoMenos size={16} /></button>
+      <span>{cantidad}</span>
+      <button aria-label="Agregar uno" onClick={() => cambiar(p.id, cantidad + 1)}><IcoMas size={16} /></button>
+    </div>
+  );
+}
+
+export function Insignia({ p }) {
+  if (p.promo) return <span className="insignia"><IcoEstrella /> {p.promo.tipo === 'regalo' ? `${p.promo.lleva}x${p.promo.paga}` : 'OFERTA'}</span>;
+  if (p.destacado) return <span className="insignia"><IcoEstrella /> MÁS VENDIDO</span>;
+  return null;
+}
+
+// Tarjeta vertical (carruseles de Inicio, cuadrícula de Catálogo y Promociones)
+export default function Producto({ p, cantidad, cambiar }) {
+  const pct = pctDescuento(p);
+  return (
+    <div className={`pcard${p.promo || p.destacado ? ' brilla' : ''}${cantidad ? ' en-carrito' : ''}`}>
+      <Insignia p={p} />
+      {pct > 0 && <span className="pct">−{pct}%</span>}
+      <div className="pcard-img">{p.imagen ? <img src={p.imagen} alt="" loading="lazy" /> : <span className="sin-img">🛒</span>}</div>
+      <div className="pcard-nombre">{p.nombre}</div>
+      {p.presentacion && <div className="pcard-pres">{p.presentacion}</div>}
+      {p.promo && p.promo.tipo !== 'precio' && <div className="pcard-promo">{p.promo.texto || textoPromo(p.promo)}</div>}
+      {p.promo?.tipo === 'precio' && p.promo.min > 1 && <div className="pcard-promo">llevando {p.promo.min}+{p.promo.hasta ? ` · hasta ${fechaCorta(p.promo.hasta)}` : ''}</div>}
+      <div className="pcard-pie">
+        <div className="pcard-precio">
+          <b>{dinero(precioActual(p))}</b>
+          {p.promo?.tipo === 'precio' && <s>{dinero(p.precio)}</s>}
         </div>
-        {p.promo && <div className="prod-promo">🔥 {p.promo.texto || textoPromo(p.promo)}{p.promo.hasta ? ` · hasta ${fechaCorta(p.promo.hasta)}` : ''}</div>}
-      </div>
-      <div className="prod-cant">
-        {cantidad > 0 ? (
-          <>
-            <button aria-label="Quitar uno" onClick={() => cambiar(p.id, cantidad - 1)}>−</button>
-            <span>{cantidad}</span>
-            <button aria-label="Agregar uno" onClick={() => cambiar(p.id, cantidad + 1)}>+</button>
-          </>
-        ) : <button className="agregar" onClick={() => cambiar(p.id, p.promo?.tipo === 'precio' ? Math.max(1, p.promo.min || 1) : 1)}>Agregar</button>}
+        <Contador p={p} cantidad={cantidad} cambiar={cambiar} />
       </div>
     </div>
   );

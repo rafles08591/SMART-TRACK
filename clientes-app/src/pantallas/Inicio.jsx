@@ -1,39 +1,100 @@
-import Producto from './Producto';
+import { useEffect, useRef, useState } from 'react';
+import Producto, { pctDescuento, precioActual, Contador } from './Producto';
+import { dinero, textoPromo, fechaCorta } from '../precios';
+import { IcoEstrella, IcoFlecha, IcoChevron } from '../iconos';
 
-// Inicio: saludo, rascadito / ruleta de la semana y las promociones vigentes
+// 🖼️ Banner grande con las promociones (se desliza solo cada 5 s)
+function Banner({ promos, carrito, cambiar, irA }) {
+  const [i, setI] = useState(0);
+  const caja = useRef(null);
+  const n = promos.length;
+  useEffect(() => {
+    if (n < 2) return;
+    const t = setInterval(() => setI((x) => (x + 1) % n), 5000);
+    return () => clearInterval(t);
+  }, [n]);
+  useEffect(() => { caja.current?.scrollTo({ left: i * caja.current.clientWidth, behavior: 'smooth' }); }, [i]);
+  if (!n) return null;
+  return (
+    <div className="banner">
+      <div className="banner-pista" ref={caja} onScroll={(e) => { const w = e.currentTarget.clientWidth; const k = Math.round(e.currentTarget.scrollLeft / w); if (k !== i && Math.abs(e.currentTarget.scrollLeft - k * w) < 4) setI(k); }}>
+        {promos.map((p) => {
+          const pct = pctDescuento(p);
+          return (
+            <div className="banner-slide" key={p.id}>
+              <div className="banner-txt">
+                <span className="insignia"><IcoEstrella /> PROMOCIÓN DESTACADA</span>
+                <h3>{p.nombre}</h3>
+                <p>{p.promo.texto || textoPromo(p.promo)}{p.promo.hasta ? ` · hasta ${fechaCorta(p.promo.hasta)}` : ''}</p>
+                <div className="banner-precio">
+                  {p.presentacion && <small>{p.presentacion}</small>}
+                  <b>{dinero(precioActual(p))}</b>
+                  {p.promo.tipo === 'precio' && <s>{dinero(p.precio)}</s>}
+                </div>
+                {carrito[p.id]
+                  ? <Contador p={p} cantidad={carrito[p.id]} cambiar={cambiar} />
+                  : <button className="btn-lima" onClick={() => cambiar(p.id, p.promo.tipo === 'precio' ? Math.max(1, p.promo.min || 1) : 1)}>LO QUIERO <IcoFlecha size={18} /></button>}
+              </div>
+              <div className="banner-img">
+                {pct > 0 && <span className="banner-pct"><IcoEstrella /> {pct}%<small>DTO</small></span>}
+                {p.promo.tipo === 'regalo' && <span className="banner-pct">{p.promo.lleva}x{p.promo.paga}<small>REGALO</small></span>}
+                {p.imagen ? <img src={p.imagen} alt="" /> : <span className="sin-img">🔥</span>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {n > 1 && <div className="puntos">{promos.map((p, k) => <button key={p.id} aria-label={`Promoción ${k + 1}`} className={k === i ? 'on' : ''} onClick={() => setI(k)} />)}</div>}
+    </div>
+  );
+}
+
+function Fila({ titulo, lista, carrito, cambiar, verTodas }) {
+  if (!lista.length) return null;
+  return (
+    <section>
+      <div className="seccion"><h2>{titulo}</h2>{verTodas && <button onClick={verTodas}>Ver todas <IcoChevron size={16} /></button>}</div>
+      <div className="carrusel">{lista.map((p) => <Producto key={p.id} p={p} cantidad={carrito[p.id] || 0} cambiar={cambiar} />)}</div>
+    </section>
+  );
+}
+
+// Inicio: saludo, banner de promociones, rascadito / ruleta y carruseles
 export default function Inicio({ sesion, productos, rasca, carrito, cambiar, irA, abrirJuego }) {
   const promos = productos.filter((p) => p.promo);
   const destacados = productos.filter((p) => p.destacado && !p.promo);
   const nombre = String(sesion.cliente?.nombre || '').split(/\s+/).slice(0, 2).join(' ');
+  const ofertas = [...promos].sort((a, b) => pctDescuento(b) - pctDescuento(a));
+  const masProductos = productos.filter((p) => !p.promo && !p.destacado).slice(0, 12);
 
   return (
     <div className="pagina">
       <div className="saludo">
         <div>Hola{nombre ? `, ${nombre}` : ''} 👋</div>
-        {sesion.cliente?.dia_visita && <small>Tu vendedor te visita el <b>{sesion.cliente.dia_visita.toLowerCase()}</b>. Tus pedidos se entregan ese día.</small>}
+        {sesion.cliente?.dia_visita && <small>Tu vendedor te visita el <b>{sesion.cliente.dia_visita.toLowerCase()}</b> · ahí se entrega tu pedido</small>}
       </div>
 
+      <Banner promos={ofertas.slice(0, 6)} carrito={carrito} cambiar={cambiar} irA={irA} />
+
       {rasca?.disponible && (
-        <div className="juego">
-          <div className="juego-titulo">🎟️ Tienes un rascadito esta semana</div>
-          <button className="btn" onClick={() => abrirJuego('rasca')}>¡Rascar!</button>
-        </div>
+        <button className="juego" onClick={() => abrirJuego('rasca')}>
+          <span className="juego-ico">🎟️</span><span><b>Tienes un rascadito esta semana</b><small>Ráscalo y descubre tu premio</small></span><IcoChevron />
+        </button>
       )}
       {rasca?.ruleta?.estado === 'disponible' && (
-        <div className="juego">
-          <div className="juego-titulo">🎡 ¡Ganaste un giro de la ruleta por tu pedido!</div>
-          <button className="btn" onClick={() => abrirJuego('ruleta')}>Girar la ruleta</button>
-        </div>
+        <button className="juego" onClick={() => abrirJuego('ruleta')}>
+          <span className="juego-ico">🎡</span><span><b>¡Ganaste un giro de la ruleta!</b><small>Por tu pedido de esta semana</small></span><IcoChevron />
+        </button>
       )}
       {rasca?.ruleta?.estado === 'falta_pedido' && <div className="nota">🎡 Haz un pedido esta semana y gana un giro de la ruleta.</div>}
       {rasca && !rasca.disponible && rasca.premio && rasca.premio.tipo !== 'nada' && !rasca.usado && (
         <div className="nota">🎟️ Tu premio de esta semana: <b>{rasca.premio.titulo}</b>{rasca.premio.tipo === 'descuento' ? ' — se descuenta al enviar tu pedido' : ' — te lo entrega tu vendedor con tu pedido'}.</div>
       )}
 
-      <h2>🔥 Promociones vigentes</h2>
-      {promos.length ? promos.map((p) => <Producto key={p.id} p={p} cantidad={carrito[p.id] || 0} cambiar={cambiar} />)
-        : <div className="vacio">Por ahora no hay promociones. Te avisamos cuando haya nuevas.</div>}
-      {destacados.length > 0 && <><h2>⭐ Recomendados</h2>{destacados.map((p) => <Producto key={p.id} p={p} cantidad={carrito[p.id] || 0} cambiar={cambiar} />)}</>}
+      {!promos.length && <div className="vacio">Por ahora no hay promociones. Te avisamos cuando haya nuevas.</div>}
+      <Fila titulo="Ofertas que se mueven" lista={ofertas} carrito={carrito} cambiar={cambiar} verTodas={() => irA('promos')} />
+      <Fila titulo="Los más vendidos" lista={destacados} carrito={carrito} cambiar={cambiar} verTodas={() => irA('catalogo')} />
+      <Fila titulo="Te puede interesar" lista={masProductos} carrito={carrito} cambiar={cambiar} verTodas={() => irA('catalogo')} />
       <button className="btn secundario" onClick={() => irA('catalogo')}>Ver todo el catálogo</button>
     </div>
   );
