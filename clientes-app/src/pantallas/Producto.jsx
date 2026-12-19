@@ -1,4 +1,5 @@
 import { dinero, textoPromo, fechaCorta } from '../precios';
+import ImgSinFondo from '../ImgSinFondo';
 import { IcoMas, IcoMenos, IcoEstrella } from '../iconos';
 
 // % de descuento de un producto en promoción de precio (si aplica)
@@ -35,7 +36,7 @@ export default function Producto({ p, cantidad, cambiar }) {
     <div className={`pcard${p.promo || p.destacado ? ' brilla' : ''}${cantidad ? ' en-carrito' : ''}`}>
       <Insignia p={p} />
       {pct > 0 && <span className="pct">−{pct}%</span>}
-      <div className="pcard-img">{p.imagen ? <img src={p.imagen} alt="" loading="lazy" /> : <span className="sin-img">🛒</span>}</div>
+      <div className="pcard-img">{p.imagen ? <ImgSinFondo src={p.imagen} /> : <span className="sin-img">🛒</span>}</div>
       <div className="pcard-nombre">{p.nombre}</div>
       {p.presentacion && <div className="pcard-pres">{p.presentacion}</div>}
       {p.promo && p.promo.tipo !== 'precio' && <div className="pcard-promo">{p.promo.texto || textoPromo(p.promo)}</div>}

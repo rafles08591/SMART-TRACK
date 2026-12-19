@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import ImgSinFondo from '../ImgSinFondo';
 import Producto, { pctDescuento, precioActual, Contador } from './Producto';
 import { dinero, textoPromo, fechaCorta } from '../precios';
 import { IcoEstrella, IcoFlecha, IcoChevron } from '../iconos';
@@ -39,7 +40,7 @@ function Banner({ promos, carrito, cambiar, irA }) {
               <div className="banner-img">
                 {pct > 0 && <span className="banner-pct"><IcoEstrella /> {pct}%<small>DTO</small></span>}
                 {p.promo.tipo === 'regalo' && <span className="banner-pct">{p.promo.lleva}x{p.promo.paga}<small>REGALO</small></span>}
-                {p.imagen ? <img src={p.imagen} alt="" /> : <span className="sin-img">🔥</span>}
+                {p.imagen ? <ImgSinFondo src={p.imagen} /> : <span className="sin-img">🔥</span>}
               </div>
             </div>
           );

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import ImgSinFondo from '../ImgSinFondo';
 import { post } from '../api';
 import { dinero, linea } from '../precios';
 import { Contador } from './Producto';
@@ -49,7 +50,7 @@ export default function Carrito({ sesion, productos, carrito, cambiar, vaciar, m
         <>
           {lineas.map((l) => (
             <div key={l.p.id} className="linea">
-              <div className="linea-img">{l.p.imagen ? <img src={l.p.imagen} alt="" loading="lazy" /> : <span>🛒</span>}</div>
+              <div className="linea-img">{l.p.imagen ? <ImgSinFondo src={l.p.imagen} /> : <span>🛒</span>}</div>
               <div className="linea-info">
                 <div className="linea-nombre">{l.p.nombre}</div>
                 <small>{dinero(l.precio)} c/u{l.promo ? ' · promo' : ''}{l.regalo ? ` · +${l.regalo} de regalo 🎁` : ''}</small>

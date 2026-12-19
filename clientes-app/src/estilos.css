@@ -172,6 +172,11 @@ textarea { margin-top: 4px; }
 .est-ok { background: var(--lima-bg); color: var(--lima); }
 .est-off { background: #262b26; color: var(--muted); }
 
+/* Foto sin fondo cargando */
+.img-cargando { display: block; width: 70%; height: 70%; border-radius: 16px; background: linear-gradient(90deg, #162016, #1f2c1f, #162016); background-size: 200% 100%; animation: brilloCarga 1.2s linear infinite; }
+@keyframes brilloCarga { to { background-position: -200% 0; } }
+.linea-img { background: transparent; }
+
 /* Contacto */
 .contacto { background: linear-gradient(135deg, #10241a, #0e160e); border: 1px solid rgba(37,211,102,.45); border-radius: 20px; padding: 14px; margin: 14px 0 10px; display: flex; flex-direction: column; gap: 10px; }
 .contacto-tit { display: flex; flex-direction: column; gap: 2px; }
