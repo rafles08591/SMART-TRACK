@@ -229,6 +229,8 @@ function aplicarCambiosSobreFresca(fresca, cambios) {
     // un envío de ruta que llega cuando la carga ya está cerrada no se aplica (llegó tarde)
     // (gerente/almacén sí pueden corregir una carga bloqueada: su parche trae porStaff)
     if (p.ruta && p.enviado === true && actual.bloqueado && !p.porStaff) return null;
+    // 🤖 Ya se mandó a PowerStreet: solo gerente/almacén (porStaff) pueden seguir cambiando cantidades
+    if (p.ruta && actual.bloqueoRobot && !p.porStaff) return null;
     let c = { ...actual };
     if (p.ruta && p.valores) {
       c.items = (c.items || []).map((it, i) => {
@@ -2425,11 +2427,11 @@ export default function App() {
       // semana. Solo se limpia enviosPorRuta cuando de verdad se está
       // arrancando un ciclo nuevo (activando un día que no era el activo).
       if (fresca.cargaActivoDia === dia) {
-        return { cargaActivoDia: dia, cargasPorDia: { ...actual, [dia]: { ...cargaExistente, bloqueado: false } } };
+        return { cargaActivoDia: dia, cargasPorDia: { ...actual, [dia]: { ...cargaExistente, bloqueado: false, bloqueoRobot: false } } };
       }
       return {
         cargaActivoDia: dia,
-        cargasPorDia: { ...actual, [dia]: { ...cargaExistente, bloqueado: false, enviosPorRuta: {} } },
+        cargasPorDia: { ...actual, [dia]: { ...cargaExistente, bloqueado: false, bloqueoRobot: false, enviosPorRuta: {} } },
       };
     });
   }
