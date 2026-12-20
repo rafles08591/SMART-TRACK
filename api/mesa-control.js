@@ -1023,12 +1023,13 @@ export default async function handler(req) {
         .map((l) => [String(l?.[0] || '').toUpperCase().replace(/^RUTA\s*/, '').trim(), String(l?.[1] || '').trim(), Math.round(Number(l?.[2]) || 0)])
         .filter(([r, a, c]) => /^J\d{3}$/.test(r) && a && c > 0);
       if (!lineas.length) return json({ error: 'La carga no tiene cantidades para mandar.' }, 400);
-      const fecha = esFecha(body.fecha) ? body.fecha : sumarDiasISO(hoyMX(), 1);
+      let fecha = esFecha(body.fecha) ? body.fecha : sumarDiasISO(hoyMX(), 1);
+      if (new Date(`${fecha}T12:00:00Z`).getUTCDay() === 0) fecha = sumarDiasISO(fecha, 1); // el domingo no cuenta: sábado → lunes
       const prev = await leerCargaPs();
       if (prev?.estado === 'corriendo' && Date.now() - new Date(prev.inicio || prev.en).getTime() < 20 * 60000) return json({ error: 'El robot está haciendo una carga ahorita; espera a que termine.' }, 409);
       const t = { id: `c${Date.now()}`, tipo: 'carga_ps', estado: 'pedido', en: new Date().toISOString(), por: quien, fecha, etiqueta: String(body.etiqueta || '').slice(0, 60), lineas, rutas: [...new Set(lineas.map((l) => l[0]))].sort(), log: [] };
       await guardarCargaPs(t);
-      return json({ ok: true, nota: `El robot la toma en máximo 1 minuto (te pedirá el captcha por WhatsApp). ${lineas.length} renglones · ${t.rutas.join(', ')} · fecha ${fecha}.` });
+      return json({ ok: true, por: quien, nota: `El robot la toma en máximo 1 minuto (te pedirá el captcha por WhatsApp). ${lineas.length} renglones · ${t.rutas.join(', ')} · fecha ${fecha}.` });
     }
     if (accion === 'quitar') {
       await sb(`mesa_control_programadas?id=eq.${Number(body.id) || 0}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
