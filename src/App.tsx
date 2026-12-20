@@ -229,8 +229,8 @@ function aplicarCambiosSobreFresca(fresca, cambios) {
     // un envío de ruta que llega cuando la carga ya está cerrada no se aplica (llegó tarde)
     // (gerente/almacén sí pueden corregir una carga bloqueada: su parche trae porStaff)
     if (p.ruta && p.enviado === true && actual.bloqueado && !p.porStaff) return null;
-    // 🤖 Ya se mandó a PowerStreet: nadie (ni gerente, supervisor o almacén) cambia cantidades hasta reactivar la edición
-    if (p.ruta && actual.bloqueoRobot) return null;
+    // 🤖 Ya se mandó a PowerStreet: solo gerente/almacén (porStaff) pueden seguir cambiando cantidades
+    if (p.ruta && actual.bloqueoRobot && !p.porStaff) return null;
     let c = { ...actual };
     if (p.ruta && p.valores) {
       c.items = (c.items || []).map((it, i) => {

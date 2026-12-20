@@ -53,9 +53,9 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
   const esGerente = rol === "staff" && puesto === "gerente";
   // ✏️ Gerente y Almacén pueden modificar las cantidades de cualquier ruta, aunque la ruta ya haya enviado su carga
   // o la carga ya esté bloqueada/descargada (también bloquean y reactivan la edición).
-  // 🤖 Si ya se mandó al robot de PowerStreet, la carga queda cerrada para todos (solo Gerente puede reactivarla)
+  // 🤖 Si ya se mandó al robot de PowerStreet, la carga queda cerrada; solo Gerente y Almacén pueden modificarla o desbloquearla
   const bloqueoRobot = !!cargaActiva?.bloqueoRobot;
-  const puedeModificar = rol === "staff" && (puesto === "gerente" || puesto === "almacen") && !bloqueoRobot;
+  const puedeModificar = rol === "staff" && (puesto === "gerente" || puesto === "almacen");
   const yaEnviado = !!cargaActiva?.enviosPorRuta?.[vendedorActual];
   const [rutaVistaStaff, setRutaVistaStaff] = useState(null);
   const [diaParaSubir, setDiaParaSubir] = useState(() => siguienteDiaHabil().dia);
@@ -66,7 +66,7 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
   const [verPivote, setVerPivote] = useState(false);
   const [reactivando, setReactivando] = useState(null);
   // gerente y supervisores pueden regresarle a una ruta su carga para que la corrija y la vuelva a enviar
-  const puedeReactivarRuta = rol === "staff" && (puesto === "gerente" || puesto === "supervisor" || puesto === "almacen") && !bloqueoRobot;
+  const puedeReactivarRuta = rol === "staff" && (puesto === "gerente" || puesto === "almacen" || (puesto === "supervisor" && !bloqueoRobot));
   async function reactivarRuta(nombreRuta) {
     if (!cargaActivoDia) return;
     if (!window.confirm(`¿Reactivar ${nombreRuta}? La ruta podrá modificar su carga y tendrá que volver a enviarla.`)) return;
@@ -276,11 +276,11 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
               <HacerCargaPS carga={cargaActiva} etiqueta={etiquetaDe(cargaActiva.dia)} onEnviada={(quienPidio) => persistCargas(cargaActivoDia, { campos: { bloqueado: true, bloqueoRobot: true, bloqueadoPor: `🤖 PowerStreet (${quienPidio})`, bloqueadoEn: new Date().toISOString() } })} />
               {bloqueoRobot && (
                 <div style={{ marginTop: 10, padding: 10, borderRadius: 10, border: "1px solid #7f1d1d", background: "#2a0f0f", color: "#fca5a5", fontSize: 12.5 }}>
-                  🔒 Esta carga ya se mandó a PowerStreet: nadie puede modificarla.{rol === "staff" && puesto === "gerente" ? " Si hay que corregir algo, usa «Reactivar edición» y vuelve a hacer la carga con el robot." : ""}
+                  🔒 Esta carga ya se mandó a PowerStreet: nadie puede modificarla.{puedeModificar ? " Gerente y Almacén sí pueden corregirla o usar «Reactivar edición»; si cambian algo, vuelvan a hacer la carga con el robot." : " Solo Gerente o Almacén pueden cambiarla."}
                 </div>
               )}
 
-              {cargaActiva.bloqueado && (puedeModificar || (bloqueoRobot && rol === "staff" && puesto === "gerente")) && (
+              {cargaActiva.bloqueado && puedeModificar && (
                 <button className="btn-ghost" onClick={() => { if (bloqueoRobot && !window.confirm("Esta carga ya se mandó a PowerStreet. Si la reactivas y cambias algo, tendrás que volver a hacer la carga con el robot. ¿Reactivar?")) return; persistCargas(cargaActivoDia, { campos: { bloqueado: false, bloqueoRobot: false, bloqueadoPor: null, bloqueadoEn: null } }); }} style={{ marginTop: 8 }}>
                   <RefreshCw size={13} /> Reactivar edición
                 </button>
@@ -397,7 +397,7 @@ function HacerCargaPS({ carga, etiqueta, onEnviada }) {
   async function hacer() {
     const fecha = mananaMX();
     if (!lineas.length) { setMsg("La carga no tiene cantidades."); return; }
-    if (!window.confirm(`¿Hacer la carga en PowerStreet?\n\n${etiqueta} · fecha ${dmy(fecha)}\nRutas: ${rutas.join(", ")}\n${lineas.length} renglones\n\nAl mandarla, la carga se BLOQUEA y nadie podrá modificarla.\nSi ya había solicitudes de esas rutas para esa fecha, PowerStreet las reemplaza.`)) return;
+    if (!window.confirm(`¿Hacer la carga en PowerStreet?\n\n${etiqueta} · fecha ${dmy(fecha)}\nRutas: ${rutas.join(", ")}\n${lineas.length} renglones\n\nAl mandarla, la carga se BLOQUEA: solo Gerente y Almacén podrán modificarla.\nSi ya había solicitudes de esas rutas para esa fecha, PowerStreet las reemplaza.`)) return;
     setEnviando(true); setMsg("");
     try {
       const j = await apiCarga({ accion: "carga_ps_pedir", fecha, lineas, etiqueta });
