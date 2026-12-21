@@ -12,6 +12,7 @@ import * as XLSX from "xlsx";
 import { adaptarOtcCargado } from "../otcParser";
 import { useBack } from "../backNav";
 import FirmaPad from "./FirmaPad";
+import ProductosCargaOtc from "./ProductosCargaOtc";
 import { CSS_TEMA_CLARO, useTemaAlmacen } from "../temaAlmacen";
 import { codigos, MACHOTE_ARCHIVO, prepararMachote, descargarMachote, excelCargaFirmada, excelPlantillaBase, subirFirma, leerFirma } from "../cargaOtcExcel";
 
@@ -928,6 +929,8 @@ function CargaOtcContenido({ data, persistFresco, puedeEditar = true, quien = ""
             <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} onChange={subirBase} />
           </div>
         </div>
+
+        {puedeEditar && <ProductosCargaOtc co={co} base={base} persistFresco={persistFresco} quien={quien} setEstado={setEstado} caja={caja} />}
 
         <div style={caja}>
           <div style={{ fontWeight: 900, marginBottom: 4 }}>✍️ Firmas</div>

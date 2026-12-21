@@ -397,3 +397,25 @@ export async function excelPlantillaBase({ base, meta = {} }) {
   }
   bajar(await wb.xlsx.writeBuffer(), `PLANTILLA_CARGAS_BASICAS_OTC.xlsx`);
 }
+
+// 🧩 Productos del machote: leer la lista y editarla (agregar / eliminar) sin tener que bajar y subir el Excel
+async function abrirMachote(info) {
+  const ExcelJS = await cargarExcelJS();
+  const buf = await fetch(urlMachote(info), { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error("No encontré el machote"); return r.arrayBuffer(); });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  return wb;
+}
+export async function productosDelMachote(info) {
+  const { listarProductosMachote } = await import("./machoteProductos");
+  return listarProductosMachote(await abrirMachote(info));
+}
+// fn(wb, M) hace el cambio; regresa el Excel listo para subir a Storage
+export async function editarMachote(info, fn) {
+  const M = await import("./machoteProductos");
+  const wb = await abrirMachote(info);
+  const resultado = fn(wb, M);
+  limpiarParaExcel(wb);
+  const out = await wb.xlsx.writeBuffer();
+  return { blob: new Blob([out], { type: XLSX_MIME }), resultado, productos: M.listarProductosMachote(wb) };
+}
