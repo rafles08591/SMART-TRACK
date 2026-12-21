@@ -1122,7 +1122,7 @@ export default async function handler(req) {
       if (req.method === 'GET') return json({ cfg: await appConfig(true), ahora: ahoraMX() });
       const nuevo = body.cfg && typeof body.cfg === 'object' ? body.cfg : null;
       if (!nuevo) return json({ error: 'falta cfg' }, 400);
-      if (/cigarr|tabaco|cajetilla|marlboro|camel|pall mall|delicados|vape|nicotin/i.test(JSON.stringify([nuevo.recordatorio?.titulo, nuevo.recordatorio?.cuerpo, nuevo.bienvenida?.titulo, (nuevo.exclusivas || []).map((e) => e.texto)])))
+      if (/cigarr|tabaco|cajetilla|marlboro|camel|pall mall|delicados|vape|nicotin/i.test(JSON.stringify([nuevo.recordatorio?.titulo, nuevo.recordatorio?.cuerpo, nuevo.bienvenida?.titulo, nuevo.bienvenida?.libre ? nuevo.bienvenida?.libre_nombre : '', (nuevo.exclusivas || []).map((e) => e.texto)])))
         return json({ error: 'La app no puede anunciar tabaco (regla de Google Play).' }, 400);
       const actual = await appConfig(true);
       // lo que lleva el servidor (cuándo se mandó el recordatorio) no lo pisa la pantalla
