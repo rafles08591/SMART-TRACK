@@ -502,7 +502,7 @@ function pctDe(p) {
 }
 
 // 🖼️ Banner de promociones que se desliza solo (como en la app)
-let bannerI = 0, bannerT = 0, bannerFirma = '';
+let bannerI = 0, bannerT = 0, bannerFirma = '', bannerToca = false, bannerPausa = 0;
 function pintarBanner() {
   const caja = $('#banner'); if (!caja) return;
   const promos = productos.filter((p) => p.promo).sort((a, b) => pctDe(b) - pctDe(a)).slice(0, 6);
@@ -530,10 +530,13 @@ function pintarBanner() {
   const marcar = () => document.querySelectorAll('[data-punto]').forEach((b) => b.classList.toggle('on', +b.dataset.punto === bannerI));
   bannerI = Math.min(bannerI, promos.length - 1);
   pista.scrollLeft = bannerI * pista.clientWidth; marcar();
-  pista.onscroll = () => { const w = pista.clientWidth; const k = Math.round(pista.scrollLeft / w); if (k !== bannerI && Math.abs(pista.scrollLeft - k * w) < 4) { bannerI = k; marcar(); } };
+  let finS = 0;
+  pista.onscroll = () => { clearTimeout(finS); finS = setTimeout(() => { const k = Math.round(pista.scrollLeft / pista.clientWidth); if (k !== bannerI) { bannerI = k; marcar(); } }, 120); };
+  pista.ontouchstart = () => { bannerToca = true; };
+  pista.ontouchend = pista.ontouchcancel = () => { bannerToca = false; bannerPausa = Date.now() + 7000; };
   window.irBanner = (k) => { bannerI = k; pista.scrollTo({ left: k * pista.clientWidth, behavior: 'smooth' }); marcar(); };
   clearInterval(bannerT);
-  if (promos.length > 1) bannerT = setInterval(() => { if (!document.hidden && $('#hoja').style.display !== 'block') irBanner((bannerI + 1) % promos.length); }, 5000);
+  if (promos.length > 1) bannerT = setInterval(() => { if (!document.hidden && !bannerToca && Date.now() > bannerPausa && $('#hoja').style.display !== 'block') irBanner((bannerI + 1) % promos.length); }, 5000);
 }
 
 // 🪄 Quita el fondo blanco de las fotos (mismo método que la app): rellena desde las orillas y recorta
