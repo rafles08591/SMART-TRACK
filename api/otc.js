@@ -259,6 +259,157 @@ function paraCliente(p, hoy) {
 }
 const productosActivos = () => rest('catalogo_otc?activo=eq.true&precio=gt.0&select=*&order=orden.asc,nombre.asc');
 
+// ======================= 📲 MÓDULO APP DE CLIENTES (config en mesa_control_config id=4) =======================
+// { recordatorio: { activo, hora:'18:00', titulo, cuerpo, ultimo, resultado },
+//   bienvenida:   { activo, tipo:'producto'|'pct'|'pesos', producto_id, cantidad, pct, pesos, minimo, titulo },
+//   exclusivas:   [{ id, activa, nombre, producto_id, tipo:'precio'|'pct'|'regalo', precio, pct, lleva, paga, min, desde, hasta, texto,
+//                    audiencia: { codigos:[], rutas:[], dias:[], sinPedidoDias } }] }
+const CFG_APP_ID = 4;
+let cfgCache = null, cfgCacheEn = 0;
+async function appConfig(fresca = false) {
+  if (!fresca && cfgCache && Date.now() - cfgCacheEn < 60e3) return cfgCache;
+  const [f] = await rest(`mesa_control_config?id=eq.${CFG_APP_ID}&select=pedido`).catch(() => []);
+  cfgCache = (f && f.pedido && typeof f.pedido === 'object') ? f.pedido : {};
+  cfgCacheEn = Date.now();
+  return cfgCache;
+}
+async function guardarAppConfig(cfg) {
+  await rest('mesa_control_config?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ id: CFG_APP_ID, pedido: cfg, actualizado_en: new Date().toISOString() }]) });
+  cfgCache = cfg; cfgCacheEn = Date.now();
+}
+const normCod = (c) => String(c ?? '').replace(/\D/g, '').replace(/^0+/, '');
+// ¿La promo exclusiva le toca a este cliente? (todos los criterios que estén puestos deben cumplirse)
+async function exclusivaAplica(e, cli, tel, hoy, memo) {
+  if (!e || e.activa === false || !e.producto_id) return false;
+  if (e.desde && e.desde > hoy) return false;
+  if (e.hasta && e.hasta < hoy) return false;
+  const a = e.audiencia || {};
+  const codigos = (a.codigos || []).map(normCod).filter(Boolean);
+  if (codigos.length && !codigos.includes(normCod(cli?.codigo_cliente))) return false;
+  if ((a.rutas || []).length && !a.rutas.map(normRuta).includes(normRuta(cli?.ruta))) return false;
+  if ((a.dias || []).length && !a.dias.map(normDia).includes(normDia(cli?.dia_visita))) return false;
+  const n = Number(a.sinPedidoDias) || 0;
+  if (n > 0) {
+    if (!tel) return false;
+    const k = `sin${n}`;
+    if (!(k in memo)) {
+      const desde = new Date(Date.now() - n * 86400000).toISOString();
+      const [ult] = await rest(`pedidos_otc?telefono=eq.${tel}&creado_en=gte.${desde}&estado=neq.cancelado&select=id&limit=1`).catch(() => [{}]);
+      memo[k] = !ult;
+    }
+    if (!memo[k]) return false;
+  }
+  return true;
+}
+// Cambia la promo de los productos que tienen una exclusiva para este cliente
+async function conExclusivas(prods, cli, tel, hoy) {
+  const cfg = await appConfig();
+  const lista = Array.isArray(cfg.exclusivas) ? cfg.exclusivas : [];
+  if (!lista.length || !cli) return prods;
+  const memo = {}, porProd = new Map();
+  for (const e of lista) if (!porProd.has(Number(e.producto_id)) && (await exclusivaAplica(e, cli, tel, hoy, memo))) porProd.set(Number(e.producto_id), e);
+  if (!porProd.size) return prods;
+  return prods.map((p) => {
+    const e = porProd.get(Number(p.id));
+    if (!e) return p;
+    const base = { ...p, precio_promo: 0, descuento_pct: 0, promo_lleva: 0, promo_paga: 0, promo_min: Number(e.min) || 1,
+      promo_desde: e.desde || null, promo_hasta: e.hasta || null, promo_texto: e.texto || '⭐ Promo exclusiva para ti', exclusiva: true };
+    if (e.tipo === 'regalo') return { ...base, promo_lleva: Number(e.lleva) || 0, promo_paga: Number(e.paga) || 0 };
+    if (e.tipo === 'pct') return { ...base, descuento_pct: Number(e.pct) || 0 };
+    return { ...base, precio_promo: Number(e.precio) || 0 };
+  });
+}
+// 🎁 Regalo del primer pedido en la app
+function textoBienvenida(b, prod) {
+  if (b.titulo) return b.titulo;
+  if (b.tipo === 'pct') return `${Number(b.pct) || 0}% de descuento en tu primer pedido en la app`;
+  if (b.tipo === 'pesos') return `$${Number(b.pesos) || 0} de descuento en tu primer pedido en la app`;
+  return `${Number(b.cantidad) || 1} ${prod?.nombre || 'producto'} de regalo en tu primer pedido en la app`;
+}
+async function bienvenidaPara(tel) {
+  const cfg = await appConfig();
+  const b = cfg.bienvenida;
+  if (!b || !b.activo || !tel) return null;
+  if (b.tipo === 'producto' && !b.producto_id) return null;
+  const [ya] = await rest(`pedidos_otc?telefono=eq.${tel}&origen=eq.app&estado=neq.cancelado&select=id&limit=1`).catch(() => [{}]);
+  if (ya) return null;
+  let prod = null;
+  if (b.tipo === 'producto') [prod] = await rest(`catalogo_otc?id=eq.${Number(b.producto_id)}&select=*`).catch(() => []);
+  if (b.tipo === 'producto' && !prod) return null;
+  return { ...b, prod, titulo: textoBienvenida(b, prod), minimo: Number(b.minimo) || 0 };
+}
+const MARCA_BIENVENIDA = '🎁 PRIMER PEDIDO EN LA APP';
+// Aplica el regalo de bienvenida a una lista de productos: regresa { productos, descuento, titulo, aviso }
+function aplicarBienvenida(b, productos) {
+  if (!b) return { productos, descuento: 0 };
+  const total = redondea(productos.reduce((s, x) => s + x.importe, 0));
+  if (b.minimo && total < b.minimo) return { productos, descuento: 0, aviso: `Tu regalo de bienvenida (${b.titulo}) aplica con compra mínima de $${b.minimo}.` };
+  if (b.tipo === 'pct') return { productos, descuento: redondea(total * Math.min(Number(b.pct) || 0, 100) / 100), titulo: b.titulo };
+  if (b.tipo === 'pesos') return { productos, descuento: Math.min(redondea(Number(b.pesos) || 0), total), titulo: b.titulo };
+  const p = b.prod, cant = Math.max(1, Number(b.cantidad) || 1);
+  return { productos: [...productos, { id: null, bienvenida: true, codigo: p.codigo || null, producto: `${p.nombre}${p.presentacion ? ` (${p.presentacion})` : ''} 🎁 REGALO DE BIENVENIDA`,
+    cantidad: cant, precio: 0, precio_normal: redondea(Number(p.precio) || 0), promo: true, regalo: 0, importe: 0 }], descuento: 0, titulo: b.titulo };
+}
+// Tokens de la app (opcional: de una ruta y/o de un día de visita) → [{token, telefono}]
+async function tokensDe({ ruta, dia }) {
+  let tokens = await restApp(`otc_app_tokens?select=token,telefono${ruta ? `&ruta=eq.${encodeURIComponent(ruta)}` : ''}&limit=5000`);
+  if (!dia) return tokens;
+  const tels = [...new Set(tokens.map((t) => t.telefono).filter(Boolean))], delDia = new Set();
+  for (let i = 0; i < tels.length; i += 150) {
+    const cli = await rest(`clientes_otc?telefono=in.(${tels.slice(i, i + 150).join(',')})&select=telefono,dia_visita`);
+    for (const c of cli) if (normDia(c.dia_visita) === dia) delDia.add(c.telefono);
+  }
+  return tokens.filter((t) => delDia.has(t.telefono));
+}
+const DIAS_SEM = ['DOMINGO', 'LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO'];
+const BONITO_DIA = { LUNES: 'lunes', MARTES: 'martes', MIERCOLES: 'miércoles', JUEVES: 'jueves', VIERNES: 'viernes', SABADO: 'sábado' };
+function ahoraMX() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Mexico_City', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short' })
+    .formatToParts(new Date()).map((x) => [x.type, x.value]));
+  const dow = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
+  return { fecha: `${p.year}-${p.month}-${p.day}`, hhmm: `${p.hour === '24' ? '00' : p.hour}:${p.minute}`, dow };
+}
+// Día de visita de mañana (sábado → lunes; el domingo no se manda recordatorio)
+const diaManana = (dow) => (dow === 0 ? null : DIAS_SEM[dow === 6 ? 1 : dow + 1]);
+const minutos = (hhmm) => { const [h, m] = String(hhmm || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+// ⏰ Manda el recordatorio de pedido a los clientes que se visitan mañana. forzar=true lo manda aunque no sea la hora.
+async function recordatorioPedido(forzar = false, por = 'automático') {
+  const cfg = await appConfig(true);
+  const rec = cfg.recordatorio || {};
+  const { fecha, hhmm, dow } = ahoraMX();
+  if (!forzar) {
+    if (!rec.activo) return { nada: 'apagado' };
+    if (rec.ultimo === fecha) return { nada: 'ya se mandó hoy' };
+    const m = minutos(hhmm), h = minutos(rec.hora || '18:00');
+    if (m < h || m > h + 180) return { nada: `fuera de horario (${rec.hora || '18:00'})` };
+  }
+  const dia = diaManana(dow);
+  if (!dia) return { nada: 'domingo: no hay visitas el lunes que avisar (se avisó el sábado)' };
+  // se marca ANTES de mandar, para que dos revisiones seguidas no lo manden doble
+  await guardarAppConfig({ ...cfg, recordatorio: { ...rec, ultimo: fecha } });
+  const tokens = await tokensDe({ dia });
+  const tels = [...new Set(tokens.map((t) => t.telefono))];
+  const nombres = {};
+  for (let i = 0; i < tels.length; i += 150) {
+    const cli = await rest(`clientes_otc?telefono=in.(${tels.slice(i, i + 150).join(',')})&select=telefono,nombre`).catch(() => []);
+    for (const c of cli) nombres[c.telefono] = String(c.nombre || '').split(/\s+/).slice(0, 3).join(' ');
+  }
+  const llenar = (t, tel) => String(t || '').replaceAll('{dia}', BONITO_DIA[dia]).replaceAll('{nombre}', nombres[tel] || 'cliente');
+  const titulo0 = rec.titulo || '🛒 Mañana te visitamos';
+  const cuerpo0 = rec.cuerpo || 'Haz hoy tu pedido en la app y tu vendedor te lo lleva mañana {dia}. ¡Revisa las promociones de la semana!';
+  let enviados = 0, fallidos = 0;
+  for (const tel of tels) {
+    const r = await avisarTokens(tokens.filter((t) => t.telefono === tel), { titulo: llenar(titulo0, tel).slice(0, 120), cuerpo: llenar(cuerpo0, tel).slice(0, 500), datos: { tipo: 'recordatorio' } });
+    enviados += r.enviados; fallidos += r.fallidos;
+  }
+  const resultado = { fecha, hhmm, dia, clientes: tels.length, enviados, fallidos, por };
+  const cfg2 = await appConfig(true);
+  await guardarAppConfig({ ...cfg2, recordatorio: { ...(cfg2.recordatorio || {}), ultimo: fecha, resultado } });
+  await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo: titulo0, cuerpo: cuerpo0, ruta: dia, tipo: 'recordatorio', por, enviados, fallidos }) }).catch(() => {});
+  return resultado;
+}
+
 async function guardarPedido(fila) {
   const [nuevo] = await rest('pedidos_otc', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(fila) });
   return nuevo;
@@ -544,12 +695,13 @@ async function enviarCodigoWA(tel, otp) {
   return { ok: true, id };
 }
 // Productos del pedido con precios del servidor (igual que pedido_web). items: [{ id, cantidad }]
-async function armarProductos(items, hoy, soloApp) {
+async function armarProductos(items, hoy, soloApp, cli = null, tel = null) {
   const pedidos = (Array.isArray(items) ? items : []).slice(0, 80)
     .map((i) => ({ id: Number(i.id), cantidad: Math.floor(Number(i.cantidad)) }))
     .filter((i) => i.id && i.cantidad > 0 && i.cantidad <= 999);
   if (!pedidos.length) return [];
-  const prods = await rest(`catalogo_otc?id=in.(${[...new Set(pedidos.map((i) => i.id))].join(',')})&activo=eq.true&select=*`);
+  let prods = await rest(`catalogo_otc?id=in.(${[...new Set(pedidos.map((i) => i.id))].join(',')})&activo=eq.true&select=*`);
+  if (cli) prods = await conExclusivas(prods, cli, tel, hoy);
   const porId = new Map(prods.map((p) => [p.id, p]));
   const productos = [];
   for (const i of pedidos) {
@@ -609,8 +761,12 @@ export default async function handler(req) {
       ]);
       // 📱 La app sin "c" pide solo los productos: se cachea 5 min en Vercel → casi no gasta egress de Supabase
       const cache = esApp && !tel ? 'public, max-age=60, s-maxage=300, stale-while-revalidate=600' : 'no-store';
+      // ⭐ promos exclusivas de este cliente + 🎁 regalo de su primer pedido en la app
+      const prodsCli = tel && cli[0] ? await conExclusivas(prods, cli[0], tel, hoy).catch(() => prods) : prods;
+      const bien = tel && esApp ? await bienvenidaPara(tel).catch(() => null) : null;
       return json({
-        productos: prods.filter((p) => !esApp || !excluidoApp(p)).map((p) => paraCliente(p, hoy)),
+        productos: prodsCli.filter((p) => !esApp || !excluidoApp(p)).map((p) => ({ ...paraCliente(p, hoy), ...(p.exclusiva ? { exclusiva: true } : {}) })),
+        bienvenida: bien ? { titulo: bien.titulo, minimo: bien.minimo } : null,
         cliente: cli[0] ? { nombre: cli[0].nombre, ruta: normRuta(cli[0].ruta), dia_visita: cli[0].dia_visita, codigo: cli[0].codigo_cliente || '' } : null,
         identificado: !!tel,
         rasca: tel ? await estadoRasca(tel, hoy) : null,
@@ -724,7 +880,21 @@ export default async function handler(req) {
         await rest(`pedidos_otc?id=eq.${folio}`, { method: 'PATCH', body: JSON.stringify({ estado: 'cancelado', actualizado_por: 'Cliente (app)', actualizado_en: ahora, nota: nota('Cancelado por el cliente en la app') }) });
         return json({ ok: true, folio, estado: 'cancelado' });
       }
-      const productos = await armarProductos(body.items, hoyMX(), true);
+      const [cliM] = await rest(`clientes_otc?telefono=eq.${tel}&select=*`).catch(() => []);
+      let productos = await armarProductos(body.items, hoyMX(), true, cliM || null, tel);
+      // si el pedido traía el regalo de bienvenida, se vuelve a poner con la lista nueva
+      if (productos.length && String(p.nota || '').includes(MARCA_BIENVENIDA)) {
+        const cfgB = (await appConfig()).bienvenida;
+        if (cfgB?.activo) {
+          let prodB = null;
+          if (cfgB.tipo === 'producto') [prodB] = await rest(`catalogo_otc?id=eq.${Number(cfgB.producto_id)}&select=*`).catch(() => []);
+          if (cfgB.tipo !== 'producto' || prodB) {
+            const b = aplicarBienvenida({ ...cfgB, prod: prodB, titulo: textoBienvenida(cfgB, prodB), minimo: Number(cfgB.minimo) || 0 }, productos);
+            productos = b.productos;
+            if (b.descuento) productos = [...productos, { id: null, bienvenida: true, producto: '🎁 Descuento de bienvenida', cantidad: 1, precio: -b.descuento, precio_normal: 0, promo: true, regalo: 0, importe: -b.descuento }];
+          }
+        }
+      }
       if (!productos.length) return json({ error: 'El pedido quedó vacío. Si ya no quieres nada, cancélalo.' }, 400);
       const total = redondea(productos.reduce((s, x) => s + x.importe, 0));
       await rest(`pedidos_otc?id=eq.${folio}`, { method: 'PATCH', body: JSON.stringify({ productos, total, texto: textoProductos(productos),
@@ -739,6 +909,18 @@ export default async function handler(req) {
       const [cli] = await rest(`clientes_otc?telefono=eq.${tel}&select=codigo_cliente,ruta`);
       await restApp('otc_app_tokens?on_conflict=token', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
         body: JSON.stringify([{ token, telefono: tel, codigo_cliente: cli?.codigo_cliente || null, ruta: cli?.ruta ? normRuta(cli.ruta) : null, plataforma: 'android', actualizado_en: new Date().toISOString() }]) });
+      // 🎁 Una sola vez: avisa del regalo de su primer pedido en la app
+      try {
+        const bien = await bienvenidaPara(tel);
+        if (bien) {
+          const [ya] = await restApp(`otc_app_avisos?telefono=eq.${tel}&tipo=eq.bienvenida&select=id&limit=1`).catch(() => [{}]);
+          if (!ya) {
+            const aviso = { titulo: '🎁 ¡Tienes un regalo de bienvenida!', cuerpo: `${bien.titulo}${bien.minimo ? ` (compra mínima $${bien.minimo})` : ''}. Haz tu pedido desde la app.`, datos: { tipo: 'promo' } };
+            const rr = await avisarTokens([{ token }], aviso);
+            await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo: aviso.titulo, cuerpo: aviso.cuerpo, telefono: tel, tipo: 'bienvenida', ...rr }) }).catch(() => {});
+          }
+        }
+      } catch { /* el regalo se aplica igual al pedir */ }
       return json({ ok: true });
     }
 
@@ -849,22 +1031,16 @@ export default async function handler(req) {
         .filter((i) => i.id && i.cantidad > 0 && i.cantidad <= 999);
       if (!pedidos.length) return json({ error: 'Tu carrito está vacío.' }, 400);
 
-      const prods = await rest(`catalogo_otc?id=in.(${[...new Set(pedidos.map((i) => i.id))].join(',')})&activo=eq.true&select=*`);
-      const porId = new Map(prods.map((p) => [p.id, p]));
-      const productos = [];
-      for (const i of pedidos) {
-        const p = porId.get(i.id);
-        if (!p || !(Number(p.precio) > 0) || (esApp && excluidoApp(p))) continue;
-        const pr = precioPara(p, i.cantidad, hoy);
-        productos.push({ id: p.id, codigo: p.codigo || null, producto: p.nombre + (p.presentacion ? ` (${p.presentacion})` : ''), cantidad: i.cantidad,
-          precio: pr.precio, precio_normal: pr.normal, promo: pr.promo, regalo: pr.regalo || 0, importe: redondea(pr.precio * i.cantidad) });
-      }
+      const cli = (await rest(`clientes_otc?telefono=eq.${tel}&select=*`))[0] || {};
+      let productos = await armarProductos(pedidos, hoy, esApp, cli.telefono ? cli : null, tel);
       if (!productos.length) return json({ error: 'Los productos de tu carrito ya no están disponibles. Recarga la página.' }, 409);
+      // 🎁 regalo del primer pedido en la app
+      const bien = esApp ? aplicarBienvenida(await bienvenidaPara(tel).catch(() => null), productos) : { productos, descuento: 0 };
+      productos = bien.productos;
       const totalBruto = redondea(productos.reduce((s, x) => s + x.importe, 0));
       const ahorroBruto = redondea(productos.reduce((s, x) => s + (x.precio_normal - x.precio) * x.cantidad + (x.regalo || 0) * x.precio_normal, 0));
       const regalos = productos.reduce((s, x) => s + (x.regalo || 0), 0);
 
-      const cli = (await rest(`clientes_otc?telefono=eq.${tel}&select=*`))[0] || {};
       if (!cli.telefono && nombreEscrito.length < 2) return json({ error: 'Escribe el nombre de tu negocio.' }, 400);
       const nota = String(body.nota || '').trim().slice(0, 300);
 
@@ -882,6 +1058,10 @@ export default async function handler(req) {
           lineaPremio = `\n🎟️ Premio rascadito: ${vp.titulo}${desc ? ` (−$${desc})` : ' — entregar con el pedido'}`;
         }
       }
+      // 🎁 descuento de bienvenida (el regalo en producto ya va como renglón en $0)
+      if (bien.descuento) { total = redondea(Math.max(0, total - bien.descuento)); ahorro = redondea(ahorro + bien.descuento); }
+      if (bien.titulo) ahorro = redondea(ahorro + productos.filter((x) => x.bienvenida).reduce((s2, x) => s2 + x.precio_normal * x.cantidad, 0));
+      const lineaBien = bien.titulo ? `${MARCA_BIENVENIDA}: ${bien.titulo}${bien.descuento ? ` (ya descontado −$${bien.descuento})` : ' — ENTREGAR'}` : '';
       const prueba = esPrueba(cli.codigo_cliente);
       const pedido = await guardarPedido({
         telefono: tel,
@@ -891,9 +1071,9 @@ export default async function handler(req) {
         dia_visita: cli.dia_visita || null,
         origen: esApp ? 'app' : 'web',
         productos,
-        texto: productos.map((p) => `${p.cantidad} x ${p.producto} · $${p.importe}${p.regalo ? ` + ${p.regalo} de regalo 🎁` : p.promo ? ' (promo)' : ''}`).join('\n') + lineaPremio,
+        texto: productos.map((p) => `${p.cantidad} x ${p.producto} · $${p.importe}${p.regalo ? ` + ${p.regalo} de regalo 🎁` : p.promo ? ' (promo)' : ''}`).join('\n') + lineaPremio + (bien.descuento ? `\n🎁 Bienvenida: −$${bien.descuento}` : ''),
         total,
-        nota: [prueba ? '🧪 PEDIDO DE PRUEBA (tester de la app) — NO SURTIR' : '', premioAplicado ? `🎟️ PREMIO RASCADITO: ${premioAplicado.titulo}${premioAplicado.descuento ? ` (ya descontado −$${premioAplicado.descuento})` : ' — ENTREGAR'}` : '',
+        nota: [prueba ? '🧪 PEDIDO DE PRUEBA (tester de la app) — NO SURTIR' : '', lineaBien, premioAplicado ? `🎟️ PREMIO RASCADITO: ${premioAplicado.titulo}${premioAplicado.descuento ? ` (ya descontado −$${premioAplicado.descuento})` : ' — ENTREGAR'}` : '',
           nota, !cli.telefono ? 'Cliente NO registrado en la base de la cuponera' : ''].filter(Boolean).join(' · ') || null,
       });
       if (premioAplicado) {
@@ -902,7 +1082,9 @@ export default async function handler(req) {
       if (!prueba) await avisar(pedido); // los de prueba no avisan a nadie
       if (!esApp) await marcarEnvio(tel, 'pedido_en');
       return json({ ok: true, folio: pedido.id, total, ahorro, regalos, dia_visita: pedido.dia_visita, registrado: !!cli.telefono,
-        nombre: pedido.nombre, c: cli.telefono ? `${tel}.${await firma(tel)}` : null, premio: premioAplicado, premio_aviso: premioAviso,
+        nombre: pedido.nombre, c: cli.telefono ? `${tel}.${await firma(tel)}` : null,
+        premio: premioAplicado || bien.titulo ? { ...(premioAplicado || {}), titulo: [premioAplicado?.titulo, bien.titulo ? `🎁 ${bien.titulo}` : ''].filter(Boolean).join(' + ') } : null,
+        premio_aviso: [premioAviso, bien.aviso].filter(Boolean).join(' ') || null,
         ruleta: rasca?.premio?.tipo === 'nada' && !rasca.ruleta_en ? !!premiosValidos(await rascaConfig(), 'ruleta').length : false });
     }
 
@@ -922,6 +1104,31 @@ export default async function handler(req) {
       if (!filas.length) return json({ error: 'No vienen filas con código.' }, 400);
       await restApp('clientes_base?on_conflict=codigo', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(filas) });
       return json({ ok: true, guardadas: filas.length });
+    }
+
+    // ⏱️ Lo llama /api/push (revisar_clo) cada 3 min por el robot: manda el recordatorio automático cuando toca
+    if (accion === 'app_tick') {
+      if (!autorizado(req)) return json({ error: 'no autorizado' }, 401);
+      return json({ ok: true, recordatorio: await recordatorioPedido(false) });
+    }
+    // 📲 Configuración del módulo App de clientes (SMART-TRACK)
+    if (accion === 'app_config') {
+      if (!(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      if (req.method === 'GET') return json({ cfg: await appConfig(true), ahora: ahoraMX() });
+      const nuevo = body.cfg && typeof body.cfg === 'object' ? body.cfg : null;
+      if (!nuevo) return json({ error: 'falta cfg' }, 400);
+      if (/cigarr|tabaco|cajetilla|marlboro|camel|pall mall|delicados|vape|nicotin/i.test(JSON.stringify([nuevo.recordatorio?.titulo, nuevo.recordatorio?.cuerpo, nuevo.bienvenida?.titulo, (nuevo.exclusivas || []).map((e) => e.texto)])))
+        return json({ error: 'La app no puede anunciar tabaco (regla de Google Play).' }, 400);
+      const actual = await appConfig(true);
+      // lo que lleva el servidor (cuándo se mandó el recordatorio) no lo pisa la pantalla
+      const cfg = { ...actual, ...nuevo, recordatorio: { ...(nuevo.recordatorio || {}), ultimo: actual.recordatorio?.ultimo || null, resultado: actual.recordatorio?.resultado || null },
+        actualizado: { por: String(body.por || '').slice(0, 60), en: new Date().toISOString() } };
+      await guardarAppConfig(cfg);
+      return json({ ok: true, cfg });
+    }
+    if (req.method === 'POST' && accion === 'app_recordatorio_ahora') {
+      if (!(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      return json({ ok: true, ...(await recordatorioPedido(true, String(body.por || 'manual').slice(0, 60))) });
     }
 
     // 📅 Cuántos celulares con la app hay por día de visita (para el aviso por día)
@@ -949,17 +1156,9 @@ export default async function handler(req) {
         return json({ error: 'La app no puede anunciar tabaco (regla de Google Play). Quita esa parte del aviso.' }, 400);
       const ruta = body.ruta ? normRuta(body.ruta) : null;
       const dia = body.dia ? normDia(body.dia) : null;
-      let tokens = await restApp(`otc_app_tokens?select=token,telefono${ruta ? `&ruta=eq.${encodeURIComponent(ruta)}` : ''}&limit=5000`);
-      // 📅 Solo los clientes que se visitan ese día (ej. recordatorio un día antes de la visita)
-      if (dia) {
-        const tels = [...new Set(tokens.map((t) => t.telefono).filter(Boolean))], delDia = new Set();
-        for (let i = 0; i < tels.length; i += 150) {
-          const cli = await rest(`clientes_otc?telefono=in.(${tels.slice(i, i + 150).join(',')})&select=telefono,dia_visita`);
-          for (const c of cli) if (normDia(c.dia_visita) === dia) delDia.add(c.telefono);
-        }
-        tokens = tokens.filter((t) => delDia.has(t.telefono));
-        if (!tokens.length) return json({ error: `No hay clientes con la app que se visiten el ${dia.toLowerCase()}${ruta ? ` en ${ruta}` : ''}.` }, 404);
-      }
+      // 📅 opcional: solo los clientes que se visitan ese día
+      const tokens = await tokensDe({ ruta, dia });
+      if (dia && !tokens.length) return json({ error: `No hay clientes con la app que se visiten el ${dia.toLowerCase()}${ruta ? ` en ${ruta}` : ''}.` }, 404);
       const r = await avisarTokens(tokens, { titulo, cuerpo, datos: { tipo: 'promo' }, imagen: body.imagen || null });
       await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo, cuerpo, ruta: [ruta, dia].filter(Boolean).join(' · ') || null, tipo: dia ? 'recordatorio' : 'promo', por: String(body.por || '').slice(0, 60) || null, ...r }) }).catch(() => {});
       return json({ ok: true, celulares: tokens.length, ...r });

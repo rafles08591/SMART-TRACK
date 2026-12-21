@@ -487,7 +487,18 @@ export default async function handler(req, res) {
     }
     if (accion === 'revisar_clo') {
       if (!esRobot(req)) return res.status(401).json({ error: 'No autorizado' });
-      return res.json(await revisarClo());
+      // 📲 de paso (cada 3 min): ¿ya toca mandar el recordatorio de pedido de la app de clientes?
+      const tick = (async () => {
+        try {
+          const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 20000);
+          const r = await fetch(`https://${req.headers.host}/api/otc`, { method: 'POST', signal: ctrl.signal,
+            headers: { 'Content-Type': 'application/json', 'x-bot-token': process.env.BOT_TOKEN || '' }, body: JSON.stringify({ accion: 'app_tick' }) });
+          clearTimeout(t);
+          return (await r.json().catch(() => ({})))?.recordatorio || null;
+        } catch { return null; }
+      })();
+      const [clo, app] = await Promise.all([revisarClo(), tick]);
+      return res.json({ ...clo, appRecordatorio: app });
     }
     const u = await usuario(req);
     if (!u) return res.status(401).json({ error: 'Inicia sesión en SMART-TRACK.' });

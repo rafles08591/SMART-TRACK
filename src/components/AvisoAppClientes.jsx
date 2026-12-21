@@ -24,8 +24,8 @@ async function api(metodo, cuerpo, query = "") {
   return j;
 }
 
-export default function AvisoAppClientes() {
-  const [abierto, setAbierto] = useState(false);
+export default function AvisoAppClientes({ abiertoInicial = false }) {
+  const [abierto, setAbierto] = useState(abiertoInicial);
   const [titulo, setTitulo] = useState("");
   const [cuerpo, setCuerpo] = useState("");
   const [ruta, setRuta] = useState("");

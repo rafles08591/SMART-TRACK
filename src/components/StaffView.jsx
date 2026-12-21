@@ -69,6 +69,7 @@ import MuralCampeonesView from "./MuralCampeonesView";
 import AlmacenView from "./AlmacenView";
 import UsuariosView from "./UsuariosView";
 import PedidosOtcView from "./PedidosOtcView";
+import AppClientesView from "./AppClientesView";
 import { usePedidosOtcNuevos } from "./avisoPedidosOtc";
 
 // Módulo ALMACÉN: se agrega aquí si todavía no viene en OBJETIVO_TABS
@@ -564,7 +565,7 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
                   : (esSupervisor1 || esSupervisor2) && data.permisosPersonalizados?.[rutaPropiaStaff]
                   ? OBJETIVO_TABS.filter((t) => data.permisosPersonalizados[rutaPropiaStaff].includes(t.key))
                   : esSupervisor2
-                  ? OBJETIVO_TABS.filter((t) => ["dia", "mesa", "cuponera", "tiempos", "unidades", "tepic", "avisos", "avisos_push", "reloj_checador", "mi_fondo", "scorecard", "mural_campeones", "almacen", "carga_otc", "pedidos_otc", "actualizar"].includes(t.key))
+                  ? OBJETIVO_TABS.filter((t) => ["dia", "mesa", "cuponera", "tiempos", "unidades", "tepic", "avisos", "avisos_push", "reloj_checador", "mi_fondo", "scorecard", "mural_campeones", "almacen", "carga_otc", "pedidos_otc", "app_clientes", "actualizar"].includes(t.key))
                   : esSupervisor1
                   ? OBJETIVO_TABS.filter((t) => t.key !== "actividades_semana" && t.key !== "actividades_mes" && t.key !== "cotizador" && t.key !== "creditos" && t.key !== "tepic" && t.key !== "actividad" && t.key !== "km" && t.key !== "alta_cliente" && t.key !== "reset_pin" && t.key !== "permisos" && t.key !== "promociones_coach" && t.key !== "whatsapp_bot" && t.key !== "usuarios")
                   : OBJETIVO_TABS.filter((t) => (t.key !== "km" || puesto === "gerente") && t.key !== "alta_cliente")
@@ -836,6 +837,8 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
             <OtcVentasView data={data} persistFresco={persistFresco} rol="staff" puesto={puesto} revisorNombre={revisorNombre} />
           ) : objTab === "pedidos_otc" ? (
             <PedidosOtcView rol="staff" puesto={puesto} identidad={revisorNombre || staffUsername} />
+          ) : objTab === "app_clientes" ? (
+            <AppClientesView quien={revisorNombre || staffUsername || puesto} />
           ) : objTab === "rutas" ? (
             <RutasView stats={stats} />
           ) : objTab === "actividades_dia" ? (
