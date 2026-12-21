@@ -9,22 +9,48 @@ import { volarAlCarrito } from '../animar';
 // 🖼️ Banner grande con las promociones (se desliza solo cada 5 s)
 function Banner({ promos, carrito, cambiar, irA }) {
   const [i, setI] = useState(0);
+  const [animar, setAnimar] = useState(null); // solo se anima la entrada cuando el banner cambia solo (no al deslizar con el dedo)
   const caja = useRef(null);
+  const tocando = useRef(false);
+  const pausaHasta = useRef(0);
+  const finScroll = useRef(0);
   const n = promos.length;
+  const ir = (k, suave = true) => {
+    const el = caja.current; if (!el) return;
+    setI(k); setAnimar(promos[k]?.id ?? null);
+    el.scrollTo({ left: k * el.clientWidth, behavior: suave ? 'smooth' : 'auto' });
+  };
+  // ⏱️ Cambia solo cada 5 s, pero se pausa mientras el cliente lo toca y un rato después
   useEffect(() => {
     if (n < 2) return;
-    const t = setInterval(() => setI((x) => (x + 1) % n), 5000);
+    const t = setInterval(() => {
+      if (tocando.current || Date.now() < pausaHasta.current || document.hidden) return;
+      const el = caja.current; if (!el) return;
+      const actual = Math.round(el.scrollLeft / el.clientWidth);
+      ir((actual + 1) % n);
+    }, 5000);
     return () => clearInterval(t);
-  }, [n]);
-  useEffect(() => { caja.current?.scrollTo({ left: i * caja.current.clientWidth, behavior: 'smooth' }); }, [i]);
+  }, [n]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (i >= n && n) ir(0, false); }, [n]); // eslint-disable-line react-hooks/exhaustive-deps
+  // El punto activo se decide cuando el deslizamiento TERMINA (no a medio camino), así no se pelea con el dedo
+  const alScroll = (e) => {
+    const el = e.currentTarget;
+    clearTimeout(finScroll.current);
+    finScroll.current = setTimeout(() => {
+      const k = Math.max(0, Math.min(n - 1, Math.round(el.scrollLeft / el.clientWidth)));
+      setI((ant) => (ant === k ? ant : k));
+    }, 120);
+  };
+  const empezar = () => { tocando.current = true; setAnimar(null); };
+  const soltar = () => { tocando.current = false; pausaHasta.current = Date.now() + 7000; };
   if (!n) return null;
   return (
     <div className="banner">
-      <div className="banner-pista" ref={caja} onScroll={(e) => { const w = e.currentTarget.clientWidth; const k = Math.round(e.currentTarget.scrollLeft / w); if (k !== i && Math.abs(e.currentTarget.scrollLeft - k * w) < 4) setI(k); }}>
+      <div className="banner-pista" ref={caja} onScroll={alScroll} onTouchStart={empezar} onTouchEnd={soltar} onTouchCancel={soltar} onPointerDown={empezar} onPointerUp={soltar}>
         {promos.map((p) => {
           const pct = pctDescuento(p);
           return (
-            <div className={`banner-slide${promos[i]?.id === p.id ? ' activo' : ''}`} key={p.id}>
+            <div className={`banner-slide${animar === p.id ? ' activo' : ''}`} key={p.id}>
               <div className="banner-txt">
                 <span className="insignia"><IcoEstrella /> PROMOCIÓN DESTACADA</span>
                 <h3>{p.nombre}</h3>
@@ -47,7 +73,7 @@ function Banner({ promos, carrito, cambiar, irA }) {
           );
         })}
       </div>
-      {n > 1 && <div className="puntos">{promos.map((p, k) => <button key={p.id} aria-label={`Promoción ${k + 1}`} className={k === i ? 'on' : ''} onClick={() => setI(k)} />)}</div>}
+      {n > 1 && <div className="puntos">{promos.map((p, k) => <button key={p.id} aria-label={`Promoción ${k + 1}`} className={k === i ? 'on' : ''} onClick={() => { pausaHasta.current = Date.now() + 7000; ir(k); }} />)}</div>}
     </div>
   );
 }
