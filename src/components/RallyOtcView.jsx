@@ -91,6 +91,14 @@ function ProgresoRallyRuta({ nombreRuta, rally, data }) {
         value={cumplioFinal ? "¡YA CUBRISTE TU OBJETIVO!" : `${fmtRally(avanceTotal)} / ${fmtRally(objetivoFinal)}`}
         accent={cumplioFinal ? "#3DDC97" : metaColor(avanceTotal, objetivoFinal)}
       />
+      {objetivoFinal > 0 && !cumplioFinal && (
+        <KpiCard
+          icon={<Target size={14} />}
+          label="Te falta para ganar"
+          value={fmtRally(objetivoFinal - avanceTotal)}
+          accent="#F5B83D"
+        />
+      )}
     </div>
   );
 }
@@ -101,12 +109,15 @@ function ProgresoRallyRuta({ nombreRuta, rally, data }) {
 // en la tabla, sin mostrar el excedente.
 function ProgresoRallyAgregado({ rutas, data, rally, mostrarObjetivo }) {
   const fmtRally = rally.unidad === "piezas" ? unidades : money;
-  let sumaAvanceDia = 0, sumaObjDia = 0, sumaAvanceTotal = 0, sumaObjFinal = 0;
+  let sumaAvanceDia = 0, sumaObjDia = 0, sumaAvanceTotal = 0, sumaObjFinal = 0, sumaFalta = 0;
   const filas = (rutas || []).map((r) => {
     const a = calcularAvanceRallyRuta(data, rally, r);
     sumaAvanceDia += a.avanceDia; sumaObjDia += a.objetivoDia;
     sumaAvanceTotal += a.avanceTotal; sumaObjFinal += a.objetivoFinal;
-    return { ruta: r, ...a };
+    // Lo que le falta a cada ruta para ganar (las que ya cubrieron no restan ni suman)
+    const falta = Math.max(0, (a.objetivoFinal || 0) - (a.avanceTotal || 0));
+    sumaFalta += falta;
+    return { ruta: r, ...a, falta };
   });
   const cumplioDiaTotal = mostrarObjetivo && sumaObjDia > 0 && sumaAvanceDia >= sumaObjDia;
   const cumplioFinalTotal = mostrarObjetivo && sumaObjFinal > 0 && sumaAvanceTotal >= sumaObjFinal;
@@ -125,6 +136,14 @@ function ProgresoRallyAgregado({ rutas, data, rally, mostrarObjetivo }) {
           value={mostrarObjetivo ? (cumplioFinalTotal ? "¡YA CUBRIERON EL OBJETIVO!" : `${fmtRally(sumaAvanceTotal)} / ${fmtRally(sumaObjFinal)}`) : fmtRally(sumaAvanceTotal)}
           accent={mostrarObjetivo ? (cumplioFinalTotal ? "#3DDC97" : metaColor(sumaAvanceTotal, sumaObjFinal)) : undefined}
         />
+        {mostrarObjetivo && sumaObjFinal > 0 && (
+          <KpiCard
+            icon={<Target size={14} />}
+            label="Falta para ganar (rutas sin cubrir)"
+            value={sumaFalta > 0 ? fmtRally(sumaFalta) : "¡Todas cubiertas!"}
+            accent={sumaFalta > 0 ? "#F5B83D" : "#3DDC97"}
+          />
+        )}
       </div>
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
@@ -135,6 +154,7 @@ function ProgresoRallyAgregado({ rutas, data, rally, mostrarObjetivo }) {
               {mostrarObjetivo && <th>Obj. día</th>}
               <th>Avance total</th>
               {mostrarObjetivo && <th>Obj. final</th>}
+              {mostrarObjetivo && <th>Le falta</th>}
               <th></th>
             </tr>
           </thead>
@@ -148,6 +168,7 @@ function ProgresoRallyAgregado({ rutas, data, rally, mostrarObjetivo }) {
                   {mostrarObjetivo && <td>{fmtRally(f.objetivoDia)}</td>}
                   <td>{fmtRally(f.avanceTotal)}</td>
                   {mostrarObjetivo && <td>{fmtRally(f.objetivoFinal)}</td>}
+                  {mostrarObjetivo && <td style={{ fontWeight: 800, color: cumplio ? "#3DDC97" : "#F5B83D" }}>{cumplio ? "✓" : f.objetivoFinal > 0 ? fmtRally(f.falta) : "—"}</td>}
                   <td>
                     {cumplio && (
                       <span style={{ background: "#0f2a20", border: "1px solid #3DDC97", color: "#3DDC97", fontSize: 10, fontWeight: 700, borderRadius: 6, padding: "2px 8px" }}>
