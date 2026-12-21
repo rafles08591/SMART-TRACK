@@ -97,6 +97,9 @@ function TarjetaPedido({ p, puedeCambiar, onEstado, mostrarRuta, surtido }) {
         <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 800, color: "#E8EDF5", fontSize: 14 }}>
             {p.nombre || "Cliente sin registrar"}
+            {/^\d+$/.test(String(p.codigo_cliente || "")) && Number(p.codigo_cliente) >= 99901 && Number(p.codigo_cliente) <= 99999 && (
+              <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 900, color: "#fca5a5", border: "1px solid #f87171", borderRadius: 6, padding: "1px 6px" }}>🧪 PRUEBA · NO SURTIR</span>
+            )}
             {p.codigo_cliente && <span style={{ color: "#9AA7BD", fontWeight: 600 }}> · {p.codigo_cliente}</span>}
           </div>
           <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 2 }}>
