@@ -60,6 +60,7 @@ export const OBJETIVO_TABS = [
   { key: "altas_cliente", label: "ALTAS DE CLIENTE", unit: "special" },
   { key: "otc_ventas", label: "OTC VENTAS", unit: "special" },
   { key: "pedidos_otc", label: "PEDIDOS OTC", unit: "special" },
+  { key: "app_clientes", label: "📲 APP CLIENTES", unit: "special" },
   { key: "carga_otc", label: "CARGA OTC", unit: "special" },
   { key: "actualizar", label: "ACTUALIZAR APP", unit: "special" },
   { key: "gps_rutas", label: "GPS RUTAS", unit: "special" },

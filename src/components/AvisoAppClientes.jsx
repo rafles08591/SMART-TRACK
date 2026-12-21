@@ -1,33 +1,71 @@
 // @ts-nocheck
-// AvisoAppClientes.jsx — Manda una notificación a los celulares con la app "Marjus · Pedidos" (todas las rutas o una).
-// Reemplaza el WhatsApp de promociones para los clientes que ya tienen la app. No se puede anunciar tabaco (Google Play).
-import React, { useState } from "react";
+// AvisoAppClientes.jsx — Manda una notificación a los celulares con la app "Marjus · Pedidos": todas las rutas o una,
+// y todos los días de visita o uno (para el recordatorio de pedido un día antes de la visita). No se puede anunciar tabaco.
+import React, { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient";
 
 const RUTAS = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
+const DIAS = ["LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"];
+const BONITO = { LUNES: "Lunes", MARTES: "Martes", MIERCOLES: "Miércoles", JUEVES: "Jueves", VIERNES: "Viernes", SABADO: "Sábado" };
+// Mañana en México (el domingo no hay visita: el sábado se avisa a los del lunes)
+const diaDeManana = () => {
+  const d = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Mexico_City" }));
+  d.setDate(d.getDate() + 1);
+  if (d.getDay() === 0) d.setDate(d.getDate() + 1);
+  return DIAS[d.getDay() - 1];
+};
 
-export default function AvisoAppClientes() {
-  const [abierto, setAbierto] = useState(false);
+async function api(metodo, cuerpo, query = "") {
+  const { data } = await supabase.auth.getSession();
+  const r = await fetch(`/api/otc${query}`, { method: metodo, headers: { "Content-Type": "application/json", Authorization: `Bearer ${data?.session?.access_token || ""}` },
+    body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `error ${r.status}`);
+  return j;
+}
+
+export default function AvisoAppClientes({ abiertoInicial = false }) {
+  const [abierto, setAbierto] = useState(abiertoInicial);
   const [titulo, setTitulo] = useState("");
   const [cuerpo, setCuerpo] = useState("");
   const [ruta, setRuta] = useState("");
+  const [dia, setDia] = useState("");
+  const [conteo, setConteo] = useState(null);
   const [estado, setEstado] = useState("");
   const [ocupado, setOcupado] = useState(false);
 
+  useEffect(() => {
+    if (!abierto) return;
+    let vivo = true;
+    setConteo(null);
+    api("GET", null, `?accion=app_aviso_conteo${ruta ? `&ruta=${ruta}` : ""}`).then((j) => vivo && setConteo(j)).catch(() => vivo && setConteo({ error: true }));
+    return () => { vivo = false; };
+  }, [abierto, ruta]);
+
+  const cuantos = (d) => (conteo && !conteo.error ? (d ? conteo.dias?.[d] || 0 : conteo.total) : null);
+
+  function recordatorio() {
+    const d = diaDeManana();
+    setDia(d);
+    setTitulo("🛒 Mañana te visitamos");
+    setCuerpo(`Haz hoy tu pedido en la app y tu vendedor te lo lleva mañana ${BONITO[d].toLowerCase()}. ¡Revisa las promociones de la semana!`);
+    setEstado("");
+  }
+
   async function enviar() {
     if (!titulo.trim()) return setEstado("⚠️ Escribe el título.");
-    if (!window.confirm(`¿Mandar el aviso a ${ruta ? `los clientes de ${ruta}` : "TODOS los clientes"} con la app?`)) return;
+    const quien = `${dia ? `los clientes que se visitan el ${BONITO[dia].toUpperCase()}` : "TODOS los clientes"}${ruta ? ` de ${ruta}` : ""}`;
+    if (!window.confirm(`¿Mandar el aviso a ${quien} con la app?`)) return;
     setOcupado(true); setEstado("Enviando…");
     try {
-      const { data } = await supabase.auth.getSession();
-      const r = await fetch("/api/otc", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${data?.session?.access_token || ""}` },
-        body: JSON.stringify({ accion: "app_aviso", titulo, cuerpo, ruta: ruta || null }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) setEstado("❌ " + (j.error || `error ${r.status}`));
-      else { setEstado(`✅ Llegó a ${j.enviados} de ${j.celulares} celulares${j.fallidos ? ` · ${j.fallidos} fallaron` : ""}.`); setTitulo(""); setCuerpo(""); }
+      const j = await api("POST", { accion: "app_aviso", titulo, cuerpo, ruta: ruta || null, dia: dia || null });
+      setEstado(`✅ Llegó a ${j.enviados} de ${j.celulares} celulares${j.fallidos ? ` · ${j.fallidos} fallaron` : ""}.`); setTitulo(""); setCuerpo("");
     } catch (e) { setEstado("❌ " + (e?.message || e)); }
     setOcupado(false);
   }
+
+  const chip = (on) => ({ padding: "6px 11px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, cursor: "pointer",
+    border: `1px solid ${on ? "#22d3ee" : "#334155"}`, background: on ? "rgba(34,211,238,.15)" : "transparent", color: on ? "#67e8f9" : "#cbd5e1" });
 
   return (
     <div className="card" style={{ padding: 14, marginBottom: 12 }}>
@@ -38,13 +76,25 @@ export default function AvisoAppClientes() {
       {abierto && (
         <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
           <div style={{ fontSize: 12, color: "#9AA7BD" }}>Les llega como notificación a los clientes que tienen la app Marjus · Pedidos. No se puede anunciar tabaco.</div>
+          <button className="btn-ghost" onClick={recordatorio} style={{ fontSize: 13 }}>
+            📅 Recordatorio de pedido para los que visitamos mañana ({BONITO[diaDeManana()]})
+          </button>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "#9AA7BD", marginTop: 2 }}>Día de visita</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <span style={chip(!dia)} onClick={() => setDia("")}>Todos{cuantos("") != null ? ` (${cuantos("")})` : ""}</span>
+            {DIAS.map((d) => (
+              <span key={d} style={chip(dia === d)} onClick={() => setDia(d)}>{BONITO[d]}{cuantos(d) != null ? ` (${cuantos(d)})` : ""}</span>
+            ))}
+          </div>
           <input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={120} placeholder="Título (ej. 🎉 Vualá Vainilla 11x10 esta semana)" style={{ padding: "8px 10px", fontSize: 13 }} />
           <textarea value={cuerpo} onChange={(e) => setCuerpo(e.target.value)} maxLength={500} rows={3} placeholder="Mensaje (opcional)" style={{ padding: "8px 10px", fontSize: 13 }} />
           <select value={ruta} onChange={(e) => setRuta(e.target.value)} style={{ padding: "8px 10px", fontSize: 13 }}>
             <option value="">Todas las rutas</option>
             {RUTAS.map((r) => <option key={r} value={r}>{r}</option>)}
           </select>
-          <button className="btn-ghost" disabled={ocupado} onClick={enviar} style={{ fontSize: 13 }}>{ocupado ? "Enviando…" : "📣 Mandar aviso"}</button>
+          <button className="btn-ghost" disabled={ocupado} onClick={enviar} style={{ fontSize: 13 }}>
+            {ocupado ? "Enviando…" : `📣 Mandar aviso${dia ? ` a los del ${BONITO[dia]}` : ""}${ruta ? ` · ${ruta}` : ""}${cuantos(dia) != null ? ` (${cuantos(dia)} celulares)` : ""}`}
+          </button>
           {estado && <div style={{ fontSize: 12.5, color: estado.startsWith("❌") || estado.startsWith("⚠️") ? "#f87171" : "#9AA7BD" }}>{estado}</div>}
         </div>
       )}
