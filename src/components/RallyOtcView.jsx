@@ -139,9 +139,9 @@ function ProgresoRallyAgregado({ rutas, data, rally, mostrarObjetivo }) {
         {mostrarObjetivo && sumaObjFinal > 0 && (
           <KpiCard
             icon={<Target size={14} />}
-            label="Falta para ganar (rutas sin cubrir)"
-            value={sumaFalta > 0 ? fmtRally(sumaFalta) : "¡Todas cubiertas!"}
-            accent={sumaFalta > 0 ? "#F5B83D" : "#3DDC97"}
+            label="Falta para ganar (equipo)"
+            value={cumplioFinalTotal ? "¡Objetivo cubierto!" : fmtRally(sumaObjFinal - sumaAvanceTotal)}
+            accent={cumplioFinalTotal ? "#3DDC97" : "#F5B83D"}
           />
         )}
       </div>
