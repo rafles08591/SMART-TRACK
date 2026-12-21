@@ -86,7 +86,8 @@ export default function AppClientesView({ quien }) {
         return setEstado(`⚠️ La promo "${e.nombre || prodDe(e.producto_id)?.nombre}" no tiene a quién aplicarse (elige clientes, ruta, día o sin pedido).`);
       if (e.tipo === "regalo" && !(Number(e.lleva) > Number(e.paga) && Number(e.paga) > 0)) return setEstado(`⚠️ En "${e.nombre || "la promo"}", "lleva" debe ser mayor que "paga" (ej. lleva 11 paga 10).`);
     }
-    if (cfg.bienvenida?.activo && cfg.bienvenida.tipo === "producto" && !cfg.bienvenida.producto_id) return setEstado("⚠️ Elige el producto de regalo del primer pedido.");
+    if (cfg.bienvenida?.activo && (cfg.bienvenida.tipo || "producto") === "producto" && (cfg.bienvenida.libre ? !String(cfg.bienvenida.libre_nombre || "").trim() : !cfg.bienvenida.producto_id))
+      return setEstado(cfg.bienvenida.libre ? "⚠️ Escribe el nombre del regalo." : "⚠️ Elige el producto de regalo del primer pedido.");
     setOcupado(true); setEstado("Guardando…");
     try {
       const j = await api("POST", { accion: "app_config", cfg, por: quien });
@@ -225,10 +226,24 @@ export default function AppClientesView({ quien }) {
             {[["producto", "Producto de regalo"], ["pct", "% de descuento"], ["pesos", "$ de descuento"]].map(([k, t]) => <span key={k} style={chip((bien.tipo || "producto") === k)} onClick={() => setBien("tipo", k)}>{t}</span>)}
           </div>
           {(bien.tipo || "producto") === "producto" && (
-            <div style={{ display: "grid", gridTemplateColumns: "3fr 1fr", gap: 8 }}>
-              <div><label style={lbl}>Producto</label><SelectProducto productos={productos} value={bien.producto_id} onChange={(v) => setBien("producto_id", v)} /></div>
-              <div><label style={lbl}>Piezas</label><input style={inp} inputMode="numeric" value={bien.cantidad ?? 1} onChange={(e) => setBien("cantidad", e.target.value.replace(/\D/g, ""))} /></div>
-            </div>
+            <>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                <span style={chip(!bien.libre)} onClick={() => setCfg((c) => ({ ...c, bienvenida: { ...c.bienvenida, libre: false } }))}>Del catálogo de la app</span>
+                <span style={chip(!!bien.libre)} onClick={() => setCfg((c) => ({ ...c, bienvenida: { ...c.bienvenida, libre: true, producto_id: null } }))}>✏️ Otro producto (no está en la lista)</span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "3fr 1fr", gap: 8 }}>
+                {bien.libre
+                  ? <div><label style={lbl}>Nombre del regalo</label><input style={inp} maxLength={80} value={bien.libre_nombre || ""} onChange={(e) => setBien("libre_nombre", e.target.value)} placeholder="Ej. Encendedor Clipper Mini" /></div>
+                  : <div><label style={lbl}>Producto</label><SelectProducto productos={productos} value={bien.producto_id} onChange={(v) => setBien("producto_id", v)} /></div>}
+                <div><label style={lbl}>Piezas</label><input style={inp} inputMode="numeric" value={bien.cantidad ?? 1} onChange={(e) => setBien("cantidad", e.target.value.replace(/\D/g, ""))} /></div>
+              </div>
+              {bien.libre && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <div><label style={lbl}>Código PowerStreet (opcional)</label><input style={inp} inputMode="numeric" value={bien.libre_codigo || ""} onChange={(e) => setBien("libre_codigo", e.target.value)} placeholder="0412" /></div>
+                  <div><label style={lbl}>Valor por pieza (opcional)</label><input style={inp} inputMode="decimal" value={bien.libre_valor ?? ""} onChange={(e) => setBien("libre_valor", e.target.value)} placeholder="Para el ahorro" /></div>
+                </div>
+              )}
+            </>
           )}
           {bien.tipo === "pct" && <><label style={lbl}>% de descuento</label><input style={{ ...inp, width: 120 }} inputMode="numeric" value={bien.pct ?? ""} onChange={(e) => setBien("pct", e.target.value.replace(/\D/g, ""))} placeholder="10" /></>}
           {bien.tipo === "pesos" && <><label style={lbl}>Pesos de descuento</label><input style={{ ...inp, width: 120 }} inputMode="decimal" value={bien.pesos ?? ""} onChange={(e) => setBien("pesos", e.target.value)} placeholder="30" /></>}

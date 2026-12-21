@@ -331,12 +331,15 @@ async function bienvenidaPara(tel) {
   const cfg = await appConfig();
   const b = cfg.bienvenida;
   if (!b || !b.activo || !tel) return null;
-  if (b.tipo === 'producto' && !b.producto_id) return null;
+  const libre = (b.tipo || 'producto') === 'producto' && b.libre && String(b.libre_nombre || '').trim();
+  if ((b.tipo || 'producto') === 'producto' && !libre && !b.producto_id) return null;
   const [ya] = await rest(`pedidos_otc?telefono=eq.${tel}&origen=eq.app&estado=neq.cancelado&select=id&limit=1`).catch(() => [{}]);
   if (ya) return null;
   let prod = null;
-  if (b.tipo === 'producto') [prod] = await rest(`catalogo_otc?id=eq.${Number(b.producto_id)}&select=*`).catch(() => []);
-  if (b.tipo === 'producto' && !prod) return null;
+  // ✏️ regalo que no está en el catálogo de la app (se escribe a mano en el módulo)
+  if (libre) prod = { nombre: libre, codigo: String(b.libre_codigo || '').trim() || null, presentacion: '', precio: Number(b.libre_valor) || 0 };
+  else if ((b.tipo || 'producto') === 'producto') [prod] = await rest(`catalogo_otc?id=eq.${Number(b.producto_id)}&select=*`).catch(() => []);
+  if ((b.tipo || 'producto') === 'producto' && !prod) return null;
   return { ...b, prod, titulo: textoBienvenida(b, prod), minimo: Number(b.minimo) || 0 };
 }
 const MARCA_BIENVENIDA = '🎁 PRIMER PEDIDO EN LA APP';
@@ -887,8 +890,10 @@ export default async function handler(req) {
         const cfgB = (await appConfig()).bienvenida;
         if (cfgB?.activo) {
           let prodB = null;
-          if (cfgB.tipo === 'producto') [prodB] = await rest(`catalogo_otc?id=eq.${Number(cfgB.producto_id)}&select=*`).catch(() => []);
-          if (cfgB.tipo !== 'producto' || prodB) {
+          if ((cfgB.tipo || 'producto') === 'producto' && cfgB.libre && String(cfgB.libre_nombre || '').trim())
+            prodB = { nombre: String(cfgB.libre_nombre).trim(), codigo: String(cfgB.libre_codigo || '').trim() || null, presentacion: '', precio: Number(cfgB.libre_valor) || 0 };
+          else if ((cfgB.tipo || 'producto') === 'producto') [prodB] = await rest(`catalogo_otc?id=eq.${Number(cfgB.producto_id)}&select=*`).catch(() => []);
+          if ((cfgB.tipo || 'producto') !== 'producto' || prodB) {
             const b = aplicarBienvenida({ ...cfgB, prod: prodB, titulo: textoBienvenida(cfgB, prodB), minimo: Number(cfgB.minimo) || 0 }, productos);
             productos = b.productos;
             if (b.descuento) productos = [...productos, { id: null, bienvenida: true, producto: '🎁 Descuento de bienvenida', cantidad: 1, precio: -b.descuento, precio_normal: 0, promo: true, regalo: 0, importe: -b.descuento }];
@@ -1117,7 +1122,7 @@ export default async function handler(req) {
       if (req.method === 'GET') return json({ cfg: await appConfig(true), ahora: ahoraMX() });
       const nuevo = body.cfg && typeof body.cfg === 'object' ? body.cfg : null;
       if (!nuevo) return json({ error: 'falta cfg' }, 400);
-      if (/cigarr|tabaco|cajetilla|marlboro|camel|pall mall|delicados|vape|nicotin/i.test(JSON.stringify([nuevo.recordatorio?.titulo, nuevo.recordatorio?.cuerpo, nuevo.bienvenida?.titulo, (nuevo.exclusivas || []).map((e) => e.texto)])))
+      if (/cigarr|tabaco|cajetilla|marlboro|camel|pall mall|delicados|vape|nicotin/i.test(JSON.stringify([nuevo.recordatorio?.titulo, nuevo.recordatorio?.cuerpo, nuevo.bienvenida?.titulo, nuevo.bienvenida?.libre ? nuevo.bienvenida?.libre_nombre : '', (nuevo.exclusivas || []).map((e) => e.texto)])))
         return json({ error: 'La app no puede anunciar tabaco (regla de Google Play).' }, 400);
       const actual = await appConfig(true);
       // lo que lleva el servidor (cuándo se mandó el recordatorio) no lo pisa la pantalla
