@@ -357,6 +357,12 @@ const telOculto = (t) => (t ? `•••• ${String(t).slice(-4)}` : '');
 // 🧪 Cuenta de prueba para el revisor de Google Play (OTC_APP_DEMO='99999:246810'): si no existe, se crea sola,
 // inactiva (no le llegan cuponeras ni recordatorios por WhatsApp) y con un teléfono ficticio.
 const TEL_DEMO = '520000099999';
+// 🧪 Cuentas de prueba para testers (OTC_APP_PRUEBAS='99901-99915'): entran con su número REAL y el código llega por
+// WhatsApp de verdad; sus pedidos sí se registran pero salen marcados "PRUEBA - NO SURTIR", no avisan a nadie y no reciben
+// cuponeras (quedan inactivas para los envíos masivos).
+const [PRUEBA_DESDE, PRUEBA_HASTA] = String(process.env.OTC_APP_PRUEBAS || '99901-99915').split('-').map((x) => Number(String(x).replace(/\D/g, '')) || 0);
+const esPrueba = (codigo) => { const n = Number(String(codigo ?? '').replace(/\D/g, '')); return !!n && n >= PRUEBA_DESDE && n <= PRUEBA_HASTA && String(codigo ?? '').replace(/\D/g, '').replace(/^0+/, '').length === String(n).length; };
+const NOMBRE_PRUEBA = (codigo) => `PRUEBA ${String(Number(String(codigo).replace(/\D/g, '')) - PRUEBA_DESDE + 1).padStart(2, '0')} - NO SURTIR`;
 async function asegurarDemo(v) {
   if (!APP_DEMO[0] || !v.some((x) => codigoVariantes(APP_DEMO[0]).includes(x))) return null;
   const fila = { telefono: TEL_DEMO, codigo_cliente: APP_DEMO[0], nombre: 'CUENTA DE PRUEBA (Google Play) - NO SURTIR', ruta: 'J201', dia_visita: 'LUNES', activo: false, actualizado_en: new Date().toISOString() };
@@ -378,6 +384,8 @@ async function buscarPorCodigo(codigo) {
   if (base && !otc) [otc] = await rest(`clientes_otc?codigo_cliente=${enLista([...new Set([...codigoVariantes(base.codigo), ...codigoVariantes(base.codigo_pwst)])])}&select=*&limit=1`);
   let ruta = base ? { codigo_cliente: base.codigo, nombre: base.nombre, ruta: base.ruta, dia: base.dia } : null;
   if (!ruta) [ruta] = await rest(`clientes_ruta?codigo_cliente=${enLista(v)}&select=codigo_cliente,nombre,ruta,dia&limit=1`);
+  // 🧪 código de prueba: no está en la base de JMD, se arma aquí
+  if (!ruta && !otc && esPrueba(codigo)) { const c = String(Number(String(codigo).replace(/\D/g, ''))); ruta = { codigo_cliente: c, nombre: NOMBRE_PRUEBA(c), ruta: 'J201', dia: 'LUNES' }; }
   return { ruta, otc };
 }
 function vistaOtc(c) {
@@ -674,7 +682,8 @@ export default async function handler(req) {
         const ahora = new Date().toISOString();
         if (!otc) {
           // ✅ Alta del cliente desde la app (sus datos salen de la base de JMD)
-          const fila2 = { telefono: tel, ruta: normRuta(base.ruta), codigo_cliente: base.codigo_cliente, nombre: base.nombre || '', dia_visita: base.dia ? normDia(base.dia) : null, activo: true, actualizado_en: ahora };
+          const fila2 = { telefono: tel, ruta: normRuta(base.ruta), codigo_cliente: base.codigo_cliente, nombre: base.nombre || '', dia_visita: base.dia ? normDia(base.dia) : null,
+            activo: !esPrueba(base.codigo_cliente), actualizado_en: ahora }; // las de prueba no reciben cuponeras
           try { await rest('clientes_otc', { method: 'POST', body: JSON.stringify({ ...fila2, origen: 'app' }) }); }
           catch (e) { if (!/origen/i.test(String(e.message))) throw e; await rest('clientes_otc', { method: 'POST', body: JSON.stringify(fila2) }); }
         } else if (otc.telefono !== tel) {
@@ -873,23 +882,24 @@ export default async function handler(req) {
           lineaPremio = `\n🎟️ Premio rascadito: ${vp.titulo}${desc ? ` (−$${desc})` : ' — entregar con el pedido'}`;
         }
       }
+      const prueba = esPrueba(cli.codigo_cliente);
       const pedido = await guardarPedido({
         telefono: tel,
         codigo_cliente: cli.codigo_cliente || null,
-        nombre: cli.nombre || nombreEscrito || null,
+        nombre: prueba ? NOMBRE_PRUEBA(cli.codigo_cliente) : (cli.nombre || nombreEscrito || null),
         ruta: cli.ruta ? normRuta(cli.ruta) : null,
         dia_visita: cli.dia_visita || null,
         origen: esApp ? 'app' : 'web',
         productos,
         texto: productos.map((p) => `${p.cantidad} x ${p.producto} · $${p.importe}${p.regalo ? ` + ${p.regalo} de regalo 🎁` : p.promo ? ' (promo)' : ''}`).join('\n') + lineaPremio,
         total,
-        nota: [premioAplicado ? `🎟️ PREMIO RASCADITO: ${premioAplicado.titulo}${premioAplicado.descuento ? ` (ya descontado −$${premioAplicado.descuento})` : ' — ENTREGAR'}` : '',
+        nota: [prueba ? '🧪 PEDIDO DE PRUEBA (tester de la app) — NO SURTIR' : '', premioAplicado ? `🎟️ PREMIO RASCADITO: ${premioAplicado.titulo}${premioAplicado.descuento ? ` (ya descontado −$${premioAplicado.descuento})` : ' — ENTREGAR'}` : '',
           nota, !cli.telefono ? 'Cliente NO registrado en la base de la cuponera' : ''].filter(Boolean).join(' · ') || null,
       });
       if (premioAplicado) {
         await rest(`otc_rascas?telefono=eq.${tel}&semana=eq.${rasca.semana}`, { method: 'PATCH', body: JSON.stringify({ usado_en: new Date().toISOString(), pedido_id: pedido.id }) }).catch(() => {});
       }
-      await avisar(pedido);
+      if (!prueba) await avisar(pedido); // los de prueba no avisan a nadie
       if (!esApp) await marcarEnvio(tel, 'pedido_en');
       return json({ ok: true, folio: pedido.id, total, ahorro, regalos, dia_visita: pedido.dia_visita, registrado: !!cli.telefono,
         nombre: pedido.nombre, c: cli.telefono ? `${tel}.${await firma(tel)}` : null, premio: premioAplicado, premio_aviso: premioAviso,
