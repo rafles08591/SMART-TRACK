@@ -924,6 +924,20 @@ export default async function handler(req) {
       return json({ ok: true, guardadas: filas.length });
     }
 
+    // 📅 Cuántos celulares con la app hay por día de visita (para el aviso por día)
+    if (req.method === 'GET' && accion === 'app_aviso_conteo') {
+      if (!autorizado(req) && !(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      const ruta = url.searchParams.get('ruta') ? normRuta(url.searchParams.get('ruta')) : null;
+      const tokens = await restApp(`otc_app_tokens?select=telefono${ruta ? `&ruta=eq.${encodeURIComponent(ruta)}` : ''}&limit=5000`);
+      const tels = [...new Set(tokens.map((t) => t.telefono).filter(Boolean))];
+      const dias = {};
+      for (let i = 0; i < tels.length; i += 150) {
+        const cli = await rest(`clientes_otc?telefono=in.(${tels.slice(i, i + 150).join(',')})&select=telefono,dia_visita`);
+        for (const c of cli) { const d = normDia(c.dia_visita) || 'SIN DIA'; dias[d] = (dias[d] || 0) + 1; }
+      }
+      return json({ total: tels.length, dias });
+    }
+
     if (req.method === 'POST' && (accion === 'app_aviso' || accion === 'app_aviso_pedido')) {
       if (!autorizado(req) && !(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
       if (!fcmConfigurado()) return json({ error: 'Falta FIREBASE_SERVICE_ACCOUNT en Vercel.' }, 500);
@@ -934,9 +948,20 @@ export default async function handler(req) {
       if (/cigarr|tabaco|cajetilla|marlboro|camel|pall mall|delicados|vape|nicotin/i.test(`${titulo} ${cuerpo}`))
         return json({ error: 'La app no puede anunciar tabaco (regla de Google Play). Quita esa parte del aviso.' }, 400);
       const ruta = body.ruta ? normRuta(body.ruta) : null;
-      const tokens = await restApp(`otc_app_tokens?select=token${ruta ? `&ruta=eq.${encodeURIComponent(ruta)}` : ''}&limit=5000`);
+      const dia = body.dia ? normDia(body.dia) : null;
+      let tokens = await restApp(`otc_app_tokens?select=token,telefono${ruta ? `&ruta=eq.${encodeURIComponent(ruta)}` : ''}&limit=5000`);
+      // 📅 Solo los clientes que se visitan ese día (ej. recordatorio un día antes de la visita)
+      if (dia) {
+        const tels = [...new Set(tokens.map((t) => t.telefono).filter(Boolean))], delDia = new Set();
+        for (let i = 0; i < tels.length; i += 150) {
+          const cli = await rest(`clientes_otc?telefono=in.(${tels.slice(i, i + 150).join(',')})&select=telefono,dia_visita`);
+          for (const c of cli) if (normDia(c.dia_visita) === dia) delDia.add(c.telefono);
+        }
+        tokens = tokens.filter((t) => delDia.has(t.telefono));
+        if (!tokens.length) return json({ error: `No hay clientes con la app que se visiten el ${dia.toLowerCase()}${ruta ? ` en ${ruta}` : ''}.` }, 404);
+      }
       const r = await avisarTokens(tokens, { titulo, cuerpo, datos: { tipo: 'promo' }, imagen: body.imagen || null });
-      await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo, cuerpo, ruta, tipo: 'promo', por: String(body.por || '').slice(0, 60) || null, ...r }) }).catch(() => {});
+      await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo, cuerpo, ruta: [ruta, dia].filter(Boolean).join(' · ') || null, tipo: dia ? 'recordatorio' : 'promo', por: String(body.por || '').slice(0, 60) || null, ...r }) }).catch(() => {});
       return json({ ok: true, celulares: tokens.length, ...r });
     }
 
