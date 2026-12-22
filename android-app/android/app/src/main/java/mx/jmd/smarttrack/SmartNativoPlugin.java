@@ -291,6 +291,70 @@ public class SmartNativoPlugin extends Plugin {
         return sfConfiado;
     }
 
+    // 💾 Guarda un archivo que generó la app web (PDF, Excel, imagen) y lo abre.
+    // El WebView de Android ignora las descargas "blob:"; la página manda el archivo en base64.
+    // Android 10+: queda en Descargas/SMART-TRACK (se ve en "Archivos"). Android viejo: en la carpeta de la app.
+    @PluginMethod
+    public void guardarArchivo(final PluginCall call) {
+        final String nombre0 = call.getString("nombre", "archivo");
+        final String mime0 = call.getString("mime", "application/octet-stream");
+        final String b64 = call.getString("base64", "");
+        if (b64 == null || b64.isEmpty()) { call.reject("Archivo vacío"); return; }
+        final Context c = getContext();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    String nombre = nombre0.replaceAll("[\\\\/:*?\"<>|]", "_");
+                    String mime = (mime0 == null || mime0.isEmpty()) ? "application/octet-stream" : mime0;
+                    byte[] datos = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                    Uri uri;
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        android.content.ContentValues v = new android.content.ContentValues();
+                        v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, nombre);
+                        v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                        v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/SMART-TRACK");
+                        uri = c.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                        if (uri == null) throw new Exception("No se pudo crear el archivo en Descargas");
+                        java.io.OutputStream os = c.getContentResolver().openOutputStream(uri);
+                        os.write(datos); os.flush(); os.close();
+                    } else {
+                        java.io.File dir = new java.io.File(c.getExternalCacheDir() != null ? c.getExternalCacheDir() : c.getCacheDir(), "descargas");
+                        dir.mkdirs();
+                        java.io.File f = new java.io.File(dir, nombre);
+                        java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+                        fos.write(datos); fos.flush(); fos.close();
+                        uri = androidx.core.content.FileProvider.getUriForFile(c, c.getPackageName() + ".fileprovider", f);
+                    }
+                    JSObject r = new JSObject();
+                    r.put("ok", true);
+                    r.put("donde", Build.VERSION.SDK_INT >= 29 ? "Descargas/SMART-TRACK" : "la app");
+                    // abrir con la app que corresponda (visor de PDF, Excel, Galería…); si no hay, se ofrece compartir
+                    try {
+                        Intent ver = new Intent(Intent.ACTION_VIEW);
+                        ver.setDataAndType(uri, mime);
+                        ver.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent elegir = Intent.createChooser(ver, nombre);
+                        elegir.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        c.startActivity(elegir);
+                    } catch (Exception sinVisor) {
+                        try {
+                            Intent comp = new Intent(Intent.ACTION_SEND);
+                            comp.setType(mime);
+                            comp.putExtra(Intent.EXTRA_STREAM, uri);
+                            comp.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            Intent elegir = Intent.createChooser(comp, nombre);
+                            elegir.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            c.startActivity(elegir);
+                        } catch (Exception ignored) {}
+                    }
+                    call.resolve(r);
+                } catch (Exception e) {
+                    call.reject("No se pudo guardar: " + e.getMessage());
+                }
+            }
+        }).start();
+    }
+
     // ⬇️ Descarga el APK desde una liga y abre el instalador de Android.
     @PluginMethod
     public void instalarApk(final PluginCall call) {
