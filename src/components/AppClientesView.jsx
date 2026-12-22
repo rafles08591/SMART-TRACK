@@ -8,7 +8,7 @@ import AvisoAppClientes from "./AvisoAppClientes";
 const RUTAS = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
 const DIAS = ["LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"];
 const BONITO = { LUNES: "Lunes", MARTES: "Martes", MIERCOLES: "Miércoles", JUEVES: "Jueves", VIERNES: "Viernes", SABADO: "Sábado" };
-const TABS = [["avisos", "📣 Avisos"], ["recordatorio", "⏰ Recordatorio"], ["exclusivas", "⭐ Exclusivas"], ["bienvenida", "🎁 Primer pedido"]];
+const TABS = [["resumen", "📊 Resumen"], ["avisos", "📣 Avisos"], ["recordatorio", "⏰ Recordatorio"], ["exclusivas", "⭐ Exclusivas"], ["bienvenida", "🎁 Primer pedido"]];
 
 async function api(metodo, cuerpo, query = "") {
   const { data } = await supabase.auth.getSession();
@@ -49,7 +49,8 @@ function SelectProducto({ productos, value, onChange }) {
 }
 
 export default function AppClientesView({ quien }) {
-  const [tab, setTab] = useState("avisos");
+  const [tab, setTab] = useState("resumen");
+  const [stats, setStats] = useState(null);
   const [cfg, setCfg] = useState(null);
   const [orig, setOrig] = useState("");
   const [productos, setProductos] = useState([]);
@@ -68,6 +69,11 @@ export default function AppClientesView({ quien }) {
     } catch (e) { setEstado("❌ " + (e?.message || e)); }
   }
   useEffect(() => { cargar(); }, []);
+  useEffect(() => {
+    if (tab !== "resumen") return;
+    setStats(null);
+    api("GET", null, "?accion=app_estadisticas").then(setStats).catch((e) => setStats({ error: e?.message || String(e) }));
+  }, [tab]);
 
   const cambios = cfg && JSON.stringify(cfg) !== orig;
   const setRec = (k, v) => setCfg((c) => ({ ...c, recordatorio: { ...c.recordatorio, [k]: v } }));
@@ -119,6 +125,32 @@ export default function AppClientesView({ quien }) {
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
         {TABS.map(([k, t]) => <span key={k} style={chip(tab === k)} onClick={() => setTab(k)}>{t}</span>)}
       </div>
+
+      {tab === "resumen" && (
+        <div className="card" style={caja}>
+          {!stats ? <div style={{ color: "#9AA7BD" }}>Cargando…</div> : stats.error ? <div style={{ color: "#f87171" }}>❌ {stats.error}</div> : (
+            <>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 10 }}>
+                {[["📲 Clientes con la app", stats.clientes, "#b8f22c"], ["👀 La abrieron (7 días)", stats.abrieron7, "#67e8f9"], ["🆕 Nuevos (7 días)", stats.nuevos7, "#fbbf24"],
+                  ["🛒 Pedidos por la app (30 días)", stats.pedidos30, "#b8f22c"], ["💰 Venta por la app (30 días)", money(stats.venta30), "#b8f22c"], ["🧾 Clientes que pidieron (30 días)", stats.compradores30, "#67e8f9"]].map(([t, v, c]) => (
+                  <div key={t} style={{ padding: 12, borderRadius: 14, background: "#0b1220", border: "1px solid #1E2A42" }}>
+                    <div style={{ fontSize: 11.5, color: "#9AA7BD", fontWeight: 700 }}>{t}</div>
+                    <div style={{ fontSize: 26, fontWeight: 900, color: c, marginTop: 4 }}>{v}</div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 14, fontWeight: 800, fontSize: 13 }}>Clientes con la app por ruta</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                {Object.entries(stats.porRuta || {}).sort(([a], [b]) => a.localeCompare(b)).map(([r, n]) => <span key={r} style={chip(false)}>{r}: <b>{n}</b></span>)}
+                {!Object.keys(stats.porRuta || {}).length && <span style={{ color: "#9AA7BD", fontSize: 12.5 }}>Todavía nadie.</span>}
+              </div>
+              <div style={{ fontSize: 11.5, color: "#9AA7BD", marginTop: 12 }}>
+                Cuenta los celulares que entraron a la app y aceptaron notificaciones (sin cuentas de prueba). Las descargas totales de Play Store se ven en Play Console → Estadísticas.
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {tab === "avisos" && (
         <>
@@ -254,7 +286,7 @@ export default function AppClientesView({ quien }) {
         </div>
       )}
 
-      {tab !== "avisos" && (
+      {tab !== "avisos" && tab !== "resumen" && (
         <div style={{ position: "sticky", bottom: 10, marginTop: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <button className="btn" disabled={!cambios || ocupado} onClick={guardar}>💾 Guardar cambios</button>
           {cambios && <button className="btn-ghost" onClick={() => { setCfg(JSON.parse(orig)); setEstado(""); }}>Descartar</button>}
