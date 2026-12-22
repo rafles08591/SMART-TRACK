@@ -1116,6 +1116,41 @@ export default async function handler(req) {
       if (!autorizado(req)) return json({ error: 'no autorizado' }, 401);
       return json({ ok: true, recordatorio: await recordatorioPedido(false) });
     }
+    // 📊 Cuántos clientes tienen la app (celulares registrados para avisos) y cuánto piden por ella
+    if (req.method === 'GET' && accion === 'app_estadisticas') {
+      if (!(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      let tokens = await restApp('otc_app_tokens?select=telefono,codigo_cliente,ruta,actualizado_en,creado_en&limit=5000').catch(() => null);
+      if (!tokens) tokens = await restApp('otc_app_tokens?select=telefono,codigo_cliente,ruta,actualizado_en&limit=5000');
+      tokens = tokens.filter((t) => t.telefono && !esPrueba(t.codigo_cliente) && t.telefono !== TEL_DEMO);
+      const ahora = Date.now(), dia = 86400000;
+      const porTel = new Map();
+      for (const t of tokens) {
+        const x = porTel.get(t.telefono) || { ruta: t.ruta, ult: 0, alta: Infinity };
+        x.ult = Math.max(x.ult, Date.parse(t.actualizado_en || 0) || 0);
+        x.alta = Math.min(x.alta, Date.parse(t.creado_en || t.actualizado_en || 0) || Infinity);
+        if (!x.ruta && t.ruta) x.ruta = t.ruta;
+        porTel.set(t.telefono, x);
+      }
+      const clientes = [...porTel.values()];
+      const porRuta = {};
+      for (const c of clientes) { const r = c.ruta || 'SIN RUTA'; porRuta[r] = (porRuta[r] || 0) + 1; }
+      // pedidos hechos desde la app (últimos 30 días)
+      const desde30 = new Date(ahora - 30 * dia).toISOString();
+      const peds = await rest(`pedidos_otc?origen=eq.app&creado_en=gte.${desde30}&estado=neq.cancelado&select=telefono,codigo_cliente,total,creado_en&limit=5000`).catch(() => []);
+      const pedsReales = peds.filter((p) => !esPrueba(p.codigo_cliente) && p.telefono !== TEL_DEMO);
+      const desde7 = ahora - 7 * dia;
+      return json({
+        clientes: clientes.length,
+        abrieron7: clientes.filter((c) => c.ult >= desde7).length,
+        nuevos7: clientes.filter((c) => c.alta >= desde7).length,
+        porRuta,
+        pedidos30: pedsReales.length,
+        pedidos7: pedsReales.filter((p) => Date.parse(p.creado_en) >= desde7).length,
+        venta30: redondea(pedsReales.reduce((s2, p) => s2 + (Number(p.total) || 0), 0)),
+        compradores30: new Set(pedsReales.map((p) => p.telefono)).size,
+      });
+    }
+
     // 📲 Configuración del módulo App de clientes (SMART-TRACK)
     if (accion === 'app_config') {
       if (!(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
