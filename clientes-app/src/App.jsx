@@ -24,6 +24,7 @@ export default function App() {
   const [tab, setTab] = useState('inicio');
   const [productos, setProductos] = useState([]);
   const [rasca, setRasca] = useState(null);
+  const [bienvenida, setBienvenida] = useState(null); // 🎁 regalo de su primer pedido en la app
   const [carrito, setCarrito] = useState({});
   const [modificando, setModificando] = useState(null);
   const [error, setError] = useState('');
@@ -50,7 +51,7 @@ export default function App() {
     setError('');
     try {
       const r = await get({ accion: 'catalogo', app: '1', c: sesion.c });
-      setProductos(r.productos || []); setRasca(r.rasca || null);
+      setProductos(r.productos || []); setRasca(r.rasca || null); setBienvenida(r.bienvenida || null);
       // Igual que el catálogo web: si tiene rascadito disponible se abre solo (una vez por apertura)
       if (r.rasca?.disponible && !yaAbrioRasca.current) { yaAbrioRasca.current = true; setJuego('rasca'); }
       if (r.cliente) { const s = { ...sesion, cliente: { ...sesion.cliente, ...r.cliente } }; guardar('sesion', s); }
@@ -130,10 +131,10 @@ export default function App() {
       {act && <AvisoVersion act={act} />}
       <main key={tab} className="pantalla">
         {error && <div className="error">{error} <button className="btn-link" onClick={cargar}>Reintentar</button></div>}
-        {tab === 'inicio' && <Inicio sesion={sesion} productos={productos} rasca={rasca} carrito={carrito} cambiar={cambiar} irA={irA} abrirJuego={setJuego} />}
+        {tab === 'inicio' && <Inicio sesion={sesion} productos={productos} rasca={rasca} bienvenida={bienvenida} carrito={carrito} cambiar={cambiar} irA={irA} abrirJuego={setJuego} />}
         {tab === 'catalogo' && <Catalogo productos={productos} carrito={carrito} cambiar={cambiar} />}
         {tab === 'promos' && <Catalogo productos={productos} carrito={carrito} cambiar={cambiar} soloPromos />}
-        {tab === 'carrito' && <Carrito sesion={sesion} productos={productos} carrito={carrito} cambiar={cambiar} vaciar={() => { setCarrito({}); setModificando(null); }}
+        {tab === 'carrito' && <Carrito sesion={sesion} productos={productos} bienvenida={modificando ? null : bienvenida} carrito={carrito} cambiar={cambiar} vaciar={() => { setCarrito({}); setModificando(null); }}
           modificando={modificando} cancelarModificar={() => { setModificando(null); setCarrito({}); }} alTerminar={(t) => { cargar(); irA('inicio' === t ? 'inicio' : t); if (t === 'inicio') abrirRuletaTrasPedido(); }} />}
         {tab === 'pedidos' && <Pedidos sesion={sesion} cargarEnCarrito={cargarEnCarrito} alExpirar={salir} />}
         {tab === 'cuenta' && <Cuenta sesion={sesion} salir={salir} alTocarAviso={alTocarAviso} />}

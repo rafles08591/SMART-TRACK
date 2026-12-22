@@ -399,3 +399,11 @@ body::after { background: radial-gradient(circle, rgba(31,122,58,.35), transpare
 .ligero .carrusel.cristal .pcard { rotate: none; scale: none; translate: none; opacity: 1; will-change: auto; }
 .ligero .carrusel.cristal .pcard::after, .ligero .banner::after, .ligero .btn-lima::after, .ligero .juego::after { display: none; }
 .ligero .banner-img img, .ligero .marca-ico, .ligero .bc-ico svg, .ligero .c-whats svg, .ligero .juego-ico, .ligero .banner-pct { animation: none; }
+
+/* 🎁 Regalo del primer pedido en la app */
+.regalo-bienvenida{border-color:var(--lima)!important;background:linear-gradient(135deg,rgba(184,242,44,.16),rgba(184,242,44,.04))!important;box-shadow:0 0 18px rgba(184,242,44,.22);animation:latidoRegalo 2.4s ease-in-out infinite}
+.regalo-bienvenida .juego-ico{animation:brincaRegalo 1.6s ease-in-out infinite}
+.regalo-nota{border:1px solid rgba(184,242,44,.45);background:rgba(184,242,44,.08);border-radius:14px;padding:10px 12px}
+@keyframes latidoRegalo{50%{box-shadow:0 0 28px rgba(184,242,44,.4)}}
+@keyframes brincaRegalo{0%,100%{transform:translateY(0) rotate(0)}30%{transform:translateY(-4px) rotate(-8deg)}60%{transform:translateY(0) rotate(6deg)}}
+@media (prefers-reduced-motion:reduce){.regalo-bienvenida,.regalo-bienvenida .juego-ico{animation:none}}
