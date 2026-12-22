@@ -118,7 +118,7 @@ function Fila({ titulo, lista, carrito, cambiar, verTodas }) {
 }
 
 // Inicio: saludo, banner de promociones, rascadito / ruleta y carruseles
-export default function Inicio({ sesion, productos, rasca, carrito, cambiar, irA, abrirJuego }) {
+export default function Inicio({ sesion, productos, rasca, bienvenida, carrito, cambiar, irA, abrirJuego }) {
   const promos = productos.filter((p) => p.promo);
   const destacados = productos.filter((p) => p.destacado && !p.promo);
   const nombre = String(sesion.cliente?.nombre || '').split(/\s+/).slice(0, 2).join(' ');
@@ -134,6 +134,12 @@ export default function Inicio({ sesion, productos, rasca, carrito, cambiar, irA
 
       <Banner promos={ofertas.slice(0, 6)} carrito={carrito} cambiar={cambiar} irA={irA} />
 
+      {bienvenida && (
+        <button className="juego regalo-bienvenida" onClick={() => irA('catalogo')}>
+          <span className="juego-ico">🎁</span>
+          <span><b>¡Tu primer pedido tiene regalo!</b><small>{bienvenida.titulo}{bienvenida.minimo ? ` · compra mínima $${bienvenida.minimo}` : ''}</small></span><IcoChevron />
+        </button>
+      )}
       {rasca?.disponible && (
         <button className="juego" onClick={() => abrirJuego('rasca')}>
           <span className="juego-ico">🎟️</span><span><b>Tienes un rascadito esta semana</b><small>Ráscalo y descubre tu premio</small></span><IcoChevron />

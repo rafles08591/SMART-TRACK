@@ -5,7 +5,7 @@ import { dinero, linea } from '../precios';
 import { Contador } from './Producto';
 import { Confeti } from './Rascadito';
 
-export default function Carrito({ sesion, productos, carrito, cambiar, vaciar, modificando, cancelarModificar, alTerminar }) {
+export default function Carrito({ sesion, productos, bienvenida, carrito, cambiar, vaciar, modificando, cancelarModificar, alTerminar }) {
   const [nota, setNota] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState('');
@@ -65,6 +65,7 @@ export default function Carrito({ sesion, productos, carrito, cambiar, vaciar, m
           {regalos > 0 && <div className="nota">🎁 Te llevas {regalos} {regalos === 1 ? "pieza" : "piezas"} de regalo.</div>}
           {!modificando && <textarea value={nota} onChange={(e) => setNota(e.target.value)} maxLength={300} rows={2} placeholder="Nota para tu vendedor (opcional)" />}
           <p className="ayuda">El total final lo confirma el sistema con los precios del día. Pagas al recibir tu pedido.</p>
+          {bienvenida && <p className="nota regalo-nota">🎁 <b>Regalo de bienvenida:</b> {bienvenida.titulo}{bienvenida.minimo ? ` (con compra mínima de $${bienvenida.minimo})` : ''}. Se aplica al enviar este pedido.</p>}
           <button className="btn" disabled={ocupado} onClick={enviar}>{ocupado ? 'Enviando…' : modificando ? `Guardar cambios del #${modificando}` : 'Enviar pedido'}</button>
         </>
       )}
