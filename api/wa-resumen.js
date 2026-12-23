@@ -20,6 +20,7 @@ import {
   rankingPaquetes, detectarRebases, textoRebase, leerEstado, guardarEstado,
 } from './_wa-lib.js';
 import { normalizarTabla, aBase64Url } from './_tabla-lib.js';
+import { enPausa, pareceOrden, pareceConsultaPeriodo, entenderOrden, aplicarOrden, datosPeriodo } from './_robotina-ordenes.js';
 
 export const config = { runtime: 'edge' };
 
@@ -129,7 +130,7 @@ const junta = (...partes) => partes.filter((x) => x && String(x).trim()).join('\
 
 const mencion = (tel) => (tel ? `521${String(tel).replace(/\D/g, '').slice(-10)}` : null);
 
-async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {}) {
+async function respuestaIA(c, texto, cfg, { historial = [], grupo = null, extra = null } = {}) {
   const key = process.env.OPENAI_API_KEY;
   const fallback = { texto: 'No te entendí 🤔 Escríbeme *menu* para ver qué te puedo decir.', mencionados: [] };
   if (!key) return fallback;
@@ -138,6 +139,7 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {})
       contextoDatos(c), grupo ? leerEstado('retro_grupo') : null, listaContactos(cfg), ventasPorProducto(texto, cfg),
     ]);
     if (porProducto) datos.venta_por_producto = porProducto;
+    if (extra) datos.consulta_periodo = extra;
     // Si preguntan por un producto en específico ("vuala vainilla", "switch"), la respuesta sale SOLO de
     // venta_por_producto. El total de Vuala (todos los sabores juntos) NO se manda: la IA lo confundía
     // (decía que un Vualá de CHOCOLATE era de vainilla).
@@ -180,6 +182,7 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {})
       prioridad.length ? `PRIORIDAD DE HOY (lo pidió el gerente): ${prioridad.join(', ')}. Cuando des consejos o digas qué le falta a alguien, hazle énfasis a estos indicadores primero, con sus números.` : '',
       'RALLY OTC: usa SOLO "rallies_otc". Cada rally trae su "ranking" ya ordenado (lugar 1 = el que va MEJOR; el último lugar = el más abajo), con "hoy"/"meta_hoy"/"pct_hoy" (lo de hoy) y "acumulado"/"meta_final"/"pct_final" (todo el rally). No mezcles lo de hoy con el acumulado: dilo siempre con su etiqueta ("hoy" o "acumulado"). Unidad: piezas = pz, pesos = $. Si preguntan por el avance del rally da: total del equipo, los de arriba y los de abajo con sus números. Si no hay rallies en los datos, di que no hay rally activo con datos cargados.',
       'PARTIDAS: si en los datos viene "partida" (ej. "Segunda partida"), el avance/objetivo de volumen (MAX/OPEN/CHAMPIONS, "mes") es SOLO de esa partida: dilo con su nombre ("en la segunda partida llevas…"). Si viene "acumulado_mes", es el mes completo (las dos partidas juntas): dilo como "acumulado del mes" y no lo mezcles con la partida.',
+      'CONSULTA POR PERIODO: si viene "consulta_periodo", la pregunta es de ese rango de fechas: contesta SOLO con esos números (ya vienen sumados por ruta y del equipo), di el rango con sus fechas ("del 1 al 15 de dic") y no uses los datos de hoy. Para rallies usa "consulta_periodo.rallies" (avance dentro del rango contado). Si "por_ruta" viene vacío, di que no hay datos cargados en ese periodo.',
       'TOTALES: nunca sumes ni restes tú. Para totales usa los ya calculados ("totales_del_dia" por ruta, o los indicadores del día como "OTC del día" y "Venta del día"). Los "top" son solo los artículos principales, NO el total de la ruta.',
       'DETALLE POR PRODUCTO: si "venta_por_producto" trae "tipo_consulta": "detalle general por producto", da lo más vendido del equipo y por ruta sus artículos principales (cantidad con su unidad y pesos). Sí tienes ese detalle: nunca digas que no lo tienes. Si es mucho, resume y ofrece el detalle de una ruta.',
       'PRODUCTOS: si preguntan por la venta de un producto o artículo en específico (ej. Switch, un sabor, una presentación), contesta SOLO con "venta_por_producto": es la venta real por artículo. Si "encontrado" es false o el producto no aparece ahí, di claramente que hoy no hay venta registrada de ese producto (y la fecha del detalle). NUNCA uses las marcas, metas o porcentajes de otros indicadores para responder sobre un producto, y nunca inventes ventas.',
@@ -295,6 +298,7 @@ function pideOTC(texto) {
 
 async function modoMatutino(req) {
   const hoy = fechaMX();
+  if (await enPausa('matutino')) return json({ fecha: hoy, total: 0, mensajes: [], nota: 'mensaje de la mañana en pausa (lo pidieron a Robotina)' });
   const cfg = await configBot();
   const [lista, ultimos, fechaEq] = await Promise.all([
     contactos({ campo: 'matutino', cfg }),
@@ -547,6 +551,7 @@ async function modoDia(req) {
   const hoy = fechaMX();
   const cfg = await configBot();
   if (cfg?.avanceDiaActivo === false) return json({ fecha: hoy, total: 0, mensajes: [], nota: 'avance del día desactivado' });
+  if (await enPausa('avances')) return json({ fecha: hoy, total: 0, mensajes: [], nota: 'avances en pausa (lo pidieron a Robotina)' });
   const fecha = await fechaUltimoCorte({ hasta: hoy });
   if (!fecha) return json({ fecha: hoy, total: 0, mensajes: [] });
   const [lista, filas, todos] = await Promise.all([
@@ -627,6 +632,7 @@ async function modoDia(req) {
 
 async function modoAlerta() {
   const hoy = fechaMX();
+  if (await enPausa('alertas')) return json({ fecha: hoy, total: 0, mensajes: [], nota: 'alertas en pausa (lo pidieron a Robotina)' });
   const cfg = await configBot();
   const umbral = Number(cfg?.umbralAlerta) > 0 ? Number(cfg.umbralAlerta) : 70;
   const [lista, filasHoy, sup, todos] = await Promise.all([
@@ -905,6 +911,27 @@ async function modoBot(req) {
 
   const cmd = comando(body.texto);
   const textoOriginal = body.texto || '';
+
+  // 🤖 Órdenes en lenguaje normal ("Robotina, detén los avances") y consultas por periodo ("¿cómo vamos del 1 al 15?")
+  const esOrden = pareceOrden(textoOriginal), esPeriodo = !esOrden && pareceConsultaPeriodo(textoOriginal);
+  if (esOrden || esPeriodo) {
+    const o = await entenderOrden(textoOriginal, { esEquipo: c.tipo === 'equipo', fetchIA });
+    if (o && (o.accion === 'pausar' || o.accion === 'activar' || o.accion === 'estado')) {
+      if (c.tipo !== 'equipo' && o.accion !== 'estado') {
+        return responder({ tipo: 'texto', texto: '🔒 Solo el jefe o un supervisor me pueden pedir que pause o active mis envíos.' });
+      }
+      const txt = await aplicarOrden(o, c.tipo === 'equipo' ? tratoDe(c) : (c.nombre || claveRuta(c.ruta)));
+      return responder({ tipo: 'texto', texto: c.tipo === 'equipo' ? `A la orden, ${tratoDe(c)} 🫡\n\n${txt}` : txt });
+    }
+    if (o && o.accion === 'periodo') {
+      const extra = await datosPeriodo(o, { soloRuta: c.tipo === 'vendedor' ? claveRuta(c.ruta) : null }).catch(() => null);
+      if (extra) {
+        const r = await respuestaIA(c, body.texto, cfg, { historial, grupo, extra });
+        return responder(await respuestaConTabla(req, r));
+      }
+    }
+    // "ninguna" o no se entendió → sigue el flujo normal
+  }
 
   if (pideSinVisita(textoOriginal)) {
     const r = await respuestaSinVisita(c, textoOriginal, req);
@@ -1386,6 +1413,7 @@ async function modoRetroGrupo(req) {
   const forzar = url.searchParams.get('forzar') === '1';
   const cfg = await configBot();
   if (cfg?.retroGrupoActivo === false) return json({ total: 0, mensajes: [], nota: 'retro del grupo desactivada' });
+  if (!forzar && (await enPausa('retro'))) return json({ total: 0, mensajes: [], nota: 'retro en pausa (lo pidieron a Robotina)' });
   const { h } = horaActualMX();
   if (!forzar && (h < RETRO_DESDE || h > RETRO_HASTA)) return json({ total: 0, mensajes: [], nota: `fuera de horario (${h} h)` });
 
