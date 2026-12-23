@@ -71,6 +71,7 @@ import UsuariosView from "./UsuariosView";
 import PedidosOtcView from "./PedidosOtcView";
 import AppClientesView from "./AppClientesView";
 import { usePedidosOtcNuevos } from "./avisoPedidosOtc";
+import SelectorTramo from "./SelectorTramo";
 
 // Módulo ALMACÉN: se agrega aquí si todavía no viene en OBJETIVO_TABS
 // (constants). Si después se agrega allá, no se duplica.
@@ -100,26 +101,6 @@ function decimales(n) {
 // plano) y las filas se alternan de fondo para que sea más fácil de leer
 // de un vistazo, sobre todo en la captura que se manda por WhatsApp.
 // Selector Tramo 1 / Tramo 2 / Mes (acumulado) — solo cuando hay dos objetivos activos
-function SelectorTramo({ dobleObjetivo, vista, onVista }) {
-  if (!dobleObjetivo?.activo) return null;
-  const et = (r) => `${r.inicio?.slice(8)}–${r.fin?.slice(8)}`;
-  const ops = [
-    ["t1", `Tramo 1 · ${et(dobleObjetivo.t1 || {})}`],
-    ["t2", `Tramo 2 · ${et(dobleObjetivo.t2 || {})}`],
-    ["mes", "Mes acumulado"],
-  ];
-  return (
-    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
-      {ops.map(([k, l]) => {
-        const on = vista === k;
-        return (
-          <button key={k} onClick={() => onVista?.(k)} style={{ padding: "6px 14px", borderRadius: 999, cursor: "pointer", fontWeight: 800, fontSize: 12.5,
-            border: `1px solid ${on ? "#F2B134" : "#334155"}`, background: on ? "#F2B134" : "transparent", color: on ? "#111" : "#cbd5e1" }}>{l}</button>
-        );
-      })}
-    </div>
-  );
-}
 
 function TablaPorVendedorObjetivo({ porVendedor, objTab, objUnit, marcas, marcasSourceKey }) {
   // Qué ruta está expandida (una a la vez). Tocar el renglón de una ruta
