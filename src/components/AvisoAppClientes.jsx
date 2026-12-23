@@ -31,6 +31,10 @@ export default function AvisoAppClientes({ abiertoInicial = false }) {
   const [ruta, setRuta] = useState("");
   const [dia, setDia] = useState("");
   const [conteo, setConteo] = useState(null);
+  const [modo, setModo] = useState("grupo"); // grupo | cliente
+  const [busca, setBusca] = useState("");
+  const [encontrados, setEncontrados] = useState([]);
+  const [elegido, setElegido] = useState(null);
   const [estado, setEstado] = useState("");
   const [ocupado, setOcupado] = useState(false);
 
@@ -41,6 +45,25 @@ export default function AvisoAppClientes({ abiertoInicial = false }) {
     api("GET", null, `?accion=app_aviso_conteo${ruta ? `&ruta=${ruta}` : ""}`).then((j) => vivo && setConteo(j)).catch(() => vivo && setConteo({ error: true }));
     return () => { vivo = false; };
   }, [abierto, ruta]);
+
+  // 🔎 buscar cliente (con una pausa para no consultar en cada letra)
+  useEffect(() => {
+    if (modo !== "cliente" || busca.trim().length < 2) { setEncontrados([]); return; }
+    const t = setTimeout(() => {
+      api("GET", null, `?accion=app_buscar_cliente&q=${encodeURIComponent(busca.trim())}`).then((j) => setEncontrados(j.clientes || [])).catch(() => setEncontrados([]));
+    }, 350);
+    return () => clearTimeout(t);
+  }, [busca, modo]);
+
+  async function probar() {
+    if (!titulo.trim()) return setEstado("⚠️ Escribe el título.");
+    setOcupado(true); setEstado("Enviando a las cuentas de prueba…");
+    try {
+      const j = await api("POST", { accion: "app_aviso", titulo, cuerpo, prueba: true });
+      setEstado(`🧪 Prueba: llegó a ${j.enviados} de ${j.celulares} celulares de prueba${j.fallidos ? ` · ${j.fallidos} fallaron` : ""}. Revisa cómo se ve y luego mándalo.`);
+    } catch (e) { setEstado("❌ " + (e?.message || e)); }
+    setOcupado(false);
+  }
 
   const cuantos = (d) => (conteo && !conteo.error ? (d ? conteo.dias?.[d] || 0 : conteo.total) : null);
 
@@ -54,11 +77,15 @@ export default function AvisoAppClientes({ abiertoInicial = false }) {
 
   async function enviar() {
     if (!titulo.trim()) return setEstado("⚠️ Escribe el título.");
-    const quien = `${dia ? `los clientes que se visitan el ${BONITO[dia].toUpperCase()}` : "TODOS los clientes"}${ruta ? ` de ${ruta}` : ""}`;
-    if (!window.confirm(`¿Mandar el aviso a ${quien} con la app?`)) return;
+    if (modo === "cliente" && !elegido) return setEstado("⚠️ Busca y elige al cliente.");
+    if (modo === "cliente" && !elegido.app) return setEstado("⚠️ Ese cliente no tiene la app (o no aceptó notificaciones).");
+    const quien = modo === "cliente" ? `${elegido.nombre} (${elegido.codigo || "sin código"})`
+      : `${dia ? `los clientes que se visitan el ${BONITO[dia].toUpperCase()}` : "TODOS los clientes"}${ruta ? ` de ${ruta}` : ""}`;
+    if (!window.confirm(`¿Mandar el aviso a ${quien}?`)) return;
     setOcupado(true); setEstado("Enviando…");
     try {
-      const j = await api("POST", { accion: "app_aviso", titulo, cuerpo, ruta: ruta || null, dia: dia || null });
+      const j = await api("POST", modo === "cliente" ? { accion: "app_aviso", titulo, cuerpo, telefono: elegido.telefono }
+        : { accion: "app_aviso", titulo, cuerpo, ruta: ruta || null, dia: dia || null });
       setEstado(`✅ Llegó a ${j.enviados} de ${j.celulares} celulares${j.fallidos ? ` · ${j.fallidos} fallaron` : ""}.`); setTitulo(""); setCuerpo("");
     } catch (e) { setEstado("❌ " + (e?.message || e)); }
     setOcupado(false);
@@ -76,24 +103,53 @@ export default function AvisoAppClientes({ abiertoInicial = false }) {
       {abierto && (
         <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
           <div style={{ fontSize: 12, color: "#9AA7BD" }}>Les llega como notificación a los clientes que tienen la app Marjus · Pedidos. No se puede anunciar tabaco.</div>
-          <button className="btn-ghost" onClick={recordatorio} style={{ fontSize: 13 }}>
-            📅 Recordatorio de pedido para los que visitamos mañana ({BONITO[diaDeManana()]})
-          </button>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "#9AA7BD", marginTop: 2 }}>Día de visita</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <span style={chip(modo === "grupo")} onClick={() => setModo("grupo")}>👥 Varios clientes</span>
+            <span style={chip(modo === "cliente")} onClick={() => setModo("cliente")}>👤 Un cliente</span>
+          </div>
+          {modo === "cliente" && (
+            <div style={{ display: "grid", gap: 6 }}>
+              {elegido ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 10, border: `1px solid ${elegido.app ? "#22c55e" : "#f87171"}` }}>
+                  <div style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
+                    <b>{elegido.nombre}</b> · {elegido.codigo || "sin código"} · {elegido.ruta || ""}
+                    <div style={{ fontSize: 11.5, color: elegido.app ? "#4ade80" : "#f87171" }}>{elegido.app ? "📲 Tiene la app" : "Sin app o sin notificaciones"}</div>
+                  </div>
+                  <span style={{ cursor: "pointer", color: "#9AA7BD", fontSize: 12 }} onClick={() => { setElegido(null); setBusca(""); }}>Cambiar</span>
+                </div>
+              ) : (
+                <>
+                  <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar por código o nombre del cliente…" style={{ padding: "8px 10px", fontSize: 13 }} />
+                  {encontrados.map((c) => (
+                    <div key={c.telefono} onClick={() => setElegido(c)} style={{ cursor: "pointer", padding: "7px 10px", borderRadius: 10, border: "1px solid #1E2A42", fontSize: 13, opacity: c.app ? 1 : 0.6 }}>
+                      <b>{c.nombre}</b> · {c.codigo || "sin código"} · {c.ruta || ""} {c.app ? "📲" : "· sin app"}
+                    </div>
+                  ))}
+                  {busca.trim().length >= 2 && !encontrados.length && <div style={{ fontSize: 12, color: "#9AA7BD" }}>Sin resultados.</div>}
+                </>
+              )}
+            </div>
+          )}
+          {modo === "grupo" && <button className="btn-ghost" onClick={recordatorio} style={{ fontSize: 13 }}>
+            📅 Recordatorio de pedido para los que visitamos mañana ({BONITO[diaDeManana()]})
+          </button>}
+          {modo === "grupo" && <div style={{ fontSize: 12, fontWeight: 700, color: "#9AA7BD", marginTop: 2 }}>Día de visita</div>}
+          {modo === "grupo" && <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             <span style={chip(!dia)} onClick={() => setDia("")}>Todos{cuantos("") != null ? ` (${cuantos("")})` : ""}</span>
             {DIAS.map((d) => (
               <span key={d} style={chip(dia === d)} onClick={() => setDia(d)}>{BONITO[d]}{cuantos(d) != null ? ` (${cuantos(d)})` : ""}</span>
             ))}
-          </div>
+          </div>}
           <input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={120} placeholder="Título (ej. 🎉 Vualá Vainilla 11x10 esta semana)" style={{ padding: "8px 10px", fontSize: 13 }} />
           <textarea value={cuerpo} onChange={(e) => setCuerpo(e.target.value)} maxLength={500} rows={3} placeholder="Mensaje (opcional)" style={{ padding: "8px 10px", fontSize: 13 }} />
-          <select value={ruta} onChange={(e) => setRuta(e.target.value)} style={{ padding: "8px 10px", fontSize: 13 }}>
+          {modo === "grupo" && <select value={ruta} onChange={(e) => setRuta(e.target.value)} style={{ padding: "8px 10px", fontSize: 13 }}>
             <option value="">Todas las rutas</option>
             {RUTAS.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
+          </select>}
+          <button className="btn-ghost" disabled={ocupado} onClick={probar} style={{ fontSize: 12.5 }}>🧪 Probar primero en las cuentas de prueba (99901–99915)</button>
           <button className="btn-ghost" disabled={ocupado} onClick={enviar} style={{ fontSize: 13 }}>
-            {ocupado ? "Enviando…" : `📣 Mandar aviso${dia ? ` a los del ${BONITO[dia]}` : ""}${ruta ? ` · ${ruta}` : ""}${cuantos(dia) != null ? ` (${cuantos(dia)} celulares)` : ""}`}
+            {ocupado ? "Enviando…" : modo === "cliente" ? `📣 Mandar aviso${elegido ? ` a ${String(elegido.nombre || "").slice(0, 28)}` : ""}`
+              : `📣 Mandar aviso${dia ? ` a los del ${BONITO[dia]}` : ""}${ruta ? ` · ${ruta}` : ""}${cuantos(dia) != null ? ` (${cuantos(dia)} celulares)` : ""}`}
           </button>
           {estado && <div style={{ fontSize: 12.5, color: estado.startsWith("❌") || estado.startsWith("⚠️") ? "#f87171" : "#9AA7BD" }}>{estado}</div>}
         </div>
