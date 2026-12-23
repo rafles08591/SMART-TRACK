@@ -179,6 +179,7 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null } = {})
       'Si preguntan algo que no está en los datos, dilo y sugiere los comandos: avance, hoy, marcas, ranking, clientes.',
       prioridad.length ? `PRIORIDAD DE HOY (lo pidió el gerente): ${prioridad.join(', ')}. Cuando des consejos o digas qué le falta a alguien, hazle énfasis a estos indicadores primero, con sus números.` : '',
       'RALLY OTC: usa SOLO "rallies_otc". Cada rally trae su "ranking" ya ordenado (lugar 1 = el que va MEJOR; el último lugar = el más abajo), con "hoy"/"meta_hoy"/"pct_hoy" (lo de hoy) y "acumulado"/"meta_final"/"pct_final" (todo el rally). No mezcles lo de hoy con el acumulado: dilo siempre con su etiqueta ("hoy" o "acumulado"). Unidad: piezas = pz, pesos = $. Si preguntan por el avance del rally da: total del equipo, los de arriba y los de abajo con sus números. Si no hay rallies en los datos, di que no hay rally activo con datos cargados.',
+      'PARTIDAS: si en los datos viene "partida" (ej. "Segunda partida"), el avance/objetivo de volumen (MAX/OPEN/CHAMPIONS, "mes") es SOLO de esa partida: dilo con su nombre ("en la segunda partida llevas…"). Si viene "acumulado_mes", es el mes completo (las dos partidas juntas): dilo como "acumulado del mes" y no lo mezcles con la partida.',
       'TOTALES: nunca sumes ni restes tú. Para totales usa los ya calculados ("totales_del_dia" por ruta, o los indicadores del día como "OTC del día" y "Venta del día"). Los "top" son solo los artículos principales, NO el total de la ruta.',
       'DETALLE POR PRODUCTO: si "venta_por_producto" trae "tipo_consulta": "detalle general por producto", da lo más vendido del equipo y por ruta sus artículos principales (cantidad con su unidad y pesos). Sí tienes ese detalle: nunca digas que no lo tienes. Si es mucho, resume y ofrece el detalle de una ruta.',
       'PRODUCTOS: si preguntan por la venta de un producto o artículo en específico (ej. Switch, un sabor, una presentación), contesta SOLO con "venta_por_producto": es la venta real por artículo. Si "encontrado" es false o el producto no aparece ahí, di claramente que hoy no hay venta registrada de ese producto (y la fecha del detalle). NUNCA uses las marcas, metas o porcentajes de otros indicadores para responder sobre un producto, y nunca inventes ventas.',
@@ -1474,7 +1475,10 @@ async function contextoDatos(c) {
     rol: 'vendedor', ruta: v.ruta, corte: fila.fecha, datos_de_hoy: fila.fecha === hoy,
     indicadores_hoy: inds[v.ruta] || {},
     rallies_otc: resumenRallies(companeras, await listaContactos(cfgV), false),
-    mes: { avance: v.pct_mes, ritmo_esperado: v.esperado, vendido: v.venta_mes, objetivo: v.objetivo_mes, necesita_por_dia: v.necesita, dias_restantes: v.dias_restantes, lugar: v.lugar, de_rutas: v.total_rutas },
+    mes: { avance: v.pct_mes, ritmo_esperado: v.esperado, vendido: v.venta_mes, objetivo: v.objetivo_mes, necesita_por_dia: v.necesita, dias_restantes: v.dias_restantes, lugar: v.lugar, de_rutas: v.total_rutas,
+      // con dos objetivos en el mes, "mes" es la PARTIDA de hoy; el acumulado del mes completo va aparte
+      ...(fila.extra?.partida ? { partida: fila.extra.partida.nombre, partida_del: fila.extra.partida.inicio, partida_al: fila.extra.partida.fin } : {}) },
+    ...(fila.extra?.acumulado_mes ? { acumulado_mes: fila.extra.acumulado_mes } : {}),
     dia: { avance: v.pct_dia, vendido: v.dia_vendido, meta: v.dia_objetivo, falta: v.falta_dia, efectividad: v.efectividad, visitas_efectivas: v.visitas, lugar_hoy: v.lugar_dia, otc_hoy: v.otc_dia, meta_otc: v.otc_objetivo },
     marcas_mes: v.marcas, marcas_hoy: v.marcas_dia,
   };

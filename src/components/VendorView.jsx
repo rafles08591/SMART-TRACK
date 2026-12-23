@@ -46,6 +46,7 @@ import CarrerasVentas from "./CarrerasVentas";
 import CarreraMes from "./CarreraMes";
 import ScorecardSemanalView from "./ScorecardSemanalView";
 import ScorecardMiniResumen from "./ScorecardMiniResumen";
+import SelectorTramo from "./SelectorTramo";
 import MuralCampeonesView from "./MuralCampeonesView";
 import { hayCarteraVencidaPara } from "../carteraVencidaParser";
 
@@ -54,7 +55,7 @@ import { hayCarteraVencidaPara } from "../carteraVencidaParser";
 // adelante, solo hay que sumarla aquí.
 const RUTAS_CON_KM = ["RUTA J201", "RUTA J203"];
 
-export default function VendorView({ vendedor, porVendedor, periodo, restantes, mesaControl, mensajeDia, data, persist, persistFresco, persistCargas, persistRevisionUnidad, persistConfigUnidades, onRefresh, refrescando, onRegistrarEvento, onLogout, peorVendedorNombre, bottom3Nombres, ventasPeriodo }) {
+export default function VendorView({ vendedor, porVendedor, periodo, restantes, mesaControl, mensajeDia, data, persist, persistFresco, persistCargas, persistRevisionUnidad, persistConfigUnidades, onRefresh, refrescando, onRegistrarEvento, onLogout, peorVendedorNombre, bottom3Nombres, ventasPeriodo, dobleObjetivo = { activo: false }, vistaObjetivo = "mes", onVistaObjetivo }) {
   const [tab, setTab] = useState("dia");
   // true cuando se abrió una tarjeta del grid y se debe mostrar esa vista a
   // pantalla completa en vez del grid.
@@ -187,6 +188,13 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
         </div>
       )}
 
+      {!pantallaAbierta && !coachAbierto && dobleObjetivo.activo && (
+        <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 12, color: "#9AA7BD", fontWeight: 700, marginBottom: 6 }}>🎯 Ver mis objetivos de volumen por:</div>
+          <SelectorTramo dobleObjetivo={dobleObjetivo} vista={vistaObjetivo} onVista={onVistaObjetivo} />
+        </div>
+      )}
+
       {!pantallaAbierta && (
         <NeonObjetivoTabs
           tab={tab}
@@ -220,6 +228,9 @@ export default function VendorView({ vendedor, porVendedor, periodo, restantes, 
           title={OBJETIVO_TABS.find((t) => t.key === tab)?.label || tab}
           onBack={() => setPantallaAbierta(false)}
         >
+      {dobleObjetivo.activo && ["max", "open", "champions"].includes(tab) && (
+        <SelectorTramo dobleObjetivo={dobleObjetivo} vista={vistaObjetivo} onVista={onVistaObjetivo} />
+      )}
       {tab === "dia" ? (
         <DiaKpis
           hoy={vendedor.hoy}

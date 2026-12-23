@@ -1,5 +1,5 @@
 // @ts-nocheck
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import * as XLSX from "xlsx";
 import {
   Truck, Target, Users, Upload, LogOut, Star, MapPin, Flag, Download, ClipboardPaste,
@@ -1444,7 +1444,9 @@ export default function App() {
     [data?.otcSinVualaExtra]
   );
 
-  const stats = useMemo(() => {
+  // Las cifras se calculan para una vista (t1 / t2 / mes). La pantalla usa la que elige la persona;
+  // a Robotina siempre se le manda la partida de HOY (automática) y el acumulado del mes.
+  const calcularStats = useCallback((vistaEf) => {
     const activoDoble = dobleObjetivo.activo;
     const periodoEf = !activoDoble ? periodo : vistaEf === "t1" ? tramo1 : vistaEf === "t2" ? tramo2 : periodo;
     // Meta efectiva de un vendedor para un campo, según el tramo elegido
@@ -1856,7 +1858,12 @@ export default function App() {
     const bottom3Nombres = rankingDesempeno.slice(0, 3).map((v) => v.name);
 
     return { porVendedor, total, restantes, diasTranscurridos, diasLaborablesTotal, peorVendedorNombre, bottom3Nombres };
-  }, [vendedores, ventas, avanceDia, otcDia, otcSemanal, diasNoLaborables, periodo, dobleObjetivo, vistaEf, data?.escaleraObjetivosManuales, codigosSinVuala]);
+  }, [vendedores, ventas, avanceDia, otcDia, otcSemanal, diasNoLaborables, periodo, dobleObjetivo, data?.escaleraObjetivosManuales, codigosSinVuala]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stats = useMemo(() => calcularStats(vistaEf), [calcularStats, vistaEf]);
+  // 🤖 Para Robotina: la partida en la que cae HOY (sin importar qué vista tenga abierta quien guarda) + el acumulado
+  const vistaAuto = !dobleObjetivo.activo ? "mes" : (hoyRefVista >= tramo2.inicio ? "t2" : "t1");
+  const statsAuto = useMemo(() => (vistaAuto === vistaEf ? stats : calcularStats(vistaAuto)), [calcularStats, vistaAuto, vistaEf, stats]);
+  const statsMes = useMemo(() => (!dobleObjetivo.activo ? null : vistaEf === "mes" ? stats : calcularStats("mes")), [calcularStats, dobleObjetivo.activo, vistaEf, stats]);
 
   // ---- Snapshot para el bot de WhatsApp (tabla resumen_vendedores) ----
   // Mismos números que se ven en pantalla: MAX del periodo + avance del día
@@ -1871,7 +1878,8 @@ export default function App() {
       && (!r.fechaFin || hoyISO <= r.fechaFin));
   }, [data?.rallyOtcs, data?.rallyOtc]);
 
-  const filasWhatsApp = useMemo(() => (stats?.porVendedor || []).map((v) => {
+  const filasWhatsApp = useMemo(() => (statsAuto?.porVendedor || []).map((v) => {
+    const vMes = statsMes?.porVendedor?.find((x) => x.id === v.id || x.name === v.name);
     const tieneObjetivoDia = (v.hoy?.volumen?.objetivo || 0) > 0;
     return {
       ruta: v.name,
@@ -1886,9 +1894,18 @@ export default function App() {
       clientes_visitados: v.hoy?.visitasEfectivas,
       extra: {
         unidad: "paq",
-        dias_totales: stats.diasLaborablesTotal,
-        dias_transcurridos: stats.diasTranscurridos,
-        dias_restantes: stats.restantes,
+        // 🎯 Con dos objetivos en el mes: en qué partida va y el acumulado del mes completo
+        partida: dobleObjetivo.activo
+          ? { vista: vistaAuto, nombre: vistaAuto === "t2" ? "Segunda partida" : "Primera partida", inicio: (vistaAuto === "t2" ? tramo2 : tramo1).inicio, fin: (vistaAuto === "t2" ? tramo2 : tramo1).fin }
+          : null,
+        acumulado_mes: dobleObjetivo.activo && vMes ? {
+          max: { avance: vMes.tabs?.max?.avance ?? null, objetivo: vMes.tabs?.max?.objetivo ?? null },
+          open: { avance: vMes.tabs?.open?.avance ?? null, objetivo: vMes.tabs?.open?.objetivo ?? null },
+          champions: { avance: vMes.tabs?.champions?.avance ?? null, objetivo: vMes.tabs?.champions?.objetivo ?? null },
+        } : null,
+        dias_totales: statsAuto.diasLaborablesTotal,
+        dias_transcurridos: statsAuto.diasTranscurridos,
+        dias_restantes: statsAuto.restantes,
         necesita_diario: v.tabs?.max?.ventaPorDiaNecesaria,
         proyectado_mes: v.proyeccion?.max?.proyectado,
         otc_dia: v.hoy?.otc?.vendido,
@@ -1953,7 +1970,7 @@ export default function App() {
           }),
       },
     };
-  }), [stats, ralliesVigentes, data?.otcDia]);
+  }), [statsAuto, statsMes, ralliesVigentes, data?.otcDia, dobleObjetivo.activo, vistaAuto]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cuando se carga un Avance del día, se marca este pendiente. En cuanto el
   // snapshot con los números nuevos queda guardado, se avisa al bot para que
@@ -4189,6 +4206,9 @@ export default function App() {
           peorVendedorNombre={stats.peorVendedorNombre}
           bottom3Nombres={stats.bottom3Nombres}
           ventasPeriodo={ventasPeriodo}
+          dobleObjetivo={dobleObjetivo}
+          vistaObjetivo={vistaEf}
+          onVistaObjetivo={setVistaObjetivo}
         />
       )}
 
