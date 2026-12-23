@@ -1171,6 +1171,20 @@ export default async function handler(req) {
       return json({ ok: true, ...(await recordatorioPedido(true, String(body.por || 'manual').slice(0, 60))) });
     }
 
+    // 🔎 Buscar un cliente (código o nombre) para mandarle un aviso solo a él
+    if (req.method === 'GET' && accion === 'app_buscar_cliente') {
+      if (!(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      const q = String(url.searchParams.get('q') || '').trim().replace(/[%*,()]/g, ' ').slice(0, 40);
+      if (q.length < 2) return json({ clientes: [] });
+      const soloNum = /^\d+$/.test(q);
+      const filtro = soloNum ? `codigo_cliente.ilike.*${q.replace(/^0+/, '')}*` : `nombre.ilike.*${encodeURIComponent(q)}*`;
+      const cli = await rest(`clientes_otc?or=(${filtro})&select=telefono,codigo_cliente,nombre,ruta,dia_visita&limit=12`).catch(() => []);
+      const tels = cli.map((c) => c.telefono).filter(Boolean);
+      const conApp = new Set(tels.length ? (await restApp(`otc_app_tokens?telefono=in.(${tels.join(',')})&select=telefono`).catch(() => [])).map((t) => t.telefono) : []);
+      return json({ clientes: cli.map((c) => ({ telefono: c.telefono, codigo: c.codigo_cliente, nombre: c.nombre, ruta: c.ruta, dia: c.dia_visita, app: conApp.has(c.telefono) }))
+        .sort((a, b) => Number(b.app) - Number(a.app)) });
+    }
+
     // 📅 Cuántos celulares con la app hay por día de visita (para el aviso por día)
     if (req.method === 'GET' && accion === 'app_aviso_conteo') {
       if (!autorizado(req) && !(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
@@ -1196,11 +1210,24 @@ export default async function handler(req) {
         return json({ error: 'La app no puede anunciar tabaco (regla de Google Play). Quita esa parte del aviso.' }, 400);
       const ruta = body.ruta ? normRuta(body.ruta) : null;
       const dia = body.dia ? normDia(body.dia) : null;
-      // 📅 opcional: solo los clientes que se visitan ese día
-      const tokens = await tokensDe({ ruta, dia });
-      if (dia && !tokens.length) return json({ error: `No hay clientes con la app que se visiten el ${dia.toLowerCase()}${ruta ? ` en ${ruta}` : ''}.` }, 404);
+      const telUno = body.telefono ? normTel(body.telefono) : null; // 👤 un cliente en específico
+      let tokens;
+      if (telUno) {
+        tokens = await restApp(`otc_app_tokens?telefono=eq.${telUno}&select=token,telefono`);
+        if (!tokens.length) return json({ error: 'Ese cliente no tiene la app (o no aceptó notificaciones).' }, 404);
+      } else if (body.prueba) {
+        // 🧪 solo las cuentas de prueba (99901–99915), para ver cómo se ve antes de mandarlo a todos
+        tokens = (await restApp('otc_app_tokens?select=token,telefono,codigo_cliente&limit=5000')).filter((t) => esPrueba(t.codigo_cliente));
+        if (!tokens.length) return json({ error: 'Ninguna cuenta de prueba (99901–99915) tiene la app con notificaciones.' }, 404);
+      } else {
+        // 📅 opcional: solo los clientes que se visitan ese día
+        tokens = await tokensDe({ ruta, dia });
+        if (dia && !tokens.length) return json({ error: `No hay clientes con la app que se visiten el ${dia.toLowerCase()}${ruta ? ` en ${ruta}` : ''}.` }, 404);
+      }
       const r = await avisarTokens(tokens, { titulo, cuerpo, datos: { tipo: 'promo' }, imagen: body.imagen || null });
-      await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo, cuerpo, ruta: [ruta, dia].filter(Boolean).join(' · ') || null, tipo: dia ? 'recordatorio' : 'promo', por: String(body.por || '').slice(0, 60) || null, ...r }) }).catch(() => {});
+      await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo, cuerpo,
+        ruta: telUno ? null : body.prueba ? 'PRUEBA' : ([ruta, dia].filter(Boolean).join(' · ') || null), telefono: telUno || null,
+        tipo: telUno ? 'cliente' : body.prueba ? 'prueba' : dia ? 'recordatorio' : 'promo', por: String(body.por || '').slice(0, 60) || null, ...r }) }).catch(() => {});
       return json({ ok: true, celulares: tokens.length, ...r });
     }
 
