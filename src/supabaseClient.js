@@ -23,6 +23,28 @@ async function fetchConRenovacion(input, init = {}) {
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { global: { fetch: fetchConRenovacion } });
 
+// 🔑 Lo mismo para las llamadas a nuestras APIs (/api/...): si responden 401 por sesión vencida,
+// se renueva la sesión y se repite la llamada una vez con el permiso nuevo.
+if (typeof window !== "undefined" && !window.__apiRenovacion) {
+  window.__apiRenovacion = true;
+  const fetchOriginal = window.fetch.bind(window);
+  window.fetch = async (input, init = {}) => {
+    const r = await fetchOriginal(input, init);
+    try {
+      const url = typeof input === "string" ? input : input?.url || "";
+      const esApi = url.startsWith("/api/") || url.startsWith(`${window.location.origin}/api/`);
+      if (r.status !== 401 || !esApi) return r;
+      const h = new Headers(init.headers || (typeof input !== "string" ? input.headers : undefined));
+      if (!/^Bearer\s+\S+/i.test(h.get("Authorization") || "")) return r; // no usaba sesión
+      const { data } = await supabase.auth.refreshSession();
+      const token = data?.session?.access_token;
+      if (!token) return r;
+      h.set("Authorization", `Bearer ${token}`);
+      return fetchOriginal(input, { ...init, headers: h });
+    } catch { return r; }
+  };
+}
+
 export const SUPABASE_URL_PUB = SUPABASE_URL;
 // Prueba real de conexión: navigator.onLine miente a veces (sobre todo en el APK),
 // así que en vez de confiar en él, se le pega al servidor. Cualquier respuesta HTTP
