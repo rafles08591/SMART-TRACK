@@ -998,7 +998,10 @@ export default async function handler(req) {
     }
 
     if (req.method === 'GET' && accion === 'pendientes') {
-      const filas = await rest('pedidos_otc?estado=eq.nuevo&select=ruta&limit=2000');
+      // Solo pedidos reales de los últimos 7 días (sin cuentas de prueba ni la de Google)
+      const hace7 = new Date(Date.now() - 7 * 86400000).toISOString();
+      const filas = (await rest(`pedidos_otc?estado=eq.nuevo&creado_en=gte.${hace7}&select=ruta,codigo_cliente,telefono&limit=2000`))
+        .filter((f) => !esPrueba(f.codigo_cliente) && String(f.codigo_cliente || '') !== '99999' && f.telefono !== TEL_DEMO);
       const porRuta = {};
       for (const f of filas) { const r = f.ruta || 'SIN RUTA'; porRuta[r] = (porRuta[r] || 0) + 1; }
       return json({ total: filas.length, porRuta });

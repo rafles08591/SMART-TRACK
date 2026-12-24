@@ -281,7 +281,8 @@ async function revisarManana(rutas, hoy, ahora, cfg) {
   if (aj?.apagado) return 0; // 🔕 avisos apagados hoy (junta, etc.)
   const META = META_MIN + (Number(aj?.extraMin) || 0); // ⏳ tiempo extra para salir hoy
   const sinSalir = Object.entries(rutas || {})
-    .filter(([, x]) => x?.areas?.ingreso_clo?.ts && !x.areas.salida_ruta?.ts)
+    // ya salió si marcó salida a ruta, regresó de ruta o cerró su día (a veces la salida a ruta no se marca)
+    .filter(([, x]) => x?.areas?.ingreso_clo?.ts && !x.areas.salida_ruta?.ts && !x.areas.ingreso_clo_fin?.ts && !x.areas.salida_clo_final?.ts)
     .map(([ruta, x]) => ({ ruta, llegada: x.areas.ingreso_clo.ts, total: ahora - x.areas.ingreso_clo.ts }))
     .filter((x) => x.total >= META * 60000);
   if (!sinSalir.length) return 0;
