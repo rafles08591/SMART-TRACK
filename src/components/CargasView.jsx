@@ -273,7 +273,7 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
 
               {verPivote && <TablaPivote items={cargaActiva.items} />}
 
-              <HacerCargaPS carga={cargaActiva} etiqueta={etiquetaDe(cargaActiva.dia)} onEnviada={(quienPidio) => persistCargas(cargaActivoDia, { campos: { bloqueado: true, bloqueoRobot: true, bloqueadoPor: `🤖 PowerStreet (${quienPidio})`, bloqueadoEn: new Date().toISOString() } })} />
+              <HacerCargaPS carga={cargaActiva} etiqueta={etiquetaDe(cargaActiva.dia)} diasNoLaborables={data?.diasNoLaborables} onEnviada={(quienPidio) => persistCargas(cargaActivoDia, { campos: { bloqueado: true, bloqueoRobot: true, bloqueadoPor: `🤖 PowerStreet (${quienPidio})`, bloqueadoEn: new Date().toISOString() } })} />
               {bloqueoRobot && (
                 <div style={{ marginTop: 10, padding: 10, borderRadius: 10, border: "1px solid #7f1d1d", background: "#2a0f0f", color: "#fca5a5", fontSize: 12.5 }}>
                   🔒 Esta carga ya se mandó a PowerStreet: nadie puede modificarla.{puedeModificar ? " Gerente y Almacén sí pueden corregirla o usar «Reactivar edición»; si cambian algo, vuelvan a hacer la carga con el robot." : " Solo Gerente o Almacén pueden cambiarla."}
@@ -365,7 +365,8 @@ export default function CargasView({ data, persist, persistCargas, puesto, rol, 
 // 🤖 Carga en PowerStreet: el robot entra a Módulo CT Client → 2.1 Solicitud de pedido CT (Excel), pega la lista
 // (Codigo_Vendedor · Codigo_Articulo · Cantidad), valida y crea las solicitudes. Fecha = mañana. Rutas en 0 no van.
 // Fecha de la carga = día siguiente; el domingo no cuenta (lo que se carga el sábado es para el lunes: +2)
-const mananaMX = () => { const d = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Mexico_City" })); d.setDate(d.getDate() + 1); if (d.getDay() === 0) d.setDate(d.getDate() + 1); return d.toLocaleDateString("en-CA"); };
+// Siguiente día hábil: salta domingo y los días no laborables (Configuración); se puede cambiar a mano.
+const mananaMX = (noLab = []) => { const d = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Mexico_City" })); const ex = new Set(noLab || []); for (let i = 0; i < 10; i++) { d.setDate(d.getDate() + 1); const iso = d.toLocaleDateString("en-CA"); if (d.getDay() !== 0 && !ex.has(iso)) break; } return d.toLocaleDateString("en-CA"); };
 const dmy = (iso) => (iso ? iso.split("-").reverse().join("-") : "");
 async function apiCarga(cuerpo) {
   const { data: { session } } = await supabase.auth.getSession();
@@ -375,8 +376,9 @@ async function apiCarga(cuerpo) {
   if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
   return j;
 }
-function HacerCargaPS({ carga, etiqueta, onEnviada }) {
+function HacerCargaPS({ carga, etiqueta, onEnviada, diasNoLaborables }) {
   const [tarea, setTarea] = useState(null);
+  const [fecha, setFecha] = useState(() => mananaMX(diasNoLaborables));
   const [msg, setMsg] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [verLog, setVerLog] = useState(false);
@@ -395,7 +397,7 @@ function HacerCargaPS({ carga, etiqueta, onEnviada }) {
     return () => clearInterval(t);
   }, [activa]);
   async function hacer() {
-    const fecha = mananaMX();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) { setMsg("Elige la fecha de la carga."); return; }
     if (!lineas.length) { setMsg("La carga no tiene cantidades."); return; }
     if (!window.confirm(`¿Hacer la carga en PowerStreet?\n\n${etiqueta} · fecha ${dmy(fecha)}\nRutas: ${rutas.join(", ")}\n${lineas.length} renglones\n\nAl mandarla, la carga se BLOQUEA: solo Gerente y Almacén podrán modificarla.\nSi ya había solicitudes de esas rutas para esa fecha, PowerStreet las reemplaza.`)) return;
     setEnviando(true); setMsg("");
@@ -417,7 +419,8 @@ function HacerCargaPS({ carga, etiqueta, onEnviada }) {
         <button className="btn" disabled={enviando || activa} onClick={hacer} style={{ background: "linear-gradient(135deg,#6366f1,#8b5cf6)", opacity: enviando || activa ? 0.6 : 1 }}>
           🤖 {enviando ? "Enviando…" : activa ? "Robot trabajando…" : "Hacer carga en PowerStreet"}
         </button>
-        <div style={{ fontSize: 12, color: "#9AA7BD" }}>Fecha {dmy(mananaMX())} · {rutas.length ? rutas.join(", ") : "sin rutas con cantidad"} · {lineas.length} renglones</div>
+        <label style={{ fontSize: 12, color: "#9AA7BD", display: "flex", alignItems: "center", gap: 6 }}>Fecha <input type="date" value={fecha} disabled={enviando || activa} onChange={(e) => setFecha(e.target.value)} style={{ background: "#070b14", color: "#E8EDF5", border: "1px solid #1E2A42", borderRadius: 6, padding: "3px 6px", fontSize: 12 }} /></label>
+        <div style={{ fontSize: 12, color: "#9AA7BD" }}>{rutas.length ? rutas.join(", ") : "sin rutas con cantidad"} · {lineas.length} renglones</div>
       </div>
       {msg && <div style={{ marginTop: 8, fontSize: 12.5, color: msg.startsWith("❌") ? "#FF6B6B" : "#9AA7BD" }}>{msg}</div>}
       {tarea && (
