@@ -87,7 +87,7 @@ function Pill({ activo, onClick, children, color = "#22d3ee" }) {
   );
 }
 
-function TarjetaPedido({ p, puedeCambiar, onEstado, mostrarRuta, surtido }) {
+function TarjetaPedido({ p, puedeCambiar, onEstado, mostrarRuta }) {
   const est = ESTADOS[p.estado] || ESTADOS.nuevo;
   const productos = Array.isArray(p.productos) ? p.productos : [];
   const piezas = productos.reduce((s, x) => s + (Number(x.cantidad) || 0) + (Number(x.regalo) || 0), 0);
@@ -123,16 +123,6 @@ function TarjetaPedido({ p, puedeCambiar, onEstado, mostrarRuta, surtido }) {
         {productos.length > 1 && <div style={{ textAlign: "right", fontSize: 12, color: "#9AA7BD", marginTop: 4 }}>{piezas} piezas{p.total ? ` · $${Number(p.total).toLocaleString("es-MX")}` : ""}</div>}
       </div>
 
-      {surtido && (
-        <div style={{ marginTop: 8, fontSize: 12, fontWeight: 700, color: surtido.ok ? "#22c55e" : "#f59e0b" }}>
-          {surtido.ok ? "✅ Hay inventario en almacén para surtirlo" : "⚠️ Falta en almacén:"}
-          {!surtido.ok && surtido.faltan.map((f, i) => (
-            <div key={i} style={{ fontWeight: 500, color: "#fbbf24" }}>
-              · {f.producto}: pide {f.pide}, {f.hay > 0 ? `quedan ${f.hay}` : "no hay"}{f.sinDato ? " (no aparece en el almacén)" : ""}
-            </div>
-          ))}
-        </div>
-      )}
       {p.nota && <div style={{ marginTop: 8, fontSize: 12, color: "#f59e0b" }}>📝 {p.nota}</div>}
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12, alignItems: "center" }}>
@@ -608,16 +598,8 @@ export default function PedidosOtcView({ rol = "vendedor", rutaPropia, identidad
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState("");
 
-  // 🏬 Inventario del almacén central (lo baja el robot de PowerStreet, depósito 2609 · PM98)
-  const [almacen, setAlmacen] = useState(null);
-  async function cargarAlmacen() {
-    const { data } = await supabase.from("stock_rutas").select("articulos,actualizado_en").eq("ruta", "ALMACEN").maybeSingle();
-    setAlmacen(data || null);
-  }
-
   async function cargar(silencioso = false) {
     if (!silencioso) setCargando(true);
-    cargarAlmacen();
     const dias = PERIODOS.find((p) => p.key === periodo)?.dias ?? 7;
     let q = supabase.from("pedidos_otc").select("*").gte("creado_en", inicioPeriodo(dias)).order("creado_en", { ascending: false }).limit(1000);
     if (miRuta) q = q.eq("ruta", miRuta);
@@ -650,38 +632,6 @@ export default function PedidosOtcView({ rol = "vendedor", rutaPropia, identidad
 
   const conteo = (est) => pedidos.filter((p) => (est === "todos" || p.estado === est) && (!esStaff || filtroRuta === "todas" || (filtroRuta === "sin" ? !p.ruta : p.ruta === filtroRuta))).length;
 
-  // ✅ ¿Alcanza el almacén? Se reparte el inventario entre los pedidos "nuevo", del más viejo al más nuevo
-  const surtidos = useMemo(() => {
-    if (!almacen?.articulos?.length) return null;
-    const saldo = new Map();
-    for (const a of almacen.articulos) {
-      const k = String(a.codigo || "").replace(/\D/g, "").replace(/^0+/, "");
-      if (k) saldo.set(k, (saldo.get(k) || 0) + (Number(a.saldo) || 0));
-    }
-    const res = {};
-    const nuevos = pedidos.filter((p) => p.estado === "nuevo" && p.productos?.length).sort((a, b) => String(a.creado_en).localeCompare(String(b.creado_en)));
-    for (const p of nuevos) {
-      const faltan = [];
-      const toma = [];
-      for (const x of p.productos) {
-        const pide = (Number(x.cantidad) || 0) + (Number(x.regalo) || 0);
-        if (!pide) continue;
-        const k = codigos(x.codigo).find((c) => saldo.has(c));
-        const hay = k ? saldo.get(k) : 0;
-        if (hay >= pide) toma.push([k, pide]);
-        else faltan.push({ producto: x.producto || x.codigo, pide, hay: Math.max(0, hay), sinDato: !k });
-      }
-      // Solo se aparta inventario a los pedidos que se pueden surtir completos
-      if (!faltan.length) for (const [k, n] of toma) saldo.set(k, saldo.get(k) - n);
-      res[p.id] = { ok: !faltan.length, faltan };
-    }
-    return res;
-  }, [almacen, pedidos]);
-  const resumenSurtido = useMemo(() => {
-    if (!surtidos) return null;
-    const v = Object.values(surtidos);
-    return { ok: v.filter((x) => x.ok).length, faltan: v.filter((x) => !x.ok).length };
-  }, [surtidos]);
 
   // Resumen por ruta (solo staff)
   const porRuta = useMemo(() => {
@@ -783,13 +733,6 @@ export default function PedidosOtcView({ rol = "vendedor", rutaPropia, identidad
             <button className="btn-ghost" style={{ fontSize: 12, marginBottom: 12 }} onClick={descargarExcel}>⬇️ Descargar Excel ({visibles.length})</button>
           )}
 
-          {resumenSurtido && (resumenSurtido.ok + resumenSurtido.faltan > 0) && (
-            <div className="card" style={{ padding: 10, marginBottom: 12, fontSize: 12, color: "#E8EDF5" }}>
-              🏬 <b>Almacén central</b> · pedidos pendientes: <b style={{ color: "#22c55e" }}>✅ {resumenSurtido.ok} se pueden surtir</b>
-              {resumenSurtido.faltan > 0 && <> · <b style={{ color: "#f59e0b" }}>⚠️ {resumenSurtido.faltan} con faltantes</b></>}
-              <div style={{ color: "#64748b", marginTop: 2 }}>Inventario de PowerStreet (depósito 2609) del {new Date(almacen.actualizado_en).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}. Se aparta en orden de llegada.</div>
-            </div>
-          )}
 
           {cargando ? <div style={{ color: "#9AA7BD", fontSize: 13 }}>Cargando pedidos…</div>
             : !visibles.length ? (
@@ -797,7 +740,7 @@ export default function PedidosOtcView({ rol = "vendedor", rutaPropia, identidad
                 {filtroEstado === "nuevo" ? "No hay pedidos pendientes. 🙌" : "No hay pedidos en este periodo."}
               </div>
             ) : visibles.map((p) => (
-              <TarjetaPedido key={p.id} p={p} puedeCambiar mostrarRuta={esStaff} onEstado={cambiarEstado} surtido={p.estado === "nuevo" ? surtidos?.[p.id] : null} />
+              <TarjetaPedido key={p.id} p={p} puedeCambiar mostrarRuta={esStaff} onEstado={cambiarEstado} />
             ))}
         </>
       )}
