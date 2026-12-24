@@ -172,3 +172,87 @@ export async function datosPeriodo(o, { soloRuta = null } = {}) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- 🧠 Lo que el jefe le enseña ("Robotina, aprende que…")
+const CLAVE_NOTAS = 'robotina_notas';
+const RE_APRENDER = /\b(aprende|apr[eé]ndete|recuerda que|acu[eé]rdate (de )?que|toma nota|anota que|ten en cuenta que|olvida (lo de|que)|ya no recuerdes|qu[eé] (has aprendido|te he enseñado|sabes de nosotros))\b/i;
+export const pareceEnsenanza = (t) => RE_APRENDER.test(String(t || ''));
+export async function notasRobotina() {
+  const n = await leerEstado(CLAVE_NOTAS);
+  return Array.isArray(n) ? n : [];
+}
+// La IA decide si es aprender, olvidar o listar; regresa el texto de respuesta
+export async function aplicarEnsenanza(texto, quien, { fetchIA }) {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) return null;
+  const actuales = await notasRobotina();
+  try {
+    const r = await fetchIA({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL_BOT || 'gpt-4.1-mini', temperature: 0, max_tokens: 200,
+        response_format: { type: 'json_object' },
+        messages: [{ role: 'system', content: [
+          'El jefe le enseña cosas al bot ROBOTINA (equipo de ventas de ruta de JMD). Convierte su mensaje en JSON. Responde SOLO el JSON.',
+          'Formato: {"accion":"aprender"|"olvidar"|"listar","nota":"la enseñanza en una frase clara y corta, en tercera persona","indice":número|null}',
+          'aprender = quiere que recuerde algo (aprende que…, recuerda que…, toma nota…). olvidar = quiere que deje de recordar algo: pon en "indice" el número de la nota de la lista que coincide. listar = pregunta qué ha aprendido.',
+          'Solo cosas del trabajo (rutas, clientes, productos, metas, estilo para motivar). Si es algo personal, ofensivo o que no tiene que ver con SMART-TRACK, usa accion "listar".',
+          `Notas actuales: ${JSON.stringify(actuales.map((x, i) => ({ indice: i, nota: x.nota })))}`,
+        ].join('\n') }, { role: 'user', content: String(texto || '').slice(0, 500) }],
+      }),
+    }, 12000);
+    if (!r.ok) return null;
+    const o = JSON.parse((await r.json()).choices?.[0]?.message?.content || '{}');
+    if (o.accion === 'aprender' && String(o.nota || '').trim()) {
+      const lista = [...actuales, { nota: String(o.nota).trim().slice(0, 220), por: quien, en: new Date().toISOString() }].slice(-30);
+      await guardarEstado(CLAVE_NOTAS, lista);
+      return `🧠 Anotado: _${String(o.nota).trim()}_\nLo voy a tomar en cuenta en mis mensajes. (Llevo ${lista.length} cosas aprendidas.)`;
+    }
+    if (o.accion === 'olvidar' && Number.isInteger(o.indice) && actuales[o.indice]) {
+      const quitada = actuales[o.indice].nota;
+      await guardarEstado(CLAVE_NOTAS, actuales.filter((_, i) => i !== o.indice));
+      return `🗑️ Listo, ya no voy a tomar en cuenta: _${quitada}_`;
+    }
+    if (!actuales.length) return '🧠 Todavía no me has enseñado nada. Dime por ejemplo: _"Robotina, aprende que los martes la J203 visita el mercado"_.';
+    return `🧠 Esto es lo que me has enseñado:\n${actuales.map((x, i) => `${i + 1}. ${x.nota}`).join('\n')}\n\n_Para quitar una: "Robotina, olvida lo del mercado"._`;
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------- 🎨 Que no repita frases: estilo del momento + memoria de frases recientes
+const CLAVE_FRASES = 'robotina_frases';
+const ESTILOS = [
+  'narradora de carreras emocionada (como transmisión en vivo: "¡y viene subiendo la J205!")',
+  'coach deportivo de vestidor al medio tiempo (directo, retador, con plan de juego)',
+  'compa de barrio con dichos mexicanos bien puestos (sin groserías)',
+  'reto relámpago: lanza un mini-reto concreto para la siguiente hora con número y producto',
+  'estratega: da UNA jugada concreta (qué producto, a qué tipo de cliente, cuántos) para remontar',
+  'motivadora con historia corta de 1 línea (un vendedor que remontó, un ejemplo de constancia)',
+  'estilo marcador de fútbol (quién mete gol, quién va abajo en el marcador, cuánto falta de tiempo)',
+  'jefa de pista de rally (curvas, rebases, recta final, quién se queda sin gasolina)',
+];
+export async function estiloYFrases() {
+  const recientes = (await leerEstado(CLAVE_FRASES).catch(() => null)) || [];
+  const estilo = ESTILOS[Math.floor(Math.random() * ESTILOS.length)];
+  return { estilo, recientes: Array.isArray(recientes) ? recientes.slice(-12) : [] };
+}
+// Guarda cómo arrancó y cerró el mensaje para no repetirlo
+export async function recordarFrases(texto) {
+  try {
+    const lineas = String(texto || '').split('\n').map((l) => l.replace(/@\S+/g, '').trim()).filter((l) => l.length > 12);
+    if (!lineas.length) return;
+    const nuevas = [lineas[0], lineas.length > 1 ? lineas[lineas.length - 1] : null].filter(Boolean).map((l) => l.slice(0, 120));
+    const prev = (await leerEstado(CLAVE_FRASES)) || [];
+    await guardarEstado(CLAVE_FRASES, [...(Array.isArray(prev) ? prev : []), ...nuevas].slice(-16));
+  } catch { /* no pasa nada */ }
+}
+// Reglas comunes para que suene espontánea y dé dirección (se agregan a los prompts)
+export function reglasEspontanea({ estilo, recientes, notas }) {
+  return [
+    `ESTILO DE ESTE MENSAJE: ${estilo}. Cámbialo de verdad: otra forma de abrir, otro ritmo, otras palabras. Sigue siendo tú (Robotina) y sin salirte de SMART-TRACK (ventas, rutas, metas, productos, clientes).`,
+    recientes.length ? `NO repitas ni parafrasees estas frases que ya usaste hace poco: ${JSON.stringify(recientes)}. Prohibido abrir con "¡Buenas tardes, equipo!" o "A darle con todo" si ya salió.` : '',
+    'DA DIRECCIÓN: además de motivar, deja al menos UNA acción concreta con número (qué producto empujar, cuántos le faltan, a qué cliente o en qué horario), sacada de los datos.',
+    'Sé original: usa comparaciones frescas, preguntas retadoras o mini-retos; evita frases hechas de motivación genérica ("tú puedes", "a darle con todo", "vamos con todo") salvo que las tuerzas con algo propio.',
+    notas.length ? `LO QUE TU JEFE TE HA ENSEÑADO (tómalo en cuenta cuando venga al caso, sin recitarlo): ${notas.map((x) => `• ${x.nota}`).join(' ')}` : '',
+  ].filter(Boolean).join('\n');
+}

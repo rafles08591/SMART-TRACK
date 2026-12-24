@@ -20,7 +20,8 @@ import {
   rankingPaquetes, detectarRebases, textoRebase, leerEstado, guardarEstado,
 } from './_wa-lib.js';
 import { normalizarTabla, aBase64Url } from './_tabla-lib.js';
-import { enPausa, pareceOrden, pareceConsultaPeriodo, entenderOrden, aplicarOrden, datosPeriodo } from './_robotina-ordenes.js';
+import { enPausa, pareceOrden, pareceConsultaPeriodo, entenderOrden, aplicarOrden, datosPeriodo,
+  pareceEnsenanza, aplicarEnsenanza, notasRobotina, estiloYFrases, recordarFrases, reglasEspontanea } from './_robotina-ordenes.js';
 
 export const config = { runtime: 'edge' };
 
@@ -135,8 +136,9 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null, extra 
   const fallback = { texto: 'No te entendí 🤔 Escríbeme *menu* para ver qué te puedo decir.', mencionados: [] };
   if (!key) return fallback;
   try {
-    const [datos, retroPrev, todos, porProducto] = await Promise.all([
+    const [datos, retroPrev, todos, porProducto, ef, notas] = await Promise.all([
       contextoDatos(c), grupo ? leerEstado('retro_grupo') : null, listaContactos(cfg), ventasPorProducto(texto, cfg),
+      estiloYFrases().catch(() => ({ estilo: '', recientes: [] })), notasRobotina().catch(() => []),
     ]);
     if (porProducto) datos.venta_por_producto = porProducto;
     if (extra) datos.consulta_periodo = extra;
@@ -196,6 +198,7 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null, extra 
       `Te habla: ${c.nombre || 'un vendedor'} (${esJefe ? `tu ${titulo}` : 'ruta ' + claveRuta(c.ruta)}).`,
       'Conversación: los mensajes previos (si hay) son de los últimos 15 minutos con esta misma persona. Úsalos para entender respuestas cortas como "sí", "dale", "¿y la J206?" o "¿por qué?". Si contesta que sí a algo que ofreciste, cúmplelo de inmediato con los datos.',
       'Al final puedes ofrecer UNA sola opción de seguimiento, solo si suma información nueva que no diste (p. ej. detalle por ruta, qué clientes le faltan, qué marca empujar). Nunca ofrezcas repetir lo que ya dijiste ni preguntes por preguntar; si ya diste todo lo útil, no ofrezcas nada.',
+      reglasEspontanea({ ...ef, notas }),
       ...(grupo && ultimaRetro ? [`Tu último mensaje de retro en el GRUPO fue: «${ultimaRetro.slice(0, 1500)}». Si te contestan sobre eso, usa ese contexto.`] : []),
       `Vendedores (ruta: nombre): ${JSON.stringify(vendedores)}`,
       `Datos (JSON): ${JSON.stringify(datos)}`,
@@ -205,7 +208,9 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null, extra 
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL_BOT || 'gpt-4.1-mini',
-        temperature: 0.8,
+        temperature: 0.95,
+        presence_penalty: 0.6,
+        frequency_penalty: 0.4,
         max_tokens: porProducto?.tipo_consulta ? 1800 : 1200,
         messages: [{ role: 'system', content: sistema }, ...historial, { role: 'user', content: String(texto || '').slice(0, 800) }],
       }),
@@ -237,6 +242,7 @@ async function respuestaIA(c, texto, cfg, { historial = [], grupo = null, extra 
       }
     }
     if (!tabla && detalle) salida = `${salida}\n\n${detalle}`.trim(); // sin tabla, el detalle va en el mismo texto
+    recordarFrases(salida); // para no repetir arranques y cierres la próxima vez
     return salida || tabla ? { ...aplicarMenciones(salida, todos), tabla, detalle: tabla ? detalle : '' } : fallback;
   } catch {
     return fallback;
@@ -912,6 +918,12 @@ async function modoBot(req) {
   const cmd = comando(body.texto);
   const textoOriginal = body.texto || '';
 
+  // 🧠 Enseñanzas: "Robotina, aprende que…", "olvida lo de…", "¿qué has aprendido?" (solo jefe y supervisores)
+  if (c.tipo === 'equipo' && pareceEnsenanza(textoOriginal)) {
+    const txt = await aplicarEnsenanza(textoOriginal, tratoDe(c), { fetchIA });
+    if (txt) return responder({ tipo: 'texto', texto: `A la orden, ${tratoDe(c)} 🫡\n\n${txt}` });
+  }
+
   // 🤖 Órdenes en lenguaje normal ("Robotina, detén los avances") y consultas por periodo ("¿cómo vamos del 1 al 15?")
   const esOrden = pareceOrden(textoOriginal), esPeriodo = !esOrden && pareceConsultaPeriodo(textoOriginal);
   if (esOrden || esPeriodo) {
@@ -980,11 +992,17 @@ async function modoBot(req) {
         // (Se contesta como "texto" para que n8n solo mande el aviso y no arranque su propio refresco.)
         await guardarEstado('refresco_pendiente', { numero, texto: body.texto, grupo: grupo || null, en: Date.now() });
         const robot = await pedirRefrescoAlRobot(`Robotina (${tratoDe(c)})`);
+        const t = tratoDe(c);
+        const esperas = [
+          `Va, ${t} 🫡 me meto a PowerStreet por los números frescos y te los traigo en caliente.`,
+          `Dame un par de minutos, ${t}: estoy jalando lo más nuevo de PowerStreet ⏳`,
+          `Enseguida, ${t}. Actualizo y te paso el dato sin recalentar 🔄`,
+          `Sale, ${t} 🫡 voy por la info al momento; no te quiero dar números viejos.`,
+          `Copiado, ${t}. Estoy refrescando PowerStreet y en cuanto caiga te lo mando 📲`,
+        ];
         return responder({
           tipo: 'texto',
-          texto: robot.ok
-            ? `Ok, ${tratoDe(c)} 🫡 déjame actualizar y en cuanto tenga la información fresca te la paso.${robot.enCola ? ' (El robot está terminando otra carga; voy justo después.)' : ''}`
-            : `Ok, ${tratoDe(c)} 🫡 ya pedí la actualización; en cuanto el robot termine te paso la información fresca.`,
+          texto: `${esperas[Math.floor(Math.random() * esperas.length)]}${!robot.ok ? ' (El robot va tardando; te lo paso en cuanto termine.)' : robot.enCola ? ' (El robot está terminando otra carga; voy justo después.)' : ''}`,
         });
       }
     }
@@ -1124,7 +1142,7 @@ const TONOS = {
 const TRATO_EQUIPO = { '1493': 'jefe', '8737': 'supervisor' };
 const tratoDe = (c) => TRATO_EQUIPO[String(c?.telefono || '').slice(-4)] || 'supervisor';
 
-const MIN_FRESCO = Number(process.env.REFRESCO_MIN || 10);
+const MIN_FRESCO = Number(process.env.REFRESCO_MIN || 30); // si los datos tienen menos de 30 min, contesta de inmediato
 function pideAvance(texto, cmd) {
   if (['avance', 'hoy', 'marcas', 'ranking', 'reto', 'clientes', 'riesgo'].includes(cmd)) return true;
   const t = String(texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -1318,6 +1336,7 @@ async function chispaRetro(d, cfg) {
   const key = process.env.OPENAI_API_KEY;
   if (!key) return null;
   const tono = TONOS[cfg?.tonoBot] || TONOS.compa;
+  const [ef, notas] = await Promise.all([estiloYFrases().catch(() => ({ estilo: '', recientes: [] })), notasRobotina().catch(() => [])]);
   const r = (x) => ({ ruta: claveRuta(x.ruta), nombre: x.nombre, paquetes: x.venta_dia, meta: x.obj, pct: x.pct_dia, le_faltan_para_su_meta: x.falta });
   const riesgo = (x) => ({ ...r(x), rendimiento_general: x.indice, puntos_para_salvarse: x.puntos_para_salvarse,
     como_salvarse: (x.como_salvarse || []).map((y) => ({ indicador: y.indicador, lleva: y.avance, meta: y.meta, falta: y.falta, unidad: y.unidad, le_sube_puntos: y.sube })) });
@@ -1344,6 +1363,7 @@ async function chispaRetro(d, cfg) {
     '"cierre" (4-6 líneas): rétalos y motívalos. La Tercera Mano del Pachuco es un CASTIGO (nunca digas "alcanzar la Tercera Mano"): a los que están en riesgo dirígete con nombre y dales cómo SALVARSE con "como_salvarse" (qué vender y cuántos puntos les sube); el ÉNFASIS principal va en "prioridad_de_hoy": nombra a cada ruta de "les_falta_en_prioridad" con lo que lleva y lo que le falta, y en "como_salvarse" empieza por esos indicadores (si "prioridad_de_hoy" viene vacío, no inventes prioridades); empuja a los que van cerca (80-99%) a pasar el 100%; si alguien no ha vendido Vuala, recuérdaselo. Termina con una frase de aliento que los haga crecer (actitud, disciplina, constancia). Varía las frases, nada repetitivo.',
     'MENCIONES: escribe @ + la ruta y el nombre, ej. "@J203 Ana". Nunca escribas teléfonos.',
     'Usa SOLO los números de los datos; no inventes cifras ni hagas cuentas nuevas. Formato WhatsApp (*negritas*), pocos emojis.',
+    reglasEspontanea({ ...ef, notas }),
     'Responde SOLO con JSON: {"intro":"...","cierre":"..."}',
     `Datos: ${JSON.stringify(datos)}`,
   ].join('\n');
@@ -1353,7 +1373,9 @@ async function chispaRetro(d, cfg) {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL_BOT || 'gpt-4.1-mini',
-        temperature: 0.9,
+        temperature: 1,
+        presence_penalty: 0.6,
+        frequency_penalty: 0.4,
         max_tokens: 500,
         response_format: { type: 'json_object' },
         messages: [{ role: 'system', content: sistema }, { role: 'user', content: 'Escribe la intro y el cierre.' }],
@@ -1363,6 +1385,7 @@ async function chispaRetro(d, cfg) {
     const j = await resp.json();
     const o = JSON.parse(j.choices?.[0]?.message?.content || '{}');
     const intro = String(o.intro || '').trim(), cierre = String(o.cierre || '').trim();
+    if (intro || cierre) recordarFrases(`${intro}\n${cierre}`);
     return intro || cierre ? { intro, cierre } : null;
   } catch {
     return null;
@@ -1381,8 +1404,9 @@ async function textoRetroIA(d, cfg) {
     '2) Si hay rutas en cero, menciónalas. Si no, di que no hay.',
     '3) "En riesgo de la Tercera Mano del Pachuco" (es un castigo): las 3 rutas con el rendimiento general más bajo (pachuco: indice y como_salvarse); se salvan las 3 mejores y quien pase de 60% de rendimiento general.',
     '4) Resumen por ruta: paquetes (%), OTC $, Sin Vuala (✅ si 2 o más, ❌ si menos), ICE, BLOSSOM, SUMMER, FARONET (del día).',
-    '5) Cierre motivacional.',
+    '5) Cierre motivacional con una acción concreta para la siguiente hora.',
     'Usa @número para mencionar. Usa solo los números del JSON.',
+    'Varía tu forma de saludar y de cerrar cada vez; nada de frases hechas repetidas.',
     `Datos: ${JSON.stringify(d)}`,
   ].join('\n');
   try {
