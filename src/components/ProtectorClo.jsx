@@ -152,7 +152,8 @@ function ProtectorCloPantalla() {
       return { ruta, fase: "cierre", llegada, total, paso: pasoDe(r.areas), pasado, nivel: pasado ? 1 : 0 };
     });
   const manana = Object.entries(rutas)
-    .filter(([, r]) => r?.areas?.ingreso_clo?.ts && !r.areas.salida_ruta?.ts)
+    // ya salió si marcó salida a ruta, regresó de ruta o cerró su día (a veces la salida a ruta no se marca)
+    .filter(([, r]) => r?.areas?.ingreso_clo?.ts && !r.areas.salida_ruta?.ts && !r.areas.ingreso_clo_fin?.ts && !r.areas.salida_clo_final?.ts)
     .map(([ruta, r]) => {
       const llegada = r.areas.ingreso_clo.ts;
       const total = ahora - llegada;
