@@ -256,6 +256,7 @@ const minutos = (h) => { const [a, b] = String(h || '').split(':').map(Number); 
 function emparejarTickets(fecha, ruta, visitas, movs) {
   const usados = new Set();
   const res = [];
+  const sinTicket = [];
   const porCliente = new Map();
   for (const v of visitas) {
     if (v.estatus === 'ANULADO' || !(v.volumen > 0)) continue;
@@ -265,7 +266,7 @@ function emparejarTickets(fecha, ruta, visitas, movs) {
   for (const [, vs] of porCliente) {
     for (const v of vs) {
       const ini = minutos(v.inicio), fin = minutos(v.final);
-      if (ini == null || fin == null) continue;
+      if (ini == null || fin == null) { sinTicket.push(v); continue; }
       const enHora = movs.filter((m) => !usados.has(m.ticket) && minutos(m.hora) >= ini - 2 && minutos(m.hora) <= fin + 5);
       let elegidos = [];
       let metodo = 'hora+paquetes';
@@ -278,7 +279,20 @@ function emparejarTickets(fecha, ruta, visitas, movs) {
         usados.add(e.ticket);
         res.push({ codigo_cliente: v.codigo, ticket: e.ticket, fecha, ruta, cliente: v.cliente, documento: e.documento, tipo: e.tipo, hora: e.hora, paquetes: e.paquetes, metodo });
       }
+      if (!elegidos.length) sinTicket.push(v);
     }
+  }
+  // 2ª vuelta: visitas con venta que no agarraron ticket por la hora (celular que sincronizó tarde, visita sin hora…).
+  // Se empareja SOLO si es inequívoco: un único ticket libre del día con exactamente esos paquetes (y no antes de la visita),
+  // y ninguna otra visita sin ticket con los mismos paquetes. Así no se le factura a un cliente un ticket ajeno.
+  for (const v of sinTicket) {
+    const ini = minutos(v.inicio);
+    const libres = movs.filter((m) => !usados.has(m.ticket) && Math.abs(m.paquetes - v.volumen) < 0.01 && (ini == null || minutos(m.hora) == null || minutos(m.hora) >= ini - 2));
+    const gemelas = sinTicket.filter((x) => x !== v && Math.abs(x.volumen - v.volumen) < 0.01).length;
+    if (libres.length !== 1 || gemelas) continue;
+    const e = libres[0];
+    usados.add(e.ticket);
+    res.push({ codigo_cliente: v.codigo, ticket: e.ticket, fecha, ruta, cliente: v.cliente, documento: e.documento, tipo: e.tipo, hora: e.hora, paquetes: e.paquetes, metodo: 'paquetes-unico' });
   }
   return res;
 }
