@@ -380,15 +380,26 @@ async function detalleOtc(ruta, fecha, importe, documento) {
   const cuadra = Number.isFinite(imp) && imp > 0 ? Math.abs(total - imp) < 1 : null;
   // Renglones del documento tal como vienen de PowerStreet (los guarda el robot desde los movimientos del depósito)
   let renglones = null, encabezado = null;
+  const docsGuardados = [];
+  let otcGuardado = false;
   try {
     const [e] = await sb(`wa_estado?clave=eq.otc_docs&select=valor`);
-    const docN = String(documento || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    otcGuardado = !!e;
+    // Se compara solo por los números del documento ("OTC 202 2" = "OTC-202-2"), con tolerancia de formato
+    const numDoc = (d) => (String(d || '').match(/OTC\D*([\d\D]*)$/i)?.[1] || '').replace(/\D+/g, '-').replace(/^-|-$/g, '');
+    const buscado = numDoc(documento);
     for (const [k, v] of Object.entries(e?.valor || {})) {
       const [kr, kf, ...kd] = k.split('|');
-      if (kr === R && kf === fecha && kd.join('|').toUpperCase() === docN) { renglones = v.renglones; encabezado = v.encabezado; break; }
+      if (kr !== R || kf !== fecha) continue;
+      const doc = kd.join('|');
+      docsGuardados.push(doc);
+      if (!renglones && buscado && numDoc(doc) === buscado) { renglones = v.renglones; encabezado = v.encabezado; }
     }
   } catch { /* */ }
-  return { renglones, encabezado, ruta: R, fecha, productos, total, importe: Number.isFinite(imp) ? imp : null, cuadra, ventasOtcDia: docs.size, documentos: [...docs], hayDatos: !!fila };
+  // ¿El robot sí bajó los movimientos de esa ruta ese día?
+  let movimientosBajados = null;
+  try { const [m] = await sb(`mesa_control_datos?fecha=eq.${fecha}&ruta=eq.${encodeURIComponent(R)}&select=ruta`); movimientosBajados = !!m; } catch { /* */ }
+  return { renglones, encabezado, docsGuardados, otcGuardado, movimientosBajados, ruta: R, fecha, productos, total, importe: Number.isFinite(imp) ? imp : null, cuadra, ventasOtcDia: docs.size, documentos: [...docs], hayDatos: !!fila };
 }
 
 async function automatica(req, prueba, quien, ronda = 0) {
