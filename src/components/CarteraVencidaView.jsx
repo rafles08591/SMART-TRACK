@@ -402,6 +402,43 @@ function DetalleDuplicados({ grupos, hoy, onCerrar }) {
   );
 }
 
+// 🔎 Buscador en TODAS las rutas: por código o nombre de cliente, documento/ticket o monto (saldo o importe)
+function BuscadorCartera({ registros, hoy, diasUmbral, busca, setBusca }) {
+  const q = busca.trim().toLowerCase();
+  const limpio = q.replace(/[$,\s]/g, "");
+  const num = Number(limpio);
+  const esMonto = q && /^[$\d.,\s]+$/.test(q) && Number.isFinite(num) && num > 0;
+  const res = useMemo(() => {
+    if (q.length < 2) return [];
+    const palabras = q.split(/\s+/).filter(Boolean);
+    return registros.filter((r) => {
+      const txt = `${r.clienteCodigo || ""} ${String(r.clienteCodigo || "").replace(/^0+/, "")} ${r.clienteNombre || ""} ${r.documento || ""} ${r.rutaCodigo || ""} ${r.vendedorNombre || ""}`.toLowerCase();
+      if (palabras.every((p) => txt.includes(p))) return true;
+      if (!esMonto) return false;
+      return [r.saldo, r.importe].some((v) => v != null && (Math.abs(Number(v) - num) < 1 || Number(v).toFixed(2).includes(limpio)));
+    }).sort((a, b) => Number(esVencido(b)) - Number(esVencido(a)) || String(a.rutaCodigo).localeCompare(String(b.rutaCodigo)));
+  }, [registros, q, esMonto, num, limpio]);
+  const total = res.reduce((s, r) => s + (Number(r.saldo) || 0), 0);
+  return (
+    <div className="card" style={{ padding: 14 }}>
+      <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="🔎 Buscar en todas las rutas: código, nombre del cliente, ticket o monto"
+        style={{ width: "100%", boxSizing: "border-box", borderRadius: 10, padding: "10px 12px", fontSize: 14, background: "#0F172A", color: "#E7ECF7", border: `1px solid ${COLOR_BORDE}` }} />
+      {q.length >= 2 && (
+        <div style={{ marginTop: 10, textAlign: "left" }}>
+          <div style={{ fontSize: 12, color: COLOR_MUTED, marginBottom: 8 }}>{res.length ? `${res.length} resultado${res.length === 1 ? "" : "s"} · saldo ${money(total)}` : "Nada coincide."}</div>
+          {res.slice(0, 60).map((r, i) => (
+            <div key={i}>
+              <div style={{ fontSize: 11, color: COLOR_MUTED, margin: "0 0 2px 4px" }}>🚚 {r.rutaCodigo}{r.vendedorNombre ? ` · ${r.vendedorNombre}` : ""} · #{r.clienteCodigo}</div>
+              <FilaRegistro r={r} hoy={hoy} diasUmbral={diasUmbral} />
+            </div>
+          ))}
+          {res.length > 60 && <div style={{ fontSize: 12, color: COLOR_MUTED }}>…y {res.length - 60} más; escribe más para afinar.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function CarteraVencidaView({ data, persistFresco, rol, puesto, rutaPropia, identidad, revisorNombre, soloLectura = false }) {
   // Acepta tanto `identidad` (VendorView) como `revisorNombre` (StaffView),
   // según quién lo esté invocando.
@@ -415,6 +452,7 @@ export default function CarteraVencidaView({ data, persistFresco, rol, puesto, r
   const [verDuplicados, setVerDuplicados] = useState(false);
   const [pidiendoRobot, setPidiendoRobot] = useState(false);
   const [avisoRobot, setAvisoRobot] = useState("");
+  const [busca, setBusca] = useState("");
 
   // Le pide al robot que entre a PowerStreet y baje la cartera ya (va a pedir captcha por WhatsApp)
   async function pedirCarteraAlRobot() {
@@ -620,6 +658,8 @@ export default function CarteraVencidaView({ data, persistFresco, rol, puesto, r
         {status && <div style={{ fontSize: 12, color: status.startsWith("Error") ? COLOR_ROJO : COLOR_VERDE, marginTop: 8 }}>{status}</div>}
       </div>
       )}
+
+      <BuscadorCartera registros={registros} hoy={hoy} diasUmbral={diasUmbral} busca={busca} setBusca={setBusca} />
 
       <div>
         <div className="display" style={{ fontSize: 13, color: COLOR_MUTED, marginBottom: 10 }}>
