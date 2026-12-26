@@ -237,6 +237,9 @@ const hoyMX = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/
 const horaMxActual = () => Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hour12: false })) % 24;
 const normCod = (c) => String(c || '').trim().toUpperCase().replace(/^0+/, '');
 const numeroTicket = (doc) => (String(doc || '').match(/(\d{3,})(?!.*\d)/) || [])[1] || '';
+// 🛍️ Ventas OTC: el kiosko no admite ese segmento → nunca se mandan al kiosko, se avisan para facturar a mano
+const esOtc = (doc) => /\bOTC\b/i.test(String(doc || ''));
+const ticketOtc = (doc) => { const n = (String(doc || '').match(/OTC\s*([\d\s-]+)$/i) || [])[1]; return n ? `OTC${n.trim().replace(/\s+/g, '-')}` : ''; };
 
 async function ticketsPendientes() {
   const clientes = await sb('clientes_factura?automatica=eq.true&select=codigo_cliente,legal_name');
@@ -261,9 +264,10 @@ async function ticketsPendientes() {
     // De este mes y de días ANTERIORES (el kiosko pide que el vendedor ya haya liquidado: se factura al día siguiente).
     // Corre a las 8:40 am con la cartera de la noche anterior (8:30 pm).
     if (fecha < desde || !antesDe(fecha)) continue;
-    const ticket = numeroTicket(r.documento);
+    const otc = esOtc(r.documento);
+    const ticket = otc ? ticketOtc(r.documento) || numeroTicket(r.documento) : numeroTicket(r.documento);
     if (!ticket) continue;
-    candidatos.set(`${c.codigo_cliente}|${ticket}`, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket, fecha, documento: r.documento, importe: r.importe ?? null });
+    candidatos.set(`${c.codigo_cliente}|${ticket}`, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket, fecha, documento: r.documento, importe: r.importe ?? null, otc });
   }
   // 🎟️ Tickets de CONTADO y crédito que arma el robot cada noche (movimientos del depósito + visitas)
   try {
@@ -272,19 +276,21 @@ async function ticketsPendientes() {
     for (const r of tr) {
       const c = porCod.get(normCod(r.codigo_cliente));
       if (!c) continue;
-      const k = `${c.codigo_cliente}|${r.ticket}`;
-      if (!candidatos.has(k)) candidatos.set(k, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket: String(r.ticket), fecha: String(r.fecha).slice(0, 10), documento: r.documento, importe: null, origen: 'robot' });
+      const tk = esOtc(r.documento) ? ticketOtc(r.documento) || String(r.ticket) : String(r.ticket);
+      const k = `${c.codigo_cliente}|${tk}`;
+      if (!candidatos.has(k)) candidatos.set(k, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket: tk, fecha: String(r.fecha).slice(0, 10), documento: r.documento, importe: null, origen: 'robot', otc: esOtc(r.documento) });
     }
   } catch { /* falta correr tickets_ruta.sql: se sigue solo con la cartera */ }
   const lista = [...candidatos.values()];
-  if (!lista.length) return { clientes, pendientes: [], saltados: [], carteraEn };
+  if (!lista.length) return { clientes, pendientes: [], saltados: [], nuevosManuales: [], carteraEn };
   const hechos = await sb(`facturas_kiosko?ticket=in.(${[...new Set(lista.map((x) => `"${x.ticket}"`))].join(',')})&select=codigo_cliente,ticket,estado,creado_en,error`);
-  const pendientes = [], saltados = [];
+  const pendientes = [], saltados = [], nuevosManuales = [];
   for (const t of lista) {
     const h = hechos.filter((x) => normCod(x.codigo_cliente) === normCod(t.cliente) && String(x.ticket) === t.ticket);
     if (h.some((x) => x.estado === 'excluida')) saltados.push({ ...t, motivo: 'quitado a mano (facturado por otro medio)', excluido: true });
     else if (h.some((x) => x.estado === 'creada')) saltados.push({ ...t, motivo: 'ya facturado' });
-    else if (h.some((x) => x.estado === 'error' && String(x.error || '').includes(MARCA_MANUAL))) saltados.push({ ...t, motivo: 'el kiosko no lo tiene (otro segmento): facturar a mano', manual: true });
+    else if (h.some((x) => x.estado === 'error' && String(x.error || '').includes(MARCA_MANUAL))) saltados.push({ ...t, motivo: t.otc ? 'venta OTC: el kiosko no la admite, facturar a mano' : 'el kiosko no lo tiene (otro segmento): facturar a mano', manual: true });
+    else if (t.otc) { saltados.push({ ...t, motivo: 'venta OTC: el kiosko no la admite, facturar a mano', manual: true }); nuevosManuales.push(t); }
     else if (h.filter((x) => x.estado === 'error' && Date.now() - new Date(x.creado_en).getTime() < 30 * 60000).length >= 3) {
       // Ya falló 3 veces en esta ronda (11:30 pm o 8:30 am): espera a la siguiente ronda
       const ult = h.filter((x) => x.estado === 'error').sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)))[0];
@@ -292,7 +298,7 @@ async function ticketsPendientes() {
     }
     else pendientes.push(t);
   }
-  return { clientes, pendientes, saltados, carteraEn };
+  return { clientes, pendientes, saltados, nuevosManuales, carteraEn };
 }
 
 async function avisarResumen(lineas) {
@@ -339,7 +345,7 @@ async function historial() {
 }
 
 async function automatica(req, prueba, quien, ronda = 0) {
-  const { clientes, pendientes, saltados, carteraEn } = await ticketsPendientes();
+  const { clientes, pendientes, saltados, nuevosManuales, carteraEn } = await ticketsPendientes();
   const horaCartera = carteraEn ? new Date(carteraEn).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null;
   if (prueba) return json({ prueba: true, clientes: clientes.length, pendientes, saltados, cartera: horaCartera });
   // Se contesta "en vivo" (streaming) para que Vercel no corte la función mientras se facturan varios tickets
@@ -350,6 +356,12 @@ async function automatica(req, prueba, quien, ronda = 0) {
       linea({ inicio: true, clientes: clientes.length, pendientes: pendientes.length, saltados: saltados.length });
       const resumen = [];
       const manuales = [];
+      // 🛍️ OTC nuevos: se registran una sola vez como "facturar a mano" (así el aviso no se repite cada ronda)
+      for (const t of nuevosManuales) {
+        await registrar({ codigo_cliente: t.cliente, ticket: String(t.ticket), fecha_ticket: t.fecha, total: t.importe ?? null, estado: 'error', error: `🖐 ${MARCA_MANUAL}: venta OTC (${t.documento || ''}); el kiosko no admite ese segmento.`.slice(0, 500), creado_por: quien }).catch(() => {});
+        manuales.push(t);
+        resumen.push(`🖐 ${t.nombre} #${t.cliente} · ${t.documento || `ticket ${t.ticket}`} · venta OTC: FACTURAR A MANO`);
+      }
       let caidas = 0;
       for (const t of pendientes.slice(0, 40)) {
         // Kiosko caído en 2 tickets seguidos: no tiene caso seguir; lo demás sale en el siguiente reintento
@@ -423,7 +435,7 @@ export default async function handler(req) {
 
     // Quitar / regresar un ticket de la facturación automática (p. ej. porque ya se facturó por otro medio)
     if ((accion === 'excluir' || accion === 'incluir') && req.method === 'POST') {
-      const ticket = limpiarTicket(body.ticket);
+      const ticket = /^OTC/i.test(String(body.ticket || '')) ? String(body.ticket).toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 30) : limpiarTicket(body.ticket);
       const cliente = limpiarCliente(body.cliente);
       if (!ticket || !cliente) return json({ error: 'Falta cliente o ticket.' }, 400);
       if (accion === 'excluir') {
@@ -431,7 +443,7 @@ export default async function handler(req) {
           codigo_cliente: cliente, ticket, fecha_ticket: body.fecha || null, total: body.importe ?? null, estado: 'excluida',
           error: String(body.motivo || 'Facturado por otro medio').slice(0, 300), creado_por: u.email || u.id }) });
       } else {
-        await sb(`facturas_kiosko?codigo_cliente=eq.${encodeURIComponent(cliente)}&ticket=eq.${ticket}&estado=eq.excluida`, { method: 'DELETE' });
+        await sb(`facturas_kiosko?codigo_cliente=eq.${encodeURIComponent(cliente)}&ticket=eq.${encodeURIComponent(ticket)}&estado=eq.excluida`, { method: 'DELETE' });
       }
       return json({ ok: true });
     }
