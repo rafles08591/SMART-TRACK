@@ -354,9 +354,10 @@ async function detalleOtc(ruta, fecha, importe, documento) {
   for (const r of Array.isArray(fila?.registros) ? fila.registros : []) {
     const rr = String(r.rutaCodigo || r.vendedor || '').toUpperCase().match(/J\d+/)?.[0];
     if (rr !== R) continue;
-    const cod = String(r.codigo || '').trim();
-    const pz = Number(r.totalUnidades ?? r.unidadesVendidas) || 0;
-    const pesos = Number(r.totalPesos ?? r.ventas) || 0;
+    // otc_dia guarda { fecha, vendedor:'RUTA J202', monto, codigoArticulo, articulo, unidadesVendidas }
+    const cod = String(r.codigoArticulo || r.codigo || '').trim();
+    const pz = Number(r.unidadesVendidas ?? r.totalUnidades) || 0;
+    const pesos = Number(r.monto ?? r.totalPesos ?? r.ventas) || 0;
     if (!cod || (!pz && !pesos)) continue;
     const m = (por[cod] ||= { codigo: cod, articulo: String(r.articulo || '').trim(), piezas: 0, pesos: 0 });
     m.piezas += pz; m.pesos += pesos;
