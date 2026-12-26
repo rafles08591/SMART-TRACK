@@ -344,6 +344,31 @@ async function historial() {
   });
 }
 
+// Busca combinaciones de piezas (0..vendidas de cada producto, a su precio unitario del día) que sumen el importe
+// del ticket (±$0.50). Regresa hasta 3; si sale una sola, es casi seguro lo que se le vendió.
+function combinar(productos, objetivo) {
+  const items = productos.filter((p) => p.precio > 0 && p.piezas > 0).sort((a, b) => b.precio - a.precio).slice(0, 14);
+  const cent = (x) => Math.round(x * 100);
+  const meta = cent(objetivo), tol = 50;
+  const precios = items.map((p) => cent(p.pesos / p.piezas));
+  const maxRest = [];
+  for (let i = items.length - 1, acc = 0; i >= 0; i--) { acc += precios[i] * items[i].piezas; maxRest[i] = acc; }
+  const res = [];
+  const cant = new Array(items.length).fill(0);
+  let pasos = 0;
+  const dfs = (i, suma) => {
+    if (res.length >= 3 || ++pasos > 400000) return;
+    if (Math.abs(suma - meta) <= tol) { res.push(items.map((p, k) => ({ codigo: p.codigo, articulo: p.articulo, piezas: cant[k], precio: precios[k] / 100, pesos: Math.round(cant[k] * precios[k]) / 100 })).filter((x) => x.piezas)); return; }
+    if (i >= items.length || suma > meta + tol || suma + maxRest[i] < meta - tol) return;
+    for (let q = Math.min(items[i].piezas, Math.floor((meta + tol - suma) / precios[i])); q >= 0; q--) { cant[i] = q; dfs(i + 1, suma + q * precios[i]); if (res.length >= 3) break; }
+    cant[i] = 0;
+  };
+  dfs(0, 0);
+  // quita duplicados
+  const vistos = new Set();
+  return res.filter((c) => { const k = c.map((x) => `${x.codigo}:${x.piezas}`).join('|'); if (vistos.has(k)) return false; vistos.add(k); return true; });
+}
+
 // 🛍️ Productos de una venta OTC para facturarla a mano: sale del OTC del día de esa ruta (tabla otc_dia).
 // Si ese día la ruta solo hizo esa venta OTC, el detalle es exacto (cuadra con el importe); si hubo varias, se avisa.
 async function detalleOtc(ruta, fecha, importe, documento) {
@@ -379,6 +404,8 @@ async function detalleOtc(ruta, fecha, importe, documento) {
   } catch { /* */ }
   const imp = Number(importe);
   const cuadra = Number.isFinite(imp) && imp > 0 ? Math.abs(total - imp) < 1 : null;
+  // 🧮 Si el día de la ruta trae más que el ticket: ¿qué combinación de piezas (al precio de ese día) da EXACTO el importe?
+  const combinaciones = cuadra === false && imp > 0 ? combinar(productos, imp) : [];
   // Renglones del documento tal como vienen de PowerStreet (los guarda el robot desde los movimientos del depósito)
   let renglones = null, encabezado = null;
   const docsGuardados = [];
@@ -400,7 +427,7 @@ async function detalleOtc(ruta, fecha, importe, documento) {
   // ¿El robot sí bajó los movimientos de esa ruta ese día?
   let movimientosBajados = null;
   try { const [m] = await sb(`mesa_control_datos?fecha=eq.${fecha}&ruta=eq.${encodeURIComponent(R)}&select=ruta`); movimientosBajados = !!m; } catch { /* */ }
-  return { renglones, encabezado, docsGuardados, otcGuardado, movimientosBajados, ruta: R, fecha, productos, total, importe: Number.isFinite(imp) ? imp : null, cuadra, ventasOtcDia: docs.size, documentos: [...docs], hayDatos: !!fila };
+  return { combinaciones, renglones, encabezado, docsGuardados, otcGuardado, movimientosBajados, ruta: R, fecha, productos, total, importe: Number.isFinite(imp) ? imp : null, cuadra, ventasOtcDia: docs.size, documentos: [...docs], hayDatos: !!fila };
 }
 
 async function automatica(req, prueba, quien, ronda = 0) {

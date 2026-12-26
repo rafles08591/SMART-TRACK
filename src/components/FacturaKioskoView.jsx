@@ -550,6 +550,19 @@ function DetalleOtc({ h }) {
   return (
     <div style={{ marginTop: 8, padding: 10, borderRadius: 10, background: "#0b1220", border: "1px solid #1E2A42" }}>
       <div style={{ fontSize: 12, color: aviso.c, marginBottom: 6 }}>{aviso.t}</div>
+      {d.combinaciones?.length > 0 && (
+        <div style={{ margin: "6px 0 10px", padding: 8, borderRadius: 8, border: `1px solid ${d.combinaciones.length === 1 ? "#22c55e" : "#fbbf24"}` }}>
+          <div style={{ fontSize: 12, fontWeight: 800, color: d.combinaciones.length === 1 ? "#22c55e" : "#fbbf24", marginBottom: 4 }}>
+            {d.combinaciones.length === 1 ? `🧮 La única combinación del día que da ${$(d.importe)}:` : `🧮 Hay ${d.combinaciones.length}${d.combinaciones.length >= 3 ? " o más" : ""} combinaciones que dan ${$(d.importe)} (confirma cuál en PowerStreet):`}
+          </div>
+          {d.combinaciones.map((c, i) => (
+            <div key={i} style={{ fontSize: 12.5, padding: "3px 0", borderTop: i ? "1px solid #1E2A42" : "none" }}>
+              {d.combinaciones.length > 1 && <b>Opción {i + 1}: </b>}{c.map((x) => `${x.piezas} × ${x.codigo} ${x.articulo} (${$(x.precio)})`).join(" · ")} = <b>{$(c.reduce((s, x) => s + x.pesos, 0))}</b>
+              <button className="btn-ghost" style={{ marginLeft: 6, fontSize: 11, padding: "1px 6px" }} onClick={() => navigator.clipboard?.writeText(["Código\tArtículo\tPiezas\tPrecio\tImporte", ...c.map((x) => `${x.codigo}\t${x.articulo}\t${x.piezas}\t${x.precio}\t${x.pesos.toFixed(2)}`)].join("\n"))}>📋</button>
+            </div>
+          ))}
+        </div>
+      )}
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
           <thead><tr style={{ color: "#9AA7BD", textAlign: "left" }}><th style={{ padding: 4 }}>Código</th><th style={{ padding: 4 }}>Artículo</th><th style={{ padding: 4, textAlign: "right" }}>Piezas</th><th style={{ padding: 4, textAlign: "right" }}>Precio</th><th style={{ padding: 4, textAlign: "right" }}>Importe</th></tr></thead>
