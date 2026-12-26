@@ -529,8 +529,15 @@ function DetalleOtc({ h }) {
       </div>
     </div>
   ) : null;
+  const diag = !d.renglones?.length ? (
+    <div style={{ fontSize: 11.5, color: "#9AA7BD", marginTop: 6 }}>
+      {d.docsGuardados?.length ? `Documentos OTC que guardó el robot de ${d.ruta} el ${d.fecha}: ${d.docsGuardados.join(" · ")} (ninguno coincide con este ticket).`
+        : d.movimientosBajados ? `El robot bajó los datos de ${d.ruta} del ${d.fecha} pero no encontró ventas OTC en los movimientos del depósito.`
+        : `El robot aún no ha bajado los movimientos de ${d.ruta} del ${d.fecha} (o se hicieron antes de esta versión).`}
+    </div>
+  ) : null;
   if (crudo && !d.productos.length) return crudo;
-  if (!d.productos.length) return <div style={{ fontSize: 12, color: "#fbbf24", marginTop: 8 }}>{d.hayDatos ? `No hay OTC de ${d.ruta} el ${d.fecha} en el detalle del día.` : `No se cargó el OTC del ${d.fecha}.`} Revísalo en PowerStreet.</div>;
+  if (!d.productos.length) return <div style={{ fontSize: 12, color: "#fbbf24", marginTop: 8 }}>{d.hayDatos ? `No hay OTC de ${d.ruta} el ${d.fecha} en el detalle del día.` : `No se cargó el OTC del ${d.fecha}.`} Revísalo en PowerStreet.{diag}</div>;
   const copiar = () => {
     const txt = [`Venta OTC ${h.ticket} · ${h.cliente_nombre || h.codigo_cliente} #${h.codigo_cliente} · ${d.ruta} · ${d.fecha}`, "Código\tArtículo\tPiezas\tPrecio\tImporte",
       ...d.productos.map((p) => `${p.codigo}\t${p.articulo}\t${p.piezas}\t${p.precio ?? ""}\t${p.pesos.toFixed(2)}`), `\t\tTOTAL\t\t${d.total.toFixed(2)}`].join("\n");
@@ -558,7 +565,7 @@ function DetalleOtc({ h }) {
         </table>
       </div>
       <button className="btn-ghost" style={{ marginTop: 6, fontSize: 12, padding: "3px 10px" }} onClick={copiar}>{copiado ? "✓ Copiado" : "📋 Copiar detalle"}</button>
-      {crudo}
+      {crudo}{diag}
     </div>
   );
 }
