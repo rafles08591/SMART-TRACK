@@ -22,7 +22,7 @@
 //
 // Variables en Vercel: ERP_USUARIO / ERP_CONTRASENA (las mismas del km), EVOLUTION_URL / EVOLUTION_APIKEY / EVOLUTION_INSTANCE.
 
-import { autorizado, claveRuta, configBot, listaContactos, filasDeFecha, numeroEnvio, primerNombre, destino, firmar } from './_wa-lib.js';
+import { leerEstado, guardarEstado, autorizado, claveRuta, configBot, listaContactos, filasDeFecha, numeroEnvio, primerNombre, destino, firmar } from './_wa-lib.js';
 import { aBase64Url } from './_tabla-lib.js';
 import { CLO, erp, loginErp, unidadesErp } from './_erp-lib.js';
 
@@ -893,6 +893,27 @@ export default async function handler(req) {
           await sb(`tickets_ruta?fecha=lt.${sumarDiasISO(hoyMX(), -40)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
           tickets = lista.length;
         } catch (e) { tickets = `error: ${e.message.slice(0, 80)}`; }
+      }
+      // 🛍️ Renglones de las ventas OTC (Movimientos por almacén detallado) para poder facturarlas a mano con su detalle
+      if (body.movimientos) {
+        try {
+          const nuevos = {};
+          for (const ruta of RUTAS) {
+            const celdas = Array.isArray(body.movimientos[ruta]) ? body.movimientos[ruta] : [];
+            const enc = celdas.find((f) => Array.isArray(f) && /documento/i.test(String(f[3] || ''))) || null;
+            for (const f of celdas) {
+              if (!Array.isArray(f) || !/\bOTC\b/i.test(String(f[3] || '')) || !/^Venta/i.test(String(f[3] || '').trim())) continue;
+              const k = `${ruta}|${fecha}|${String(f[3]).trim().replace(/\s+/g, ' ')}`;
+              (nuevos[k] ||= { encabezado: enc, renglones: [] }).renglones.push(f.map((x) => String(x ?? '').slice(0, 80)));
+            }
+          }
+          if (Object.keys(nuevos).length) {
+            const prev = (await leerEstado('otc_docs')) || {};
+            const limite = sumarDiasISO(hoyMX(), -45);
+            const junto = Object.fromEntries(Object.entries({ ...prev, ...nuevos }).filter(([k]) => (k.split('|')[1] || '') >= limite));
+            await guardarEstado('otc_docs', junto);
+          }
+        } catch { /* es extra */ }
       }
       // Solo se guardan los reportes crudos de los últimos 4 días
       await sb(`mesa_control_datos?fecha=lt.${sumarDiasISO(hoyMX(), -3)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});

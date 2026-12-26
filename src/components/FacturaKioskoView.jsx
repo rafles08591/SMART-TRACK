@@ -513,10 +513,23 @@ function DetalleOtc({ h }) {
   const [copiado, setCopiado] = useState(false);
   useEffect(() => {
     if (!h.ruta || !h.fecha_ticket) { setErr("Este ticket no tiene ruta o fecha para buscar sus productos."); return; }
-    api({ accion: "detalle_otc", ruta: h.ruta, fecha: String(h.fecha_ticket).slice(0, 10), importe: h.total ?? "" }).then(setD).catch((e) => setErr(e.message));
+    const documento = (String(h.error || "").match(/\((Venta [^)]*OTC[^)]*)\)/i) || [])[1] || "";
+    api({ accion: "detalle_otc", ruta: h.ruta, fecha: String(h.fecha_ticket).slice(0, 10), importe: h.total ?? "", documento }).then(setD).catch((e) => setErr(e.message));
   }, [h.id]);
   if (err) return <div style={{ fontSize: 12, color: "#f87171", marginTop: 8 }}>{err}</div>;
   if (!d) return <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 8 }}>Buscando productos…</div>;
+  const crudo = d.renglones?.length ? (
+    <div style={{ marginTop: 8, padding: 10, borderRadius: 10, background: "#0b1220", border: "1px solid #1E2A42" }}>
+      <div style={{ fontSize: 12, color: "#22c55e", marginBottom: 6 }}>✓ Renglones de este documento en PowerStreet (movimientos del depósito)</div>
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ borderCollapse: "collapse", fontSize: 12 }}>
+          {d.encabezado && <thead><tr>{d.encabezado.map((c, i) => <th key={i} style={{ padding: 4, color: "#9AA7BD", textAlign: "left", whiteSpace: "nowrap" }}>{c}</th>)}</tr></thead>}
+          <tbody>{d.renglones.map((f, i) => <tr key={i} style={{ borderTop: "1px solid #1E2A42" }}>{f.map((c, j) => <td key={j} style={{ padding: 4, whiteSpace: "nowrap" }}>{c}</td>)}</tr>)}</tbody>
+        </table>
+      </div>
+    </div>
+  ) : null;
+  if (crudo && !d.productos.length) return crudo;
   if (!d.productos.length) return <div style={{ fontSize: 12, color: "#fbbf24", marginTop: 8 }}>{d.hayDatos ? `No hay OTC de ${d.ruta} el ${d.fecha} en el detalle del día.` : `No se cargó el OTC del ${d.fecha}.`} Revísalo en PowerStreet.</div>;
   const copiar = () => {
     const txt = [`Venta OTC ${h.ticket} · ${h.cliente_nombre || h.codigo_cliente} #${h.codigo_cliente} · ${d.ruta} · ${d.fecha}`, "Código\tArtículo\tPiezas\tPrecio\tImporte",
@@ -545,6 +558,7 @@ function DetalleOtc({ h }) {
         </table>
       </div>
       <button className="btn-ghost" style={{ marginTop: 6, fontSize: 12, padding: "3px 10px" }} onClick={copiar}>{copiado ? "✓ Copiado" : "📋 Copiar detalle"}</button>
+      {crudo}
     </div>
   );
 }

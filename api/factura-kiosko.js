@@ -346,7 +346,7 @@ async function historial() {
 
 // 🛍️ Productos de una venta OTC para facturarla a mano: sale del OTC del día de esa ruta (tabla otc_dia).
 // Si ese día la ruta solo hizo esa venta OTC, el detalle es exacto (cuadra con el importe); si hubo varias, se avisa.
-async function detalleOtc(ruta, fecha, importe) {
+async function detalleOtc(ruta, fecha, importe, documento) {
   const R = String(ruta || '').toUpperCase().replace(/^RUTA\s*/, '').trim();
   if (!R || !/^\d{4}-\d{2}-\d{2}$/.test(fecha || '')) throw Object.assign(new Error('Falta ruta o fecha.'), { status: 400 });
   const [fila] = await sb(`otc_dia?fecha=eq.${fecha}&select=registros`).catch(() => []);
@@ -378,7 +378,17 @@ async function detalleOtc(ruta, fecha, importe) {
   } catch { /* */ }
   const imp = Number(importe);
   const cuadra = Number.isFinite(imp) && imp > 0 ? Math.abs(total - imp) < 1 : null;
-  return { ruta: R, fecha, productos, total, importe: Number.isFinite(imp) ? imp : null, cuadra, ventasOtcDia: docs.size, documentos: [...docs], hayDatos: !!fila };
+  // Renglones del documento tal como vienen de PowerStreet (los guarda el robot desde los movimientos del depósito)
+  let renglones = null, encabezado = null;
+  try {
+    const [e] = await sb(`wa_estado?clave=eq.otc_docs&select=valor`);
+    const docN = String(documento || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    for (const [k, v] of Object.entries(e?.valor || {})) {
+      const [kr, kf, ...kd] = k.split('|');
+      if (kr === R && kf === fecha && kd.join('|').toUpperCase() === docN) { renglones = v.renglones; encabezado = v.encabezado; break; }
+    }
+  } catch { /* */ }
+  return { renglones, encabezado, ruta: R, fecha, productos, total, importe: Number.isFinite(imp) ? imp : null, cuadra, ventasOtcDia: docs.size, documentos: [...docs], hayDatos: !!fila };
 }
 
 async function automatica(req, prueba, quien, ronda = 0) {
@@ -467,7 +477,7 @@ export default async function handler(req) {
     }
 
     if (accion === 'historial') return json({ historial: await historial() });
-    if (accion === 'detalle_otc') return json(await detalleOtc(q.get('ruta'), q.get('fecha'), q.get('importe')));
+    if (accion === 'detalle_otc') return json(await detalleOtc(q.get('ruta'), q.get('fecha'), q.get('importe'), q.get('documento')));
 
     if (accion === 'automatica') return await automatica(req, q.get('prueba') === '1', u.email || 'automático', Number(q.get('ronda')) || 0);
 
