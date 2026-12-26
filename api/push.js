@@ -140,7 +140,7 @@ const hoyMxISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Ameri
 async function leerAlarmas() {
   const [c] = await sb('mesa_control_config?id=eq.3&select=pedido').catch(() => []);
   const p = c?.pedido?.tipo === 'alarmas' ? c.pedido : {};
-  return { tipo: 'alarmas', apagados: p.apagados || {}, dia: p.dia || null };
+  return { tipo: 'alarmas', apagados: p.apagados || {}, dia: p.dia || null, metaRegreso: Number(p.metaRegreso) || null, metaRegresoPor: p.metaRegresoPor || null };
 }
 async function guardarAlarmas(cfg) {
   await sb('mesa_control_config?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ id: 3, pedido: cfg, actualizado_en: new Date().toISOString() }]) });
@@ -148,6 +148,8 @@ async function guardarAlarmas(cfg) {
 const clavePersona = (s) => String(s.usuario || s.quien || s.endpoint || '').trim().toLowerCase();
 const personaApagada = (cfg, clave, hoy) => { const a = cfg.apagados?.[clave]; return !!a && (!a.hasta || a.hasta >= hoy); };
 const ajusteHoy = (cfg, hoy) => (cfg?.dia?.fecha === hoy ? cfg.dia : null);
+// ⏱️ Meta del REGRESO (cierre en CLO): se ajusta en Staff → Avisos (45, 60, 75, 90… min); si no, META_CLO_MIN
+const metaRegreso = (cfg) => { const m = Number(cfg?.metaRegreso); return m >= 15 && m <= 240 ? m : META_MIN; };
 // Staff que recibe los avisos de retraso HOY (quita a quien está en descanso / apagado)
 async function staffAlarmas(cfg, hoy) {
   const subs = await sb('push_suscripciones?tipo_clo=eq.true&select=endpoint,keys,usuario,quien');
@@ -170,29 +172,30 @@ const VOZ = {
   manana60: ['Ya pasó una hora, campeón. ¡Sal a ruta ya, tus clientes te esperan!', 'Una hora en el CLO. ¡Arranca ya, tú puedes con todo!'],
   regreso: ['¡Bien hecho, campeón! Ya estás de regreso. A liquidar rápido.', 'Llegaste al CLO. Excelente trabajo hoy, vamos a cerrar el día rápido.'],
   regreso30: ['Vas bien, campeón. Treinta minutos, ya casi terminas.', 'Ánimo, ya casi cierras el día.'],
-  regreso45: ['Ya pasaron cuarenta y cinco minutos. Apúrale a cerrar, campeón.', 'Se nos fue la meta, ¡vamos a cerrar ya!'],
+  regreso45: ['Ya se cumplió la meta de tiempo. Apúrale a cerrar, campeón.', 'Se nos fue la meta, ¡vamos a cerrar ya!'],
 };
 
 // ⏱️ Avisos al celular del VENDEDOR: 1 = al entrar a CLO, 2 = a los 30 min, 3 = pasó la meta
-function avisoVendedor(x, nivel) {
+function avisoVendedor(x, nivel, META_MIN) {
   // fcm: datos para la app de Android (arranca el reloj nativo con burbuja y pantalla completa)
   const base = { tag: 'clo-mio', url: '/?reloj=1', fcm: { tipo: nivel === 1 ? 'clo_inicio' : 'aviso', llegada: x.llegada, ruta: x.ruta, meta: META_MIN, voz: azar(nivel === 1 ? VOZ.regreso : nivel === 2 ? VOZ.regreso30 : VOZ.regreso45) } };
   if (nivel === 1) return { ...base, title: `⏱️ Entraste al CLO a las ${horaMx(x.llegada)}`, body: `Tu reloj ya está corriendo · meta ${META_MIN} min. Toca para verlo.` };
   if (nivel === 2) return { ...base, title: `⏱️ Llevas ${fmtMin(x.total)} en CLO`, body: `Vas ${x.paso}. Te quedan ${Math.max(0, META_MIN - Math.floor(x.total / 60000))} min para la meta.` };
   return { ...base, title: `🚨 Pasaste la meta: ${fmtMin(x.total)} en CLO`, body: `Vas ${x.paso}. Apúrale para cerrar liquidación y almacén.` };
 }
-const nivelVendedor = (x) => (x.total >= META_MIN * 60000 ? 3 : x.total >= 30 * 60000 ? 2 : 1);
+const nivelVendedor = (x, meta) => (x.total >= meta * 60000 ? 3 : x.total >= Math.min(30, meta - 10) * 60000 ? 2 : 1);
 
-async function avisarVendedores(lista, hoy, soloRuta) {
+async function avisarVendedores(lista, hoy, soloRuta, meta) {
+  if (!meta) meta = metaRegreso(await leerAlarmas().catch(() => ({})));
   let avisos = 0;
   for (const x of lista) {
     if (soloRuta && x.ruta !== soloRuta) continue;
-    const nivel = nivelVendedor(x);
+    const nivel = nivelVendedor(x, meta);
     const clave = `${hoy}|${x.ruta}|${x.llegada}|vendedor`;
     if (await yaEnviado(clave, nivel)) continue;
     const subs = await sb(`push_suscripciones?ruta=eq.${encodeURIComponent(x.ruta)}&select=endpoint,keys`);
     if (!subs.length) continue;
-    if (await enviar(subs, avisoVendedor(x, nivel))) avisos += 1;
+    if (await enviar(subs, avisoVendedor(x, nivel, meta))) avisos += 1;
     await marcarEnviado(clave, x.ruta, nivel);
   }
   return avisos;
@@ -360,7 +363,8 @@ async function revisarClo() {
   if (ajusteHoy(cfg, hoy)?.apagado) return { avisos: 0, avisosManana, sinSalir, nota: 'avisos apagados hoy' };
   const dentro = enClo(rutas, ahora);
   if (!dentro.length) return { avisos: 0, avisosManana, sinSalir };
-  const avisosVendedor = await avisarVendedores(dentro, hoy);
+  const META_MIN = metaRegreso(cfg);
+  const avisosVendedor = await avisarVendedores(dentro, hoy, null, META_MIN);
   // 🚨 Alarma al STAFF: al pasar la meta y luego cada 30 min mientras siga en CLO
   let avisos = 0;
   const pasados = dentro.filter((x) => x.total > META_MIN * 60000);
@@ -514,7 +518,12 @@ export default async function handler(req, res) {
       return res.json({ ok: true });
     }
     // ⏰ Avisos de retraso: quién del staff los recibe y ajustes del día
-    if (accion === 'alarmas_estado' || accion === 'alarmas_persona' || accion === 'alarmas_dia') {
+    // ⏱️ Metas del reloj CLO (la leen los celulares de vendedores y staff)
+    if (accion === 'meta_clo') {
+      const cfg = await leerAlarmas().catch(() => ({}));
+      return res.json({ ok: true, meta: META_MIN, metaRegreso: metaRegreso(cfg) });
+    }
+    if (accion === 'alarmas_estado' || accion === 'alarmas_persona' || accion === 'alarmas_dia' || accion === 'alarmas_regreso') {
       const hoy = hoyMxISO();
       const cfg = await leerAlarmas();
       const por = String(body.quien || u.email || '').replace(/@.*/, '').slice(0, 40);
@@ -523,6 +532,12 @@ export default async function handler(req, res) {
         if (!clave) return res.status(400).json({ error: 'Falta la persona.' });
         if (body.activo) delete cfg.apagados[clave];
         else cfg.apagados[clave] = { hasta: /^\d{4}-\d{2}-\d{2}$/.test(body.hasta || '') ? body.hasta : null, por, en: new Date().toISOString() };
+      }
+      if (accion === 'alarmas_regreso') {
+        if (!['gerente', 'supervisor', 'supervisor2'].includes(String(body.puesto || '').toLowerCase())) return res.status(403).json({ error: 'Solo gerente y supervisores.' });
+        const m = Math.round(Number(body.minutos) || 0);
+        if (m < 15 || m > 240) return res.status(400).json({ error: 'La meta debe ser entre 15 y 240 min.' });
+        cfg.metaRegreso = m; cfg.metaRegresoPor = por;
       }
       if (accion === 'alarmas_dia') {
         cfg.dia = { fecha: hoy, extraMin: Math.max(0, Math.min(240, Math.round(Number(body.extraMin) || 0))), apagado: !!body.apagado, por, en: new Date().toISOString() };
@@ -541,7 +556,7 @@ export default async function handler(req, res) {
       const lista = Object.values(personas).map((p) => ({ ...p, activo: !personaApagada(cfg, p.clave, hoy), apagado: cfg.apagados[p.clave] || null }))
         .sort((a, b) => String(a.quien).localeCompare(String(b.quien)));
       const aj = ajusteHoy(cfg, hoy);
-      return res.json({ ok: true, hoy, meta: META_MIN, dia: aj, personas: lista });
+      return res.json({ ok: true, hoy, meta: META_MIN, metaRegreso: metaRegreso(cfg), metaRegresoPor: cfg.metaRegresoPor || null, dia: aj, personas: lista });
     }
     if (accion === 'aviso_vendedor') {
       // Se llama al marcar "Ingreso a CLO (fin de ruta)" en Tiempos → el vendedor recibe su aviso al instante

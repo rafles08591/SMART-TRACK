@@ -31,7 +31,7 @@ export const PERMISOS_GPS = [
   { k: "ubicacionSiempre", nombre: "Ubicación \"Permitir todo el tiempo\" (en Permisos → Ubicación)" },
 ];
 export async function pedirPermisoNativo(cual) { const N = appNativa(); if (N) await N.pedirPermiso({ cual }); }
-export function iniciarRelojNativo(llegada, ruta) { const N = appNativa(); if (N && llegada) N.iniciarReloj({ llegada, ruta }).catch(() => {}); }
+export function iniciarRelojNativo(llegada, ruta, meta) { const N = appNativa(); if (N && llegada) N.iniciarReloj({ llegada, ruta, ...(meta ? { meta } : {}) }).catch(() => {}); }
 export function detenerRelojNativo() { const N = appNativa(); if (N) N.detenerReloj().catch(() => {}); }
 
 export function pushSoportado() {

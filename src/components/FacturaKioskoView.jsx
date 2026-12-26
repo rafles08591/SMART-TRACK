@@ -439,7 +439,7 @@ function Automatica({ onHecho }) {
     <div className="card" style={card}>
       <div style={{ fontWeight: 800, marginBottom: 6 }}>🤖 Facturación automática</div>
       <div style={{ fontSize: 12.5, color: "#9AA7BD", marginBottom: 10 }}>
-        Todos los días a las <b>11:30 pm</b> se facturan solos los tickets del <b>mismo día</b> (y los que falten del mes) de los clientes marcados como
+        Los tickets se facturan solos a partir del <b>día siguiente</b> de la venta (nunca el mismo día), a las <b>11:30 pm</b> y <b>8:30 am</b>, junto con los que falten del mes, de los clientes marcados como
         "automática", con 2 reintentos (11:35 y 11:40). Lo que no salga se vuelve a intentar a las <b>8:30 am</b> (8:35 y 8:40).
         Los tickets salen de la cartera que baja el robot de PowerStreet. Cada factura se manda a sus correos y por WhatsApp.
         Los tickets de <b>contado</b> no vienen en la cartera: esos se facturan a mano en "Facturar ticket".
