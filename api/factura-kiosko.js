@@ -243,10 +243,12 @@ async function ticketsPendientes() {
   const porCod = new Map(clientes.map((c) => [normCod(c.codigo_cliente), c]));
   const hoy = hoyMX();
   const mes = hoy.slice(0, 7);
-  // De noche (8 pm en adelante) ya entran los tickets de HOY: la cartera y los tickets del robot se cargan a las 8:30 pm
-  const horaMx = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hour12: false })) % 24;
-  const hasta = horaMx >= 20 ? hoy : null;
-  const antesDe = (fecha) => (hasta ? fecha <= hasta : fecha < hoy);
+  // Solo días ANTERIORES: nunca se factura el mismo día de la venta (se intenta a partir del día siguiente).
+  // El día 1 también entra el último día del mes anterior (si no, ese día nunca se facturaría solo).
+  const ayer = new Date(`${hoy}T12:00:00Z`); ayer.setUTCDate(ayer.getUTCDate() - 1);
+  const ayerISO = ayer.toISOString().slice(0, 10);
+  const desde = ayerISO < `${mes}-01` ? ayerISO : `${mes}-01`;
+  const antesDe = (fecha) => fecha < hoy;
   const candidatos = new Map();
   for (const r of registros) {
     const c = porCod.get(normCod(r.clienteCodigo));
@@ -254,7 +256,7 @@ async function ticketsPendientes() {
     const fecha = String(r.fecha || '').slice(0, 10);
     // De este mes y de días ANTERIORES (el kiosko pide que el vendedor ya haya liquidado: se factura al día siguiente).
     // Corre a las 8:40 am con la cartera de la noche anterior (8:30 pm).
-    if (!fecha.startsWith(mes) || !antesDe(fecha)) continue;
+    if (fecha < desde || !antesDe(fecha)) continue;
     const ticket = numeroTicket(r.documento);
     if (!ticket) continue;
     candidatos.set(`${c.codigo_cliente}|${ticket}`, { cliente: c.codigo_cliente, nombre: c.legal_name, ticket, fecha, documento: r.documento, importe: r.importe ?? null });
@@ -262,7 +264,7 @@ async function ticketsPendientes() {
   // 🎟️ Tickets de CONTADO y crédito que arma el robot cada noche (movimientos del depósito + visitas)
   try {
     const cods = [...porCod.values()].map((c) => `"${c.codigo_cliente}"`).join(',');
-    const tr = await sb(`tickets_ruta?codigo_cliente=in.(${cods})&fecha=gte.${mes}-01&fecha=${hasta ? 'lte' : 'lt'}.${hoy}&select=codigo_cliente,ticket,fecha,documento,tipo,paquetes`);
+    const tr = await sb(`tickets_ruta?codigo_cliente=in.(${cods})&fecha=gte.${desde}&fecha=lt.${hoy}&select=codigo_cliente,ticket,fecha,documento,tipo,paquetes`);
     for (const r of tr) {
       const c = porCod.get(normCod(r.codigo_cliente));
       if (!c) continue;

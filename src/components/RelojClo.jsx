@@ -8,6 +8,7 @@ import React, { useEffect, useState } from "react";
 import { supabaseTiempos } from "./TiemposView";
 import { appNativa, iniciarRelojNativo, detenerRelojNativo } from "../push";
 import { decirUnaVez, vozActiva, cambiarVoz } from "../robotinaVoz";
+import { useMetaRegreso } from "../metaClo";
 
 const fmt = (ms) => {
   if (ms == null || ms < 0) return "--:--";
@@ -94,6 +95,7 @@ function RelojManana({ inicio, ahora, ruta }) {
 }
 
 export default function RelojClo({ rutaCodigo }) {
+  const META_REG = useMetaRegreso();
   const [areas, setAreas] = useState(null);
   const [ahora, setAhora] = useState(ahoraServidor());
   const [mini, setMini] = useState(false);
@@ -140,11 +142,11 @@ export default function RelojClo({ rutaCodigo }) {
   // 📱 En la app de Android: prende/apaga el reloj nativo (burbuja sobre otras apps) por si no llegó el aviso
   useEffect(() => {
     if (!appNativa()) return;
-    if (llegada && !salida) iniciarRelojNativo(llegada, rutaCodigo);
+    if (llegada && !salida) iniciarRelojNativo(llegada, rutaCodigo, META_REG);
     else if (salida) detenerRelojNativo();
-  }, [llegada, salida, rutaCodigo]);
+  }, [llegada, salida, rutaCodigo, META_REG]);
   // 🗣️ Robotina en el regreso: bienvenida, aviso a los 45 min y felicitación al terminar
-  const nivelCierre = !llegada ? -1 : salida ? 3 : ahora - llegada >= META_MIN * 60000 ? 2 : 1;
+  const nivelCierre = !llegada ? -1 : salida ? 3 : ahora - llegada >= META_REG * 60000 ? 2 : 1;
   useEffect(() => {
     if (nivelCierre < 1) return;
     decirUnaVez(`${rutaCodigo}|${llegada}|c${nivelCierre}`, { 1: "regreso", 2: "regreso45", 3: "terminaste" }[nivelCierre]);
@@ -167,8 +169,8 @@ export default function RelojClo({ rutaCodigo }) {
     { k: "sal", nombre: "Salida de CLO", ini: salida, fin: salida, icon: "🚪" },
   ];
   const actual = salida ? "sal" : alm.entrada && !alm.salida ? "alm" : liq.entrada && !liq.salida ? "liq" : !liq.entrada ? "espera" : "alm";
-  const pct = Math.min(100, (total / (META_MIN * 60000)) * 100);
-  const color = total <= META_MIN * 60000 ? "#3DDC97" : total <= META_MIN * 1.33 * 60000 ? "#F2B134" : "#FF6B6B";
+  const pct = Math.min(100, (total / (META_REG * 60000)) * 100);
+  const color = total <= META_REG * 60000 ? "#3DDC97" : total <= META_REG * 1.33 * 60000 ? "#F2B134" : "#FF6B6B";
 
   if (mini) {
     return (
@@ -196,7 +198,7 @@ export default function RelojClo({ rutaCodigo }) {
         </svg>
         <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
           <div style={{ fontSize: total >= 3600000 ? 40 : 50, fontWeight: 900, fontVariantNumeric: "tabular-nums", textShadow: `0 0 18px ${color}88`, lineHeight: 1.1 }}>{fmt(total)}</div>
-          <div style={{ fontSize: 12.5, color: "#9AA7BD" }}>{salida ? "tiempo total en CLO" : `meta: ${META_MIN} min`}</div>
+          <div style={{ fontSize: 12.5, color: "#9AA7BD" }}>{salida ? "tiempo total en CLO" : `meta: ${META_REG} min`}</div>
         </div>
       </div>
 

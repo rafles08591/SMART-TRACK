@@ -396,8 +396,8 @@ function AlarmasRetraso({ quien, puesto }) {
   const [ocupado, setOcupado] = useState(false);
   const accion = async (cuerpo, texto) => {
     setOcupado(true); setMsg("");
-    try { const j = await apiAlarmas({ ...cuerpo, quien }); setD(j); if (texto) setMsg(texto); }
-    catch (e) { setMsg("❌ " + e.message); } finally { setOcupado(false); }
+    try { const j = await apiAlarmas({ ...cuerpo, quien }); setD(j); if (texto) setMsg(texto); return true; }
+    catch (e) { setMsg("❌ " + e.message); return false; } finally { setOcupado(false); }
   };
   useEffect(() => { accion({ accion: "alarmas_estado" }); }, []);
   if (!d) return null;
@@ -411,7 +411,7 @@ function AlarmasRetraso({ quien, puesto }) {
         <div style={{ flex: 1 }}>
           <div style={{ fontWeight: 900, fontSize: 15 }}>⏰ Avisos de retraso</div>
           <div style={{ fontSize: 12, color: apagado ? "#f87171" : extra ? "#fbbf24" : "#94a3b8", marginTop: 2 }}>
-            {apagado ? "🔕 Apagados hoy" : `Meta de salida hoy: ${d.meta + extra} min${extra ? ` (+${extra})` : ""}`} · {activos} de {d.personas.length} del staff los reciben
+            {apagado ? "🔕 Apagados hoy" : `Meta de salida hoy: ${d.meta + extra} min${extra ? ` (+${extra})` : ""} · regreso: ${d.metaRegreso} min`} · {activos} de {d.personas.length} del staff los reciben
           </div>
         </div>
         <span style={{ color: "#94a3b8", fontSize: 18 }}>{abierto ? "▾" : "▸"}</span>
@@ -431,6 +431,20 @@ function AlarmasRetraso({ quien, puesto }) {
             </button>
           </div>
           <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>El tiempo extra o el apagado aplica solo hoy; mañana regresa normal.{d.dia?.por ? ` Último cambio: ${d.dia.por}.` : ""}</div>
+
+          <div style={{ fontSize: 12, fontWeight: 800, color: "#94a3b8", margin: "14px 0 6px" }}>META DEL REGRESO (cierre en CLO) · se queda guardada</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+            {[45, 60, 75, 90].map((m) => (
+              <button key={m} disabled={!puede || ocupado} style={btn(d.metaRegreso === m)} onClick={() => accion({ accion: "alarmas_regreso", minutos: m, puesto }, `⏱️ Meta del regreso: ${m} min.`).then((ok) => ok && window.dispatchEvent(new CustomEvent("meta-regreso-clo", { detail: m })))}>
+                {m === 60 ? "1 h" : m === 90 ? "1 h 30" : m === 75 ? "1 h 15" : `${m} min`}
+              </button>
+            ))}
+            <input type="number" min={15} max={240} step={5} disabled={!puede || ocupado} defaultValue={d.metaRegreso} key={d.metaRegreso}
+              onBlur={(e) => { const m = Math.round(Number(e.target.value)); if (m >= 15 && m <= 240 && m !== d.metaRegreso) accion({ accion: "alarmas_regreso", minutos: m, puesto }, `⏱️ Meta del regreso: ${m} min.`).then((ok) => ok && window.dispatchEvent(new CustomEvent("meta-regreso-clo", { detail: m }))); }}
+              style={{ width: 70, padding: "6px 8px", borderRadius: 10, border: "1.5px solid #1E2A42", background: "#0f172a", color: "#E8EDF5", fontSize: 12.5 }} />
+            <span style={{ fontSize: 12, color: "#94a3b8" }}>min</span>
+          </div>
+          <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>Tiempo para cerrar liquidación y almacén al regresar de ruta (reloj, avisos y alarmas). La meta de salida en la mañana sigue en {d.meta} min.{d.metaRegresoPor ? ` Último cambio: ${d.metaRegresoPor}.` : ""}</div>
 
           <div style={{ fontSize: 12, fontWeight: 800, color: "#94a3b8", margin: "14px 0 6px" }}>PERSONAL A CARGO (quién recibe los avisos)</div>
           {!d.personas.length && <div style={{ fontSize: 12.5, color: "#94a3b8" }}>Nadie del staff tiene activadas las notificaciones en su celular.</div>}

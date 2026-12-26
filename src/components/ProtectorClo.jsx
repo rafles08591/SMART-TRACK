@@ -5,6 +5,7 @@
 // parpadea en rojo hasta que alguien toque "Enterado". También se abre con el botón flotante ⏱️.
 import { ahora as ahoraServidor } from "../relojServidor";
 import React, { useEffect, useRef, useState } from "react";
+import { useMetaRegreso } from "../metaClo";
 import { supabaseTiempos } from "./TiemposView";
 
 const META_MIN = Number(import.meta.env?.VITE_META_CLO_MIN || 45);
@@ -104,6 +105,7 @@ function BurbujaMovible({ alarma, onClick, children }) {
 }
 
 function ProtectorCloPantalla() {
+  const META_REG = useMetaRegreso();
   const [rutas, setRutas] = useState({});
   const [ahora, setAhora] = useState(ahoraServidor());
   const [visible, setVisible] = useState(false);
@@ -148,8 +150,8 @@ function ProtectorCloPantalla() {
     .map(([ruta, r]) => {
       const llegada = r.areas.ingreso_clo_fin.ts;
       const total = ahora - llegada;
-      const pasado = total > META_MIN * 60000;
-      return { ruta, fase: "cierre", llegada, total, paso: pasoDe(r.areas), pasado, nivel: pasado ? 1 : 0 };
+      const pasado = total > META_REG * 60000;
+      return { ruta, fase: "cierre", meta: META_REG, llegada, total, paso: pasoDe(r.areas), pasado, nivel: pasado ? 1 : 0 };
     });
   const manana = Object.entries(rutas)
     // ya salió si marcó salida a ruta, regresó de ruta o cerró su día (a veces la salida a ruta no se marca)
@@ -158,7 +160,7 @@ function ProtectorCloPantalla() {
       const llegada = r.areas.ingreso_clo.ts;
       const total = ahora - llegada;
       const nivel = total >= 60 * 60000 ? 2 : total >= META_MIN * 60000 ? 1 : 0;
-      return { ruta, fase: "manana", llegada, total, paso: { t: "🏁 Preparando · no ha salido a ruta", desde: null }, pasado: nivel > 0, nivel };
+      return { ruta, fase: "manana", meta: META_MIN, llegada, total, paso: { t: "🏁 Preparando · no ha salido a ruta", desde: null }, pasado: nivel > 0, nivel };
     });
   const enClo = [...cierre, ...manana].sort((a, b) => b.total - a.total);
   const claveAl = (x) => `${x.ruta}|${x.llegada}|${x.nivel}`;
@@ -212,14 +214,14 @@ function ProtectorCloPantalla() {
       <div style={{ textAlign: "center", marginBottom: 18 }}>
         <div style={{ fontSize: 13, letterSpacing: ".2em", color: intensa ? "#fca5a5" : "#9AA7BD", fontWeight: 800 }}>{intensa ? "🚨 VENDEDOR SIN SALIR A RUTA" : manana.length && !cierre.length ? "CLO · PREPARANDO SALIDA A RUTA" : manana.length ? "VENDEDORES EN CLO" : "REGRESO A CLO · LIQUIDACIÓN Y ALMACÉN"}</div>
         <div style={{ fontSize: 40, fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>{new Date(ahora).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}</div>
-        <div style={{ fontSize: 13, color: "#cbd5e1" }}>{enClo.length} vendedor{enClo.length > 1 ? "es" : ""} en CLO · meta {META_MIN} min{alarmas.length ? ` · 🚨 ${alarmas.length} pasado${alarmas.length > 1 ? "s" : ""} de tiempo` : ""}</div>
+        <div style={{ fontSize: 13, color: "#cbd5e1" }}>{enClo.length} vendedor{enClo.length > 1 ? "es" : ""} en CLO · meta regreso {META_REG} min · salida {META_MIN} min{alarmas.length ? ` · 🚨 ${alarmas.length} pasado${alarmas.length > 1 ? "s" : ""} de tiempo` : ""}</div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 300px))", justifyContent: "center", gap: 14, maxWidth: 1300, margin: "0 auto" }}>
         {enClo.map((x) => {
           const alarma = x.nivel > 0 && !enterados[claveAl(x)];
           const fuerte = alarma && x.nivel >= 2;
-          const color = x.total <= META_MIN * 60000 ? "#3DDC97" : x.total <= META_MIN * 1.33 * 60000 ? "#F2B134" : "#FF6B6B";
-          const p = Math.min(100, (x.total / (META_MIN * 60000)) * 100);
+          const color = x.total <= x.meta * 60000 ? "#3DDC97" : x.total <= x.meta * 1.33 * 60000 ? "#F2B134" : "#FF6B6B";
+          const p = Math.min(100, (x.total / (x.meta * 60000)) * 100);
           return (
             <div key={x.ruta} onClick={(e) => e.stopPropagation()} style={{
               background: alarma ? "#3b0d0dee" : "#0f172add", border: `2px solid ${alarma ? "#ef4444" : color + "66"}`, borderRadius: 18, padding: 16,

@@ -8,7 +8,7 @@ export const FRASES = {
   manana45: ["Ánimo, campeón. ¡A ruta, tú puedes!", "Tus clientes te esperan, ¡vámonos a ruta!", "Vamos, campeón, termina de cargar y sal a ruta. ¡Hoy es tu día!"],
   manana60: ["Ya pasó una hora, campeón. ¡Sal a ruta ya, tus clientes te esperan!", "Una hora en el CLO. ¡Arranca ya, tú puedes con todo!"],
   regreso: ["¡Bien hecho, campeón! Ya estás de regreso. A liquidar rápido.", "Excelente trabajo hoy, vamos a cerrar el día rápido."],
-  regreso45: ["Ya pasaron cuarenta y cinco minutos. Apúrale a cerrar, campeón.", "Se nos fue la meta, ¡vamos a cerrar ya!"],
+  regreso45: ["Ya se cumplió la meta de tiempo. Apúrale a cerrar, campeón.", "Se nos fue la meta, ¡vamos a cerrar ya!"],
   terminaste: ["¡Listo, campeón! Terminaste tu día. Descansa, te lo ganaste.", "¡Día completo! Gracias por tu esfuerzo, nos vemos mañana."],
 };
 const azar = (l) => l[Math.floor(Math.random() * l.length)];
