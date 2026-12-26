@@ -506,6 +506,49 @@ function Automatica({ onHecho }) {
   );
 }
 
+// 📦 Productos de una venta OTC (para facturarla a mano)
+function DetalleOtc({ h }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState("");
+  const [copiado, setCopiado] = useState(false);
+  useEffect(() => {
+    if (!h.ruta || !h.fecha_ticket) { setErr("Este ticket no tiene ruta o fecha para buscar sus productos."); return; }
+    api({ accion: "detalle_otc", ruta: h.ruta, fecha: String(h.fecha_ticket).slice(0, 10), importe: h.total ?? "" }).then(setD).catch((e) => setErr(e.message));
+  }, [h.id]);
+  if (err) return <div style={{ fontSize: 12, color: "#f87171", marginTop: 8 }}>{err}</div>;
+  if (!d) return <div style={{ fontSize: 12, color: "#9AA7BD", marginTop: 8 }}>Buscando productos…</div>;
+  if (!d.productos.length) return <div style={{ fontSize: 12, color: "#fbbf24", marginTop: 8 }}>{d.hayDatos ? `No hay OTC de ${d.ruta} el ${d.fecha} en el detalle del día.` : `No se cargó el OTC del ${d.fecha}.`} Revísalo en PowerStreet.</div>;
+  const copiar = () => {
+    const txt = [`Venta OTC ${h.ticket} · ${h.cliente_nombre || h.codigo_cliente} #${h.codigo_cliente} · ${d.ruta} · ${d.fecha}`, "Código\tArtículo\tPiezas\tPrecio\tImporte",
+      ...d.productos.map((p) => `${p.codigo}\t${p.articulo}\t${p.piezas}\t${p.precio ?? ""}\t${p.pesos.toFixed(2)}`), `\t\tTOTAL\t\t${d.total.toFixed(2)}`].join("\n");
+    navigator.clipboard?.writeText(txt).then(() => { setCopiado(true); setTimeout(() => setCopiado(false), 2000); }).catch(() => {});
+  };
+  const aviso = d.cuadra === true && d.ventasOtcDia <= 1 ? { c: "#22c55e", t: "✓ Cuadra con el importe del ticket: es el detalle de esta venta." }
+    : d.ventasOtcDia > 1 ? { c: "#fbbf24", t: `⚠ Ese día ${d.ruta} hizo ${d.ventasOtcDia} ventas OTC (${d.documentos.join(", ")}): esto es lo de TODA la ruta. Confirma en PowerStreet qué le tocó a este cliente.` }
+    : d.cuadra === false ? { c: "#fbbf24", t: `⚠ El total (${$(d.total)}) no cuadra con el ticket (${$(d.importe)}). Confírmalo en PowerStreet.` }
+    : { c: "#9AA7BD", t: "OTC de la ruta ese día." };
+  return (
+    <div style={{ marginTop: 8, padding: 10, borderRadius: 10, background: "#0b1220", border: "1px solid #1E2A42" }}>
+      <div style={{ fontSize: 12, color: aviso.c, marginBottom: 6 }}>{aviso.t}</div>
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+          <thead><tr style={{ color: "#9AA7BD", textAlign: "left" }}><th style={{ padding: 4 }}>Código</th><th style={{ padding: 4 }}>Artículo</th><th style={{ padding: 4, textAlign: "right" }}>Piezas</th><th style={{ padding: 4, textAlign: "right" }}>Precio</th><th style={{ padding: 4, textAlign: "right" }}>Importe</th></tr></thead>
+          <tbody>
+            {d.productos.map((p) => (
+              <tr key={p.codigo} style={{ borderTop: "1px solid #1E2A42" }}>
+                <td style={{ padding: 4, color: "#cbd5e1" }}>{p.codigo}</td><td style={{ padding: 4 }}>{p.articulo}</td>
+                <td style={{ padding: 4, textAlign: "right" }}>{p.piezas}</td><td style={{ padding: 4, textAlign: "right" }}>{p.precio != null ? $(p.precio) : ""}</td><td style={{ padding: 4, textAlign: "right" }}>{$(p.pesos)}</td>
+              </tr>
+            ))}
+            <tr style={{ borderTop: "1px solid #334155", fontWeight: 800 }}><td colSpan={4} style={{ padding: 4, textAlign: "right" }}>Total</td><td style={{ padding: 4, textAlign: "right" }}>{$(d.total)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <button className="btn-ghost" style={{ marginTop: 6, fontSize: 12, padding: "3px 10px" }} onClick={copiar}>{copiado ? "✓ Copiado" : "📋 Copiar detalle"}</button>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- VISTA
 export default function FacturaKioskoView() {
   const [sub, setSub] = useState("facturar");
@@ -517,6 +560,7 @@ export default function FacturaKioskoView() {
   const [buscaH, setBuscaH] = useState("");
   const [filtroH, setFiltroH] = useState("");
   const [quitando, setQuitando] = useState("");
+  const [verOtc, setVerOtc] = useState(null);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState(null);
 
@@ -624,7 +668,13 @@ export default function FacturaKioskoView() {
                       <div style={{ fontSize: 12, color: "#cbd5e1" }}>#{h.codigo_cliente}{h.ruta ? ` · 🚚 ${h.ruta}` : ""}{razon && razon !== h.cliente_nombre ? ` · ${razon}` : ""}{h.fecha_ticket ? ` · venta ${String(h.fecha_ticket).slice(0, 10)}` : ""}</div>
                       <div style={{ fontSize: 12, color: "#9AA7BD" }}>{new Date(h.creado_en).toLocaleString("es-MX", { timeZone: "America/Mexico_City", dateStyle: "short", timeStyle: "short" })} · {$(h.total)} · {h.creado_por || ""}</div>
                       {h.error && <div style={{ fontSize: 12, color: h.estado === "excluida" ? "#9AA7BD" : color }}>{h.error}</div>}
-                      {h.manual && <button className="btn-ghost" style={{ marginTop: 6, fontSize: 12, padding: "3px 10px", color: "#fbbf24" }} disabled={quitando === h.id} onClick={() => yaManual(h)}>✔ Ya lo facturé a mano</button>}
+                      {h.manual && (
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+                          {String(h.ticket).startsWith("OTC") && <button className="btn-ghost" style={{ fontSize: 12, padding: "3px 10px" }} onClick={() => setVerOtc(verOtc === h.id ? null : h.id)}>📦 {verOtc === h.id ? "Ocultar" : "Ver"} productos</button>}
+                          <button className="btn-ghost" style={{ fontSize: 12, padding: "3px 10px", color: "#fbbf24" }} disabled={quitando === h.id} onClick={() => yaManual(h)}>✔ Ya lo facturé a mano</button>
+                        </div>
+                      )}
+                      {verOtc === h.id && <DetalleOtc h={h} />}
                     </div>
                     <div style={{ color, fontWeight: 700, fontSize: 12.5, whiteSpace: "nowrap" }}>{h.estado === "creada" ? "✓ Facturada" : h.estado === "excluida" ? "⊘ Quitada (otro medio)" : h.manual ? "🖐 Facturar a mano" : "✗ Error"}</div>
                   </div>

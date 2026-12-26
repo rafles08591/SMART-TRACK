@@ -344,6 +344,43 @@ async function historial() {
   });
 }
 
+// 🛍️ Productos de una venta OTC para facturarla a mano: sale del OTC del día de esa ruta (tabla otc_dia).
+// Si ese día la ruta solo hizo esa venta OTC, el detalle es exacto (cuadra con el importe); si hubo varias, se avisa.
+async function detalleOtc(ruta, fecha, importe) {
+  const R = String(ruta || '').toUpperCase().replace(/^RUTA\s*/, '').trim();
+  if (!R || !/^\d{4}-\d{2}-\d{2}$/.test(fecha || '')) throw Object.assign(new Error('Falta ruta o fecha.'), { status: 400 });
+  const [fila] = await sb(`otc_dia?fecha=eq.${fecha}&select=registros`).catch(() => []);
+  const por = {};
+  for (const r of Array.isArray(fila?.registros) ? fila.registros : []) {
+    const rr = String(r.rutaCodigo || r.vendedor || '').toUpperCase().match(/J\d+/)?.[0];
+    if (rr !== R) continue;
+    const cod = String(r.codigo || '').trim();
+    const pz = Number(r.totalUnidades ?? r.unidadesVendidas) || 0;
+    const pesos = Number(r.totalPesos ?? r.ventas) || 0;
+    if (!cod || (!pz && !pesos)) continue;
+    const m = (por[cod] ||= { codigo: cod, articulo: String(r.articulo || '').trim(), piezas: 0, pesos: 0 });
+    m.piezas += pz; m.pesos += pesos;
+    if (!m.articulo && r.articulo) m.articulo = String(r.articulo).trim();
+  }
+  const productos = Object.values(por).filter((p) => p.piezas > 0 || p.pesos > 0)
+    .map((p) => ({ ...p, pesos: Math.round(p.pesos * 100) / 100, precio: p.piezas ? Math.round((p.pesos / p.piezas) * 100) / 100 : null }))
+    .sort((a, b) => b.pesos - a.pesos);
+  const total = Math.round(productos.reduce((s, p) => s + p.pesos, 0) * 100) / 100;
+  // ¿Cuántas ventas OTC hizo esa ruta ese día? (cartera + tickets del robot)
+  const docs = new Set();
+  try {
+    const [c] = await sb('ventas_app_state?id=eq.main&select=reg:data->carteraVencida->registros');
+    for (const r of Array.isArray(c?.reg) ? c.reg : []) if (esOtc(r.documento) && String(r.fecha || '').slice(0, 10) === fecha && String(r.rutaCodigo || '').toUpperCase() === R) docs.add(String(r.documento).trim());
+  } catch { /* */ }
+  try {
+    const tr = await sb(`tickets_ruta?fecha=eq.${fecha}&ruta=eq.${encodeURIComponent(R)}&select=documento`);
+    for (const r of tr) if (esOtc(r.documento)) docs.add(String(r.documento).trim());
+  } catch { /* */ }
+  const imp = Number(importe);
+  const cuadra = Number.isFinite(imp) && imp > 0 ? Math.abs(total - imp) < 1 : null;
+  return { ruta: R, fecha, productos, total, importe: Number.isFinite(imp) ? imp : null, cuadra, ventasOtcDia: docs.size, documentos: [...docs], hayDatos: !!fila };
+}
+
 async function automatica(req, prueba, quien, ronda = 0) {
   const { clientes, pendientes, saltados, nuevosManuales, carteraEn } = await ticketsPendientes();
   const horaCartera = carteraEn ? new Date(carteraEn).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null;
@@ -430,6 +467,7 @@ export default async function handler(req) {
     }
 
     if (accion === 'historial') return json({ historial: await historial() });
+    if (accion === 'detalle_otc') return json(await detalleOtc(q.get('ruta'), q.get('fecha'), q.get('importe')));
 
     if (accion === 'automatica') return await automatica(req, q.get('prueba') === '1', u.email || 'automático', Number(q.get('ronda')) || 0);
 
