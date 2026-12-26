@@ -916,7 +916,8 @@ export default async function handler(req) {
         } catch { /* es extra */ }
       }
       // Solo se guardan los reportes crudos de los últimos 4 días
-      await sb(`mesa_control_datos?fecha=lt.${sumarDiasISO(hoyMX(), -3)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
+      // (el día que se acaba de bajar se queda aunque sea viejo: se puede volver a calificar a mano)
+      await sb(`mesa_control_datos?fecha=lt.${sumarDiasISO(hoyMX(), -3)}&fecha=neq.${fecha}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
       await sb(`mesa_control?fecha=lt.${sumarDiasISO(hoyMX(), -35)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => {});
       // ¿Toca calificar? Solo cuando el robot lo pide (corrida de las 8:45 pm o "Bajar ahora") y además:
       // es de noche (desde las 8 pm), es de un día anterior, o el staff pidió una MESA ANTICIPADA.
@@ -925,10 +926,12 @@ export default async function handler(req) {
       const p0 = cfg0.pedido || {};
       const anticipada = !!(p0.mesa && p0.atendido && !p0.usada && Date.now() - new Date(p0.en).getTime() < 90 * 60000);
       const horaMX = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City', hour: 'numeric', hourCycle: 'h23' }));
-      const califica = body.calificar !== false && (fecha < hoyMX() || horaMX >= HORA_MIN_CALIFICAR || anticipada);
+      // "Actualizar datos ahora" de un día ANTERIOR: solo baja datos (no vuelve a calificar ni toca la pestaña)
+      const soloDatosPasado = fecha < hoyMX() && !p0.mesa && !p0.stock && p0.fecha === fecha && Date.now() - new Date(p0.en).getTime() < 90 * 60000;
+      const califica = body.calificar !== false && !soloDatosPasado && (fecha < hoyMX() || horaMX >= HORA_MIN_CALIFICAR || anticipada);
       // La pestaña "Mesa de control" de siempre (y el sin visita semanal) se actualiza en la corrida que califica
       let pestana = null;
-      if (body.calificar !== false) {
+      if (body.calificar !== false && !soloDatosPasado) {
         try { pestana = await reflejarEnPestana(fecha, body.visitas); } catch (e) { pestana = { error: e.message }; }
       }
       const cfg = await leerConfig();
@@ -936,11 +939,13 @@ export default async function handler(req) {
       // Solo se califica (ERP + WhatsApp) en la corrida de la noche: si los reportes se bajan antes
       // (botón "Bajar de PowerStreet ahora"), únicamente se guardan y se reflejan en la pestaña.
       if (!califica) {
-        return { ok: true, guardadas: filas.length, pestana, tickets, evaluadas: [], nota: body.calificar === false ? 'datos actualizados' : `reportes guardados; la calificación es a partir de las ${HORA_MIN_CALIFICAR}:00 (o con "Mesa anticipada")` };
+        return { ok: true, guardadas: filas.length, pestana, tickets, evaluadas: [], nota: body.calificar === false || soloDatosPasado ? 'datos actualizados' : `reportes guardados; la calificación es a partir de las ${HORA_MIN_CALIFICAR}:00 (o con "Mesa anticipada")` };
       }
       if (anticipada) await upsert('mesa_control_config', [{ id: 1, pedido: { ...p0, usada: true } }], 'id');
       const conDatos = filas.filter((f) => f.visitas.length).map((f) => f.ruta);
-      const rutas = await elegirRutas(fecha, conDatos, cfg);
+      // Días ANTERIORES: las rutas que ya tienen su mesa no se vuelven a calificar solas (solo con "Mesa anticipada" o a mano)
+      const yaHechas = anticipada || fecha >= hoyMX() ? new Set() : new Set((await sb(`mesa_control?fecha=eq.${fecha}&select=ruta`).catch(() => [])).map((x) => x.ruta));
+      const rutas = (await elegirRutas(fecha, conDatos, cfg)).filter((r) => !yaHechas.has(r.ruta));
       const cfgBot = await configBot();
       const ctx = await contexto(fecha, cfg.guardar_erp);
       const evaluadas = [];
@@ -1086,7 +1091,7 @@ export default async function handler(req) {
       const cfg = await leerConfig();
       const ctx = await contexto(fecha, !!body.guardar_erp);
       if (body.guardar_erp && !ctx.token) return { ok: false, error: `No pude entrar al ERP: ${ctx.errorErp}` };
-      const r = await procesarRuta({ fecha, ruta, seleccion: body.reguardar ? null : 'manual', cfg, cfgBot: await configBot(), ctx, por: quien, guardarErp: !!body.guardar_erp, enviar: !!body.enviar, forzarErp: !!body.reguardar });
+      const r = await procesarRuta({ fecha, ruta, seleccion: null, cfg, cfgBot: await configBot(), ctx, por: quien, guardarErp: !!body.guardar_erp, enviar: !!body.enviar, forzarErp: !!body.reguardar });
       const [fila] = await sb(`mesa_control?fecha=eq.${fecha}&ruta=eq.${ruta}&select=*`);
       return { ok: true, resultado: r, fila };
       });
