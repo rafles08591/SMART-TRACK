@@ -490,6 +490,15 @@ export default async function handler(req, res) {
       if (body.clave) await marcarEnviado(String(body.clave), ruta, 1);
       return res.json({ ok: true, enviados: n });
     }
+    // 📣 Aviso a ciertos puestos del staff (lo usa la facturación automática: tickets para facturar a mano)
+    if (accion === 'aviso_puestos') {
+      if (!esRobot(req)) return res.status(401).json({ error: 'No autorizado' });
+      const puestos = (Array.isArray(body.puestos) ? body.puestos : []).map((p) => String(p).toLowerCase()).filter((p) => /^[a-z0-9]+$/.test(p));
+      if (!puestos.length || !body.title) return res.status(400).json({ error: 'Faltan puestos o título.' });
+      const subs = await sb(`push_suscripciones?puesto=in.(${puestos.join(',')})&select=endpoint,keys`);
+      const n = subs.length ? await enviar(subs, { title: String(body.title).slice(0, 120), body: String(body.body || '').slice(0, 400), tag: String(body.tag || 'aviso-staff').slice(0, 60), url: String(body.url || '/') }) : 0;
+      return res.json({ ok: true, celulares: subs.length, enviados: n });
+    }
     if (accion === 'revisar_clo') {
       if (!esRobot(req)) return res.status(401).json({ error: 'No autorizado' });
       // 📲 de paso (cada 3 min): ¿ya toca mandar el recordatorio de pedido de la app de clientes?

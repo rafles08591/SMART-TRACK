@@ -485,8 +485,9 @@ function Automatica({ onHecho }) {
           {(prev.saltados || []).length > 0 && (
             <details style={{ marginTop: 6 }}><summary style={{ color: "#9AA7BD", cursor: "pointer" }}>Ya hechos / en espera</summary>
               {prev.saltados.map((t) => (
-                <div key={`${t.cliente}-${t.ticket}`} style={{ fontSize: 12, color: "#9AA7BD", display: "flex", gap: 8, alignItems: "center", padding: "3px 0" }}>
+                <div key={`${t.cliente}-${t.ticket}`} style={{ fontSize: 12, color: t.manual ? "#fbbf24" : "#9AA7BD", display: "flex", gap: 8, alignItems: "center", padding: "3px 0" }}>
                   <span>#{t.cliente} · ticket {t.ticket} · {t.motivo}</span>
+                  {t.manual && <button className="btn-ghost" style={{ fontSize: 11.5, padding: "2px 8px", color: "#fbbf24" }} disabled={!!moviendo} onClick={() => mover(t, "excluir")}>✔ Ya lo facturé a mano</button>}
                   {t.excluido && <button className="btn-ghost" style={{ fontSize: 11.5, padding: "2px 8px" }} disabled={!!moviendo} onClick={() => mover(t, "incluir")}>↩ Volver a incluir</button>}
                   {t.fallo && <button className="btn-ghost" style={{ fontSize: 11.5, padding: "2px 8px" }} disabled={!!moviendo || corriendo} onClick={() => reintentar(t)}>🔁 Intentar otra vez</button>}
                 </div>
@@ -513,13 +514,16 @@ export default function FacturaKioskoView() {
   const [editando, setEditando] = useState(null);
   const [copiando, setCopiando] = useState(null);
   const [busca, setBusca] = useState("");
+  const [buscaH, setBuscaH] = useState("");
+  const [filtroH, setFiltroH] = useState("");
+  const [quitando, setQuitando] = useState("");
   const [error, setError] = useState("");
   const [msg, setMsg] = useState(null);
 
   const cargar = async () => {
     const [c, h] = await Promise.all([
       supabase.from("clientes_factura").select("*").order("legal_name"),
-      supabase.from("facturas_kiosko").select("*").order("creado_en", { ascending: false }).limit(100),
+      api({ accion: "historial" }).then((j) => ({ data: j.historial })).catch(() => supabase.from("facturas_kiosko").select("*").order("creado_en", { ascending: false }).limit(100)),
     ]);
     if (c.error) setError(/relation|does not exist|schema cache/i.test(c.error.message) ? "Falta correr facturacion_kiosko.sql en Supabase." : c.error.message);
     else setError("");
@@ -579,24 +583,58 @@ export default function FacturaKioskoView() {
 
       {sub === "auto" && !editando && <Automatica onHecho={cargar} />}
 
-      {sub === "historial" && !editando && (
-        <div>
-          {historial.length === 0 && <div style={{ color: "#9AA7BD", fontSize: 13 }}>Aún no se ha facturado nada desde SMART-TRACK.</div>}
-          {historial.map((h) => (
-            <div key={h.id} className="card" style={{ padding: 10, marginBottom: 8, borderLeft: `3px solid ${h.estado === "creada" ? "#22c55e" : h.estado === "excluida" ? "#64748b" : "#f87171"}` }}>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 700 }}>{porCodigo[h.codigo_cliente]?.legal_name || h.codigo_cliente} · ticket {h.ticket}</div>
-                  <div style={{ fontSize: 12, color: "#9AA7BD" }}>{new Date(h.creado_en).toLocaleString("es-MX", { timeZone: "America/Mexico_City", dateStyle: "short", timeStyle: "short" })} · {$(h.total)} · {h.creado_por || ""}</div>
-                  {h.error && <div style={{ fontSize: 12, color: h.estado === "excluida" ? "#9AA7BD" : "#f87171" }}>{h.error}</div>}
-                </div>
-                <div style={{ color: h.estado === "creada" ? "#22c55e" : h.estado === "excluida" ? "#9AA7BD" : "#f87171", fontWeight: 700, fontSize: 12.5 }}>{h.estado === "creada" ? "✓ Facturada" : h.estado === "excluida" ? "⊘ Quitada (otro medio)" : "✗ Error"}</div>
-              </div>
-              {h.factura_id && <Acciones facturaId={h.factura_id} cliente={h.codigo_cliente} fiscal={porCodigo[h.codigo_cliente]} onMsg={setMsg} />}
+      {sub === "historial" && !editando && (() => {
+        const q = buscaH.trim().toLowerCase();
+        const num = Number(q.replace(/[$,\s]/g, ""));
+        const esMonto = q && /^[$\d.,\s]+$/.test(q) && Number.isFinite(num) && num > 0;
+        const filtrada = historial.filter((h) => {
+          if (filtroH === "manual" && !h.manual) return false;
+          if (filtroH === "error" && (h.estado !== "error" || h.manual)) return false;
+          if (filtroH === "creada" && h.estado !== "creada") return false;
+          if (!q) return true;
+          const nombre = `${porCodigo[h.codigo_cliente]?.legal_name || ""} ${h.cliente_nombre || ""}`;
+          const txt = `${h.codigo_cliente} ${String(h.codigo_cliente || "").replace(/^0+/, "")} ${nombre} ${h.ticket} ${h.ruta || ""} ${h.creado_por || ""}`.toLowerCase();
+          if (txt.includes(q)) return true;
+          return esMonto && h.total != null && (Math.abs(Number(h.total) - num) < 1 || String(Number(h.total).toFixed(2)).includes(q.replace(/[$,\s]/g, "")));
+        });
+        const nManual = historial.filter((h) => h.manual).length;
+        const yaManual = async (h) => {
+          setQuitando(h.id); setMsg(null);
+          try { await api({ accion: "excluir", cliente: h.codigo_cliente, ticket: h.ticket, fecha: h.fecha_ticket, importe: h.total, motivo: "Facturado a mano (el kiosko no lo admite)" }, true); setMsg({ tipo: "ok", t: `Ticket ${h.ticket} marcado como facturado a mano.` }); await cargar(); }
+          catch (e) { setMsg({ tipo: "error", t: e.message }); } finally { setQuitando(""); }
+        };
+        return (
+          <div>
+            <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+              <input style={{ flex: "1 1 260px" }} value={buscaH} onChange={(e) => setBuscaH(e.target.value)} placeholder="🔎 Buscar por código, nombre, ticket, ruta o monto" />
+              {[["", "Todos"], ["creada", "✓ Facturadas"], ["error", "✗ Errores"], ["manual", `🖐 A mano${nManual ? ` (${nManual})` : ""}`]].map(([k, t]) => (
+                <button key={k} className={filtroH === k ? "btn" : "btn-ghost"} style={{ fontSize: 12.5 }} onClick={() => setFiltroH(k)}>{t}</button>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
+            {historial.length === 0 && <div style={{ color: "#9AA7BD", fontSize: 13 }}>Aún no se ha facturado nada desde SMART-TRACK.</div>}
+            {historial.length > 0 && filtrada.length === 0 && <div style={{ color: "#9AA7BD", fontSize: 13 }}>Nada coincide con la búsqueda.</div>}
+            {filtrada.map((h) => {
+              const color = h.estado === "creada" ? "#22c55e" : h.estado === "excluida" ? "#64748b" : h.manual ? "#fbbf24" : "#f87171";
+              const razon = porCodigo[h.codigo_cliente]?.legal_name;
+              return (
+                <div key={h.id} className="card" style={{ padding: 10, marginBottom: 8, borderLeft: `3px solid ${color}` }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
+                    <div style={{ minWidth: 0, textAlign: "left" }}>
+                      <div style={{ fontWeight: 700 }}>{h.cliente_nombre || razon || h.codigo_cliente} · ticket {h.ticket}</div>
+                      <div style={{ fontSize: 12, color: "#cbd5e1" }}>#{h.codigo_cliente}{h.ruta ? ` · 🚚 ${h.ruta}` : ""}{razon && razon !== h.cliente_nombre ? ` · ${razon}` : ""}{h.fecha_ticket ? ` · venta ${String(h.fecha_ticket).slice(0, 10)}` : ""}</div>
+                      <div style={{ fontSize: 12, color: "#9AA7BD" }}>{new Date(h.creado_en).toLocaleString("es-MX", { timeZone: "America/Mexico_City", dateStyle: "short", timeStyle: "short" })} · {$(h.total)} · {h.creado_por || ""}</div>
+                      {h.error && <div style={{ fontSize: 12, color: h.estado === "excluida" ? "#9AA7BD" : color }}>{h.error}</div>}
+                      {h.manual && <button className="btn-ghost" style={{ marginTop: 6, fontSize: 12, padding: "3px 10px", color: "#fbbf24" }} disabled={quitando === h.id} onClick={() => yaManual(h)}>✔ Ya lo facturé a mano</button>}
+                    </div>
+                    <div style={{ color, fontWeight: 700, fontSize: 12.5, whiteSpace: "nowrap" }}>{h.estado === "creada" ? "✓ Facturada" : h.estado === "excluida" ? "⊘ Quitada (otro medio)" : h.manual ? "🖐 Facturar a mano" : "✗ Error"}</div>
+                  </div>
+                  {h.factura_id && <Acciones facturaId={h.factura_id} cliente={h.codigo_cliente} fiscal={porCodigo[h.codigo_cliente]} onMsg={setMsg} />}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
       <Mensaje m={msg} />
     </div>
   );

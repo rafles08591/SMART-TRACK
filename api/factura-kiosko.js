@@ -139,6 +139,10 @@ async function datosFiscales(cliente) {
 }
 const faltantes = (f) => [...['legal_name', 'tax_id', 'tax_system', 'zip'].filter((k) => !String(f?.[k] || '').trim()), ...(correosDe(f?.email).length ? [] : ['email'])];
 
+// 🖐 Ticket que el kiosko no tiene (otro segmento/categoría): no se reintenta, se avisa para facturarlo a mano
+const MARCA_MANUAL = 'FACTURAR A MANO';
+const esNoEncontrada = (m) => /no se encontr[oó] una orden|no se encontr[oó] ese ticket/i.test(String(m || ''));
+
 async function registrar(fila) {
   try { await sb('facturas_kiosko', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(fila) }); } catch { /* el registro es informativo */ }
 }
@@ -280,6 +284,7 @@ async function ticketsPendientes() {
     const h = hechos.filter((x) => normCod(x.codigo_cliente) === normCod(t.cliente) && String(x.ticket) === t.ticket);
     if (h.some((x) => x.estado === 'excluida')) saltados.push({ ...t, motivo: 'quitado a mano (facturado por otro medio)', excluido: true });
     else if (h.some((x) => x.estado === 'creada')) saltados.push({ ...t, motivo: 'ya facturado' });
+    else if (h.some((x) => x.estado === 'error' && String(x.error || '').includes(MARCA_MANUAL))) saltados.push({ ...t, motivo: 'el kiosko no lo tiene (otro segmento): facturar a mano', manual: true });
     else if (h.filter((x) => x.estado === 'error' && Date.now() - new Date(x.creado_en).getTime() < 30 * 60000).length >= 3) {
       // Ya falló 3 veces en esta ronda (11:30 pm o 8:30 am): espera a la siguiente ronda
       const ult = h.filter((x) => x.estado === 'error').sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)))[0];
@@ -302,6 +307,37 @@ async function avisarResumen(lineas) {
   }).catch(() => {});
 }
 
+// 📣 Liquidación y Gerente: push a sus celulares con los tickets que hay que facturar a mano
+async function avisarManuales(req, lista) {
+  try {
+    const base = new URL(req.url).origin;
+    const det = lista.slice(0, 6).map((t) => `${t.nombre || ''} #${t.cliente} · ticket ${t.ticket}`).join('\n');
+    await fetch(`${base}/api/push`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-bot-token': process.env.BOT_TOKEN || '' },
+      body: JSON.stringify({ accion: 'aviso_puestos', puestos: ['liquidacion', 'gerente'], tag: 'factura-manual', title: `🖐 ${lista.length} ticket${lista.length > 1 ? 's' : ''} para facturar A MANO`, body: `El kiosko no los admite (otro segmento):\n${det}${lista.length > 6 ? `\n…y ${lista.length - 6} más (ver Facturas → Historial)` : ''}` }) });
+  } catch { /* el aviso es extra */ }
+}
+
+// 🕘 Historial con nombre y ruta del cliente (de los tickets del robot y la cartera)
+async function historial() {
+  const filas = await sb('facturas_kiosko?select=*&order=creado_en.desc&limit=300');
+  const tickets = [...new Set(filas.map((f) => String(f.ticket)).filter(Boolean))];
+  const tr = tickets.length ? await sb(`tickets_ruta?ticket=in.(${tickets.map((t) => `"${t}"`).join(',')})&select=codigo_cliente,ticket,ruta,cliente`).catch(() => []) : [];
+  const porTicket = new Map(tr.map((r) => [`${normCod(r.codigo_cliente)}|${r.ticket}`, r]));
+  const porCliente = new Map();
+  for (const r of tr) porCliente.set(normCod(r.codigo_cliente), { ruta: r.ruta, nombre: r.cliente });
+  try {
+    const [fila] = await sb('ventas_app_state?id=eq.main&select=reg:data->carteraVencida->registros');
+    for (const r of Array.isArray(fila?.reg) ? fila.reg : []) {
+      const k = normCod(r.clienteCodigo);
+      if (k && !porCliente.has(k)) porCliente.set(k, { ruta: r.rutaCodigo, nombre: r.clienteNombre });
+    }
+  } catch { /* sin cartera */ }
+  return filas.map((f) => {
+    const x = porTicket.get(`${normCod(f.codigo_cliente)}|${f.ticket}`) || porCliente.get(normCod(f.codigo_cliente)) || {};
+    return { ...f, ruta: x.ruta || null, cliente_nombre: x.cliente || x.nombre || null, manual: f.estado === 'error' && String(f.error || '').includes(MARCA_MANUAL) };
+  });
+}
+
 async function automatica(req, prueba, quien, ronda = 0) {
   const { clientes, pendientes, saltados, carteraEn } = await ticketsPendientes();
   const horaCartera = carteraEn ? new Date(carteraEn).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null;
@@ -313,6 +349,7 @@ async function automatica(req, prueba, quien, ronda = 0) {
       const linea = (o) => ctl.enqueue(enc.encode(JSON.stringify(o) + '\n'));
       linea({ inicio: true, clientes: clientes.length, pendientes: pendientes.length, saltados: saltados.length });
       const resumen = [];
+      const manuales = [];
       let caidas = 0;
       for (const t of pendientes.slice(0, 40)) {
         // Kiosko caído en 2 tickets seguidos: no tiene caso seguir; lo demás sale en el siguiente reintento
@@ -326,11 +363,15 @@ async function automatica(req, prueba, quien, ronda = 0) {
           // Ticket de hoy/ayer que el kiosko aún no tiene (no se ha liquidado): no es error, sale en la siguiente ronda
           const ayer = new Date(Date.now() - 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
           const espera = e.status === 404 && t.fecha >= ayer;
+          // Ya pasó más de un día y el kiosko sigue sin encontrarlo: es de otro segmento que el kiosko no admite → a mano
+          const manual = !espera && esNoEncontrada(e.message);
           if ([502, 503, 504].includes(e.status)) caidas += 1;
           // Se registra como intento fallido para contar los 3 reintentos de la ronda
-          await registrar({ codigo_cliente: t.cliente, ticket: String(t.ticket), fecha_ticket: t.fecha, estado: 'error', error: String(espera ? 'aún no está en el kiosko (sin liquidar)' : e.message).slice(0, 500), creado_por: quien }).catch(() => {});
-          linea({ ticket: t.ticket, cliente: t.cliente, error: espera ? 'aún no está en el kiosko; se reintenta en la siguiente vuelta' : e.message });
-          resumen.push(`${espera ? '⏳' : '❌'} ${t.nombre} #${t.cliente} · ticket ${t.ticket} · ${espera ? 'aún no está en el kiosko (sin liquidar)' : e.message}`);
+          const texto = espera ? 'aún no está en el kiosko (sin liquidar)' : manual ? `🖐 ${MARCA_MANUAL}: el kiosko no tiene este ticket (otro segmento/categoría). ${e.message}` : e.message;
+          await registrar({ codigo_cliente: t.cliente, ticket: String(t.ticket), fecha_ticket: t.fecha, estado: 'error', error: String(texto).slice(0, 500), creado_por: quien }).catch(() => {});
+          linea({ ticket: t.ticket, cliente: t.cliente, error: espera ? 'aún no está en el kiosko; se reintenta en la siguiente vuelta' : texto });
+          if (manual) manuales.push(t);
+          resumen.push(`${espera ? '⏳' : manual ? '🖐' : '❌'} ${t.nombre} #${t.cliente} · ticket ${t.ticket} · ${espera ? 'aún no está en el kiosko (sin liquidar)' : manual ? 'el kiosko no lo tiene (otro segmento): FACTURAR A MANO' : e.message}`);
         }
       }
       // Aviso si la cartera no es la de hoy en la noche (p. ej. el robot no pudo con el captcha): se usó la anterior
@@ -342,7 +383,9 @@ async function automatica(req, prueba, quien, ronda = 0) {
       const aviso = final ? resumen : resumen.filter((x) => x.startsWith('✅'));
       if (final && resumen.length && !reciente) aviso.unshift(`⚠ Se usó la cartera del ${horaCartera || '?'} (la de anoche no se cargó); lo que falte sale en la siguiente ronda.`);
       if (final && aviso.some((x) => !x.startsWith('✅') && !x.startsWith('↩'))) aviso.push(`🔁 Lo que no salió se reintenta ${horaMxActual() >= 20 ? 'mañana a las 8:30 am' : 'hoy a las 11:30 pm'}.`);
+      if (manuales.length && !aviso.some((x) => x.startsWith('🖐'))) aviso.push(...resumen.filter((x) => x.startsWith('🖐')));
       await avisarResumen(aviso);
+      if (manuales.length) await avisarManuales(req, manuales);
       linea({ fin: true });
       ctl.close();
     },
@@ -373,6 +416,8 @@ export default async function handler(req) {
       const r = await facturarTicket(body.cliente, body.ticket, u.email || u.id, { email: body.enviar_email !== false, whatsapp: !!body.enviar_whatsapp });
       return json(r.error ? { error: r.error, orden: r.orden, detalle: r.detalle } : r, r.error ? (r.status || 400) : 200);
     }
+
+    if (accion === 'historial') return json({ historial: await historial() });
 
     if (accion === 'automatica') return await automatica(req, q.get('prueba') === '1', u.email || 'automático', Number(q.get('ronda')) || 0);
 
