@@ -6,6 +6,7 @@ import React, { useState } from "react";
 import { Rocket, Download } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { fechaHoyISO } from "../utils";
+import { MARCA_CHAM_EXTRA_BLOSS_SUMM } from "../constants";
 
 const CLO = "VALLARTA";
 const W = 1080, H = 1350;
@@ -135,13 +136,14 @@ export default function ImagenClo({ stats, data }) {
     try {
       const hoy = stats?.total?.hoy || {};
       const fecha = hoy.fecha || fechaHoyISO();
-      // Ruby Mix: filas del avance del día marcadas como RUBY MIX (por su código de artículo)
-      const ruby = (data?.avanceDia || []).filter((r) => r.fecha === fecha && String(r.marca || "").trim().toLowerCase() === "ruby mix").reduce((s, r) => s + (Number(r.paquetes) || 0), 0);
+      // Ruby Mix = artículo FA04505 (en el avance llega como "CHAM EXTRA BLOSS SUMM"); su objetivo es el mismo de Summer Mix
+      const rutas = new Set((data?.vendedores || []).map((v) => v.name));
+      const ruby = (data?.avanceDia || []).filter((r) => r.fecha === fecha && (!rutas.size || rutas.has(r.vendedor)) && String(r.marca || "").trim().toLowerCase() === MARCA_CHAM_EXTRA_BLOSS_SUMM).reduce((s, r) => s + (Number(r.paquetes) || 0), 0);
       const mix = {
         iceMix: hoy.marcas?.iceMix || { vendido: 0, objetivo: 0 },
         summMix: hoy.marcas?.summMix || { vendido: 0, objetivo: 0 },
         blossMix: hoy.marcas?.blossMix || { vendido: 0, objetivo: 0 },
-        rubyMix: hoy.marcas?.rubyMix || { vendido: ruby, objetivo: 0, sinDato: !ruby },
+        rubyMix: { vendido: ruby, objetivo: hoy.marcas?.summMix?.objetivo || 0 },
       };
       const ito = await leerIto(fecha).catch(() => null);
       const cv = dibujar({ fecha, vol: hoy.volumen || { vendido: 0, objetivo: 0 }, ff: hoy.marcas?.faronet || { vendido: 0, objetivo: 0 }, mix, ito });
