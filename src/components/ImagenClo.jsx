@@ -102,9 +102,11 @@ function dibujar(d) {
   anillo(ctx, 250, 520, 128, 26, d.vol.objetivo ? d.vol.vendido / d.vol.objetivo : 0, colorPct(pV), "VOL GRAL", pV == null ? fmt(d.vol.vendido) : `${pV}%`, `${fmt(d.vol.vendido)} / ${fmt(d.vol.objetivo)} paq`);
   const pI = d.ito ? Math.round(d.ito.pct) : null;
   anillo(ctx, 600, 540, 92, 20, d.ito ? d.ito.pct / 100 : 0, colorPct(pI), "ITO", pI == null ? "—" : `${pI}%`, d.ito ? `${fmt(d.ito.visitados)} de ${fmt(d.ito.objetivo)}` : "sin dato");
-  const pF = d.ff ? pct(d.ff.entregados, d.ff.pedidos) : null;
-  anillo(ctx, 880, 540, 92, 20, d.ff ? d.ff.entregados / d.ff.pedidos : 0, colorPct(pF), "FF", pF == null ? "—" : `${pF}%`, d.ff ? `${fmt(d.ff.entregados)} de ${fmt(d.ff.pedidos)}` : "sin dato");
-  texto(ctx, "PEDIDOS EORDERING", 880, 690, { size: 18, alin: "center", color: C.gris, peso: 700, esp: 3 });
+  const ffEnt = d.ff ? (d.ff.porPaquetes ? d.ff.paqEntregado : d.ff.entregados) : 0;
+  const ffPed = d.ff ? (d.ff.porPaquetes ? d.ff.paqPedido : d.ff.pedidos) : 0;
+  const pF = d.ff ? pct(ffEnt, ffPed) : null;
+  anillo(ctx, 880, 540, 92, 20, ffPed ? ffEnt / ffPed : 0, colorPct(pF), "FF", pF == null ? "—" : `${pF}%`, d.ff ? `${fmt(ffEnt)} / ${fmt(ffPed)}${d.ff.porPaquetes ? " paq" : " ped."}` : "sin dato");
+  texto(ctx, "FULFILLMENT EORDERING", 880, 690, { size: 18, alin: "center", color: C.gris, peso: 700, esp: 3 });
   texto(ctx, "CLIENTES VISITADOS", 600, 690, { size: 18, alin: "center", color: C.gris, peso: 700, esp: 3 });
 
   // 2) VE: barras por mix + total

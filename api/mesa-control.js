@@ -113,7 +113,11 @@ function pedidosPorRuta(celdas) {
     const celdasTxt = f.map((x) => String(x ?? '').trim());
     const status = celdasTxt.find((x) => /^(entregad|parcial|pendien|rechaz|cancel|no entreg|devuel|surtid)/i.test(x)) || celdasTxt[5] || '';
     const motivo = celdasTxt.find((x) => /^[A-Z]{1,3}\s*-\s*\S/.test(x) && !/^\d/.test(x) && !/CLICK|PEDIDO -/i.test(x)) || '';
-    (por[ruta] ||= []).push({ cliente: celdasTxt[2], nombre: celdasTxt[3], documento: celdasTxt[4], status, motivo, total: n(celdasTxt.find((x) => /^-?[\d,]+\.\d{2}$/.test(x)) ?? f[7]) });
+    // Después del status y el motivo vienen: Total pedido, Paquetes pedido, Total entregado, Paquetes entregado, contado, crédito
+    const si = celdasTxt.indexOf(status);
+    const nums = celdasTxt.slice(si >= 0 ? si + 1 : 6).filter((x) => /^-?[\d,]+(\.\d+)?$/.test(x)).map((x) => n(x));
+    (por[ruta] ||= []).push({ cliente: celdasTxt[2], nombre: celdasTxt[3], documento: celdasTxt[4], status, motivo, total: n(celdasTxt.find((x) => /^-?[\d,]+\.\d{2}$/.test(x)) ?? f[7]),
+      ...(nums.length >= 4 ? { paq_pedido: nums[1] || 0, paq_entregado: nums[3] || 0, total_entregado: nums[2] || 0 } : {}) });
   }
   return por;
 }
@@ -979,18 +983,27 @@ export default async function handler(req) {
     if (accion === 'fulfillment') {
       const fecha = esFecha(q.get('fecha')) ? q.get('fecha') : hoyMX();
       const datos = await sb(`mesa_control_datos?fecha=eq.${fecha}&select=ruta,pedidos,actualizado_en`);
-      let pedidos = 0, malos = 0, parciales = 0, hay = false, actualizado = null;
+      // En PAQUETES: entregados / pedidos. "Cambio Contado" cuenta como entregado (se le vendió de contado).
+      // Reportes viejos sin columnas de paquetes → se cuenta por pedidos.
+      let pedidos = 0, malos = 0, paqPed = 0, paqEnt = 0, conPaq = true, hay = false, actualizado = null;
       const porRuta = {};
       for (const d of datos) {
         if (!Array.isArray(d.pedidos)) continue;
         hay = true;
         const m = d.pedidos.filter((p) => /rechaz|cancel|no entreg|devuel/i.test(p.status)).length;
-        const pa = d.pedidos.filter((p) => /parcial/i.test(p.status)).length;
-        pedidos += d.pedidos.length; malos += m; parciales += pa;
-        porRuta[d.ruta] = { pedidos: d.pedidos.length, entregados: d.pedidos.length - m };
+        let pp = 0, pe = 0;
+        for (const p of d.pedidos) {
+          if (p.paq_pedido == null) { conPaq = false; continue; }
+          pp += Number(p.paq_pedido) || 0;
+          pe += /cambio contado/i.test(p.status) ? Number(p.paq_pedido) || 0 : Number(p.paq_entregado) || 0;
+        }
+        pedidos += d.pedidos.length; malos += m; paqPed += pp; paqEnt += pe;
+        porRuta[d.ruta] = { pedidos: d.pedidos.length, entregados: d.pedidos.length - m, paqPedido: Math.round(pp * 100) / 100, paqEntregado: Math.round(pe * 100) / 100 };
         if (!actualizado || d.actualizado_en > actualizado) actualizado = d.actualizado_en;
       }
-      return json({ fecha, hay, pedidos, entregados: pedidos - malos, noEntregados: malos, parciales, porRuta, actualizado });
+      const porPaquetes = hay && conPaq && paqPed > 0;
+      return json({ fecha, hay, porPaquetes, pedidos, entregados: pedidos - malos, noEntregados: malos,
+        paqPedido: Math.round(paqPed * 100) / 100, paqEntregado: Math.round(paqEnt * 100) / 100, porRuta, actualizado });
     }
     // Lee del ERP lo que realmente quedó guardado en esa mesa (misma consulta que usa el ERP en "Ejecución de calidad")
     if (accion === 'ver_erp') {
