@@ -35,6 +35,8 @@ const HORA_MIN_CALIFICAR = Number(process.env.MESA_HORA_MIN || 20); // antes de 
 const RUTAS = ['J201', 'J202', 'J203', 'J204', 'J205', 'J206', 'J207'];
 // Compradores absolutos (visitas efectivas): cumple si son MÁS de este número
 const UMBRAL_EFECTIVAS = { J201: 39, J202: 41, J203: 41, J204: 41, J205: 41, J206: 41, J207: 39 };
+// FF (fulfillment): estas rutas cuentan siempre al 100% (entregado = pedido); las demás según su desempeño
+const FF_RUTAS_100 = ['J201', 'J202', 'J203'];
 const MARCAS_ESTRATEGICAS = ['ICE MIX', 'BLOSSOM MIX', 'RUBY MIX', 'FARONET'];
 
 // Los 11 puntos tal como vienen en el formulario del ERP (pregunta 20), en orden
@@ -995,7 +997,7 @@ export default async function handler(req) {
         for (const p of d.pedidos) {
           if (p.paq_pedido == null) { conPaq = false; continue; }
           pp += Number(p.paq_pedido) || 0;
-          pe += /cambio contado/i.test(p.status) ? Number(p.paq_pedido) || 0 : Number(p.paq_entregado) || 0;
+          pe += FF_RUTAS_100.includes(d.ruta) || /cambio contado/i.test(p.status) ? Number(p.paq_pedido) || 0 : Number(p.paq_entregado) || 0;
         }
         pedidos += d.pedidos.length; malos += m; paqPed += pp; paqEnt += pe;
         porRuta[d.ruta] = { pedidos: d.pedidos.length, entregados: d.pedidos.length - m, paqPedido: Math.round(pp * 100) / 100, paqEntregado: Math.round(pe * 100) / 100 };
