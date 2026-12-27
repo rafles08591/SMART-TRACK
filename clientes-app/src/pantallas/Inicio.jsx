@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { useContext } from 'react';
+import { DetalleCtx } from '../detalle';
 import ImgSinFondo from '../ImgSinFondo';
 import Producto, { pctDescuento, precioActual, Contador } from './Producto';
 import { dinero, textoPromo, fechaCorta } from '../precios';
@@ -8,6 +10,7 @@ import { volarAlCarrito } from '../animar';
 
 // 🖼️ Banner grande con las promociones (se desliza solo cada 5 s)
 function Banner({ promos, carrito, cambiar, irA }) {
+  const abrir = useContext(DetalleCtx);
   const [i, setI] = useState(0);
   const [animar, setAnimar] = useState(null); // solo se anima la entrada cuando el banner cambia solo (no al deslizar con el dedo)
   const caja = useRef(null);
@@ -53,7 +56,7 @@ function Banner({ promos, carrito, cambiar, irA }) {
             <div className={`banner-slide${animar === p.id ? ' activo' : ''}`} key={p.id}>
               <div className="banner-txt">
                 <span className="insignia"><IcoEstrella /> PROMOCIÓN DESTACADA</span>
-                <h3>{p.nombre}</h3>
+                <h3 onClick={() => abrir?.(p.id)}>{p.nombre}</h3>
                 <p>{p.promo.texto || textoPromo(p.promo)}{p.promo.hasta ? ` · hasta ${fechaCorta(p.promo.hasta)}` : ''}</p>
                 <div className="banner-precio">
                   {p.presentacion && <small>{p.presentacion}</small>}
@@ -64,7 +67,7 @@ function Banner({ promos, carrito, cambiar, irA }) {
                   ? <Contador p={p} cantidad={carrito[p.id]} cambiar={cambiar} />
                   : <button className="btn-lima" onClick={(e) => { volarAlCarrito(e.currentTarget, p.imagen); cambiar(p.id, p.promo.tipo === 'precio' ? Math.max(1, p.promo.min || 1) : 1); }}>LO QUIERO <IcoFlecha size={18} /></button>}
               </div>
-              <div className="banner-img">
+              <div className="banner-img" onClick={() => abrir?.(p.id)}>
                 {pct > 0 && <span className="banner-pct"><IcoEstrella /> {pct}%<small>DTO</small></span>}
                 {p.promo.tipo === 'regalo' && <span className="banner-pct">{p.promo.lleva}x{p.promo.paga}<small>REGALO</small></span>}
                 {p.imagen ? <ImgSinFondo src={p.imagen} /> : <span className="sin-img">🔥</span>}

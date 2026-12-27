@@ -37,6 +37,12 @@ export default function AvisoAppClientes({ abiertoInicial = false }) {
   const [elegido, setElegido] = useState(null);
   const [estado, setEstado] = useState("");
   const [ocupado, setOcupado] = useState(false);
+  const [productoId, setProductoId] = useState("");
+  const [productos, setProductos] = useState([]);
+  useEffect(() => {
+    if (!abierto || productos.length) return;
+    supabase.from("catalogo_otc").select("id,nombre,presentacion").eq("activo", true).gt("precio", 0).order("nombre").then(({ data }) => setProductos(data || [])).catch(() => {});
+  }, [abierto]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!abierto) return;
@@ -59,7 +65,7 @@ export default function AvisoAppClientes({ abiertoInicial = false }) {
     if (!titulo.trim()) return setEstado("⚠️ Escribe el título.");
     setOcupado(true); setEstado("Enviando a las cuentas de prueba…");
     try {
-      const j = await api("POST", { accion: "app_aviso", titulo, cuerpo, prueba: true });
+      const j = await api("POST", { accion: "app_aviso", titulo, cuerpo, prueba: true, producto_id: productoId || null });
       setEstado(`🧪 Prueba: llegó a ${j.enviados} de ${j.celulares} celulares de prueba${j.fallidos ? ` · ${j.fallidos} fallaron` : ""}. Revisa cómo se ve y luego mándalo.`);
     } catch (e) { setEstado("❌ " + (e?.message || e)); }
     setOcupado(false);
@@ -84,8 +90,8 @@ export default function AvisoAppClientes({ abiertoInicial = false }) {
     if (!window.confirm(`¿Mandar el aviso a ${quien}?`)) return;
     setOcupado(true); setEstado("Enviando…");
     try {
-      const j = await api("POST", modo === "cliente" ? { accion: "app_aviso", titulo, cuerpo, telefono: elegido.telefono }
-        : { accion: "app_aviso", titulo, cuerpo, ruta: ruta || null, dia: dia || null });
+      const j = await api("POST", modo === "cliente" ? { accion: "app_aviso", titulo, cuerpo, telefono: elegido.telefono, producto_id: productoId || null }
+        : { accion: "app_aviso", titulo, cuerpo, ruta: ruta || null, dia: dia || null, producto_id: productoId || null });
       setEstado(`✅ Llegó a ${j.enviados} de ${j.celulares} celulares${j.fallidos ? ` · ${j.fallidos} fallaron` : ""}.`); setTitulo(""); setCuerpo("");
     } catch (e) { setEstado("❌ " + (e?.message || e)); }
     setOcupado(false);
@@ -142,6 +148,10 @@ export default function AvisoAppClientes({ abiertoInicial = false }) {
           </div>}
           <input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={120} placeholder="Título (ej. 🎉 Vualá Vainilla 11x10 esta semana)" style={{ padding: "8px 10px", fontSize: 13 }} />
           <textarea value={cuerpo} onChange={(e) => setCuerpo(e.target.value)} maxLength={500} rows={3} placeholder="Mensaje (opcional)" style={{ padding: "8px 10px", fontSize: 13 }} />
+          <select value={productoId} onChange={(e) => setProductoId(e.target.value)} style={{ padding: "8px 10px", fontSize: 13 }} title="Al tocar el aviso en la app (versión 1.26 o más nueva) se abre este producto">
+            <option value="">🔗 Al tocarlo abre… (sin producto: abre sus avisos)</option>
+            {productos.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.presentacion ? ` (${p.presentacion})` : ""}</option>)}
+          </select>
           {modo === "grupo" && <select value={ruta} onChange={(e) => setRuta(e.target.value)} style={{ padding: "8px 10px", fontSize: 13 }}>
             <option value="">Todas las rutas</option>
             {RUTAS.map((r) => <option key={r} value={r}>{r}</option>)}
