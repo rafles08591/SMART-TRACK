@@ -34,16 +34,16 @@ function ClaveDelDia({ quien }) {
   const cargar = () => api("GET", null, "?accion=app_clave_dia").then(setD).catch((e) => setMsg("❌ " + e.message));
   useEffect(() => { cargar(); const t = setInterval(cargar, 5 * 60 * 1000); return () => clearInterval(t); }, []);
   const cambiar = async (activa) => {
-    if (!activa && !window.confirm("¿Apagar la clave del día? Los clientes volverán a recibir su código por WhatsApp (asegúrate de que ya esté pagado).")) return;
+    if (!activa && !window.confirm("¿Apagar la clave del día? Los clientes solo podrán entrar con el código de WhatsApp (asegúrate de que ya esté llegando).")) return;
     setOcupado(true); setMsg("");
-    try { setD(await api("POST", { activa, por: quien }, "?accion=app_clave_dia")); setMsg(activa ? "✅ Clave del día prendida: ya no se manda WhatsApp." : "✅ Apagada: los códigos vuelven a llegar por WhatsApp."); }
+    try { setD(await api("POST", { activa, por: quien }, "?accion=app_clave_dia")); setMsg(activa ? "✅ Clave del día prendida: el cliente entra con el código de WhatsApp o con esta clave." : "✅ Apagada: los códigos vuelven a llegar por WhatsApp."); }
     catch (e) { setMsg("❌ " + e.message); } finally { setOcupado(false); }
   };
   if (!d) return <div className="card" style={caja}>{msg || "Cargando…"}</div>;
   return (
     <div className="card" style={{ ...caja, textAlign: "center" }}>
-      <div style={{ fontSize: 13, color: "#9AA7BD" }}>Temporal, mientras no llegan los WhatsApp. El cliente pone su código de cliente y, donde dice "código", esta clave.</div>
-      <div style={{ margin: "14px 0 4px", fontSize: 12, fontWeight: 800, color: d.activa ? "#22c55e" : "#f87171" }}>{d.activa ? "🟢 PRENDIDA — no se manda WhatsApp" : "🔴 APAGADA — el código llega por WhatsApp"}</div>
+      <div style={{ fontSize: 13, color: "#9AA7BD" }}>Mientras esté prendida, el cliente puede entrar con el código que le llega por WhatsApp o con esta clave (si el WhatsApp no le llega). Apágala cuando ya no la necesites.</div>
+      <div style={{ margin: "14px 0 4px", fontSize: 12, fontWeight: 800, color: d.activa ? "#22c55e" : "#f87171" }}>{d.activa ? "🟢 PRENDIDA — entra con el WhatsApp o con esta clave" : "🔴 APAGADA — el código llega por WhatsApp"}</div>
       <div style={{ fontSize: 46, fontWeight: 900, letterSpacing: 8, color: d.activa ? "#E8EDF5" : "#475569", fontFamily: "monospace" }}>{d.clave}</div>
       <div style={{ fontSize: 12, color: "#9AA7BD", marginBottom: 12 }}>Clave de hoy {d.fecha} · cambia sola a las 12:00 am</div>
       <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
@@ -54,7 +54,7 @@ function ClaveDelDia({ quien }) {
       {d.por && <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 10 }}>Último cambio: {d.por} · {new Date(d.en).toLocaleString("es-MX", { timeZone: "America/Mexico_City", dateStyle: "short", timeStyle: "short" })}</div>}
       {msg && <div style={{ fontSize: 12.5, marginTop: 8 }}>{msg}</div>}
       <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 10, textAlign: "left" }}>
-        • Los clientes que ya tienen sesión no se ven afectados.<br />• La app les sigue diciendo "te mandamos un código": diles que pongan la clave del día.<br />• Siguen los límites: 5 intentos por código y máximo 5 pedidos por hora.
+        • Los clientes que ya tienen sesión no se ven afectados.<br />• Si el WhatsApp no llega, la app igual dice "te mandamos un código": diles que pongan la clave del día.<br />• Siguen los límites: 5 intentos por código y máximo 5 pedidos por hora.
       </div>
     </div>
   );

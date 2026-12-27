@@ -819,13 +819,12 @@ export default async function handler(req) {
         const previos = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(codigoReal)}&creado_en=gte.${hace1h}&select=creado_en&order=creado_en.desc`);
         if (previos[0] && Date.now() - Date.parse(previos[0].creado_en) < 60e3) return json({ error: 'Ya te mandamos un código. Espera un minuto para pedir otro.' }, 429);
         if (previos.length >= 5) return json({ error: 'Pediste muchos códigos. Inténtalo en una hora.' }, 429);
-        // Con la clave del día prendida NO se manda WhatsApp: el código válido es la clave del día (se la da el vendedor)
+        // Con la clave del día prendida se intenta igual el WhatsApp, pero si no sale no se bloquea:
+        // el cliente puede entrar con el código del WhatsApp O con la clave del día (se valida en app_verificar)
         const conClave = (await appConfig()).claveDia?.activa === true;
-        const otp = conClave ? await claveDelDia() : String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
-        if (!conClave) {
-          const env = await enviarCodigoWA(destino, otp);
-          if (!env.ok) return json({ error: `No pudimos mandar el código por WhatsApp a ese número (${env.error}). Revisa que tenga WhatsApp.` }, 502);
-        }
+        const otp = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+        const env = await enviarCodigoWA(destino, otp);
+        if (!env.ok && !conClave) return json({ error: `No pudimos mandar el código por WhatsApp a ese número (${env.error}). Revisa que tenga WhatsApp.` }, 502);
         // El teléfono del código es al que se mandó: al validarlo se registra / cambia a ese número
         await restApp('otc_app_codigos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({
           codigo_cliente: codigoReal, telefono: destino, hash: await hashCodigo(codigoReal, otp), expira_en: new Date(Date.now() + 10 * 60e3).toISOString() }) });
@@ -844,7 +843,8 @@ export default async function handler(req) {
         const [fila] = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(codigoReal)}&select=*&order=creado_en.desc&limit=1`);
         if (!fila || Date.parse(fila.expira_en) < Date.now()) return json({ error: 'El código ya venció. Pide uno nuevo.' }, 400);
         if (fila.intentos >= 5) return json({ error: 'Demasiados intentos. Pide un código nuevo.' }, 429);
-        if (fila.hash !== (await hashCodigo(codigoReal, otp))) {
+        const conClave = (await appConfig()).claveDia?.activa === true && otp === (await claveDelDia());
+        if (fila.hash !== (await hashCodigo(codigoReal, otp)) && !conClave) {
           await restApp(`otc_app_codigos?id=eq.${fila.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ intentos: fila.intentos + 1 }) });
           return json({ error: 'Código incorrecto.' }, 400);
         }
