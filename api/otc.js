@@ -674,6 +674,14 @@ async function sha256(t) {
   const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
   return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
+// 🔑 CLAVE DEL DÍA (temporal, mientras no hay WhatsApp): 6 números que cambian solos cada día (hora de México).
+// Se prende/apaga en SMART-TRACK → App clientes → Clave del día (cfg.claveDia = { activa, por, en }).
+async function claveDelDia(fecha = hoyMX()) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(SECRETO || 'smart-track'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const b = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(`clave-dia|${fecha}`)));
+  return String((((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0) % 1000000).padStart(6, '0');
+}
 const hashCodigo = (codigo, otp) => sha256(`${codigo}|${otp}|${SECRETO || 'smart-track'}`);
 async function enBaja(tel) {
   try { return !!(await restApp(`otc_app_bajas?telefono=eq.${tel}&select=telefono`))[0]; } catch { return false; }
@@ -811,9 +819,12 @@ export default async function handler(req) {
         const previos = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(codigoReal)}&creado_en=gte.${hace1h}&select=creado_en&order=creado_en.desc`);
         if (previos[0] && Date.now() - Date.parse(previos[0].creado_en) < 60e3) return json({ error: 'Ya te mandamos un código. Espera un minuto para pedir otro.' }, 429);
         if (previos.length >= 5) return json({ error: 'Pediste muchos códigos. Inténtalo en una hora.' }, 429);
+        // Con la clave del día prendida se intenta igual el WhatsApp, pero si no sale no se bloquea:
+        // el cliente puede entrar con el código del WhatsApp O con la clave del día (se valida en app_verificar)
+        const conClave = (await appConfig()).claveDia?.activa === true;
         const otp = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
         const env = await enviarCodigoWA(destino, otp);
-        if (!env.ok) return json({ error: `No pudimos mandar el código por WhatsApp a ese número (${env.error}). Revisa que tenga WhatsApp.` }, 502);
+        if (!env.ok && !conClave) return json({ error: `No pudimos mandar el código por WhatsApp a ese número (${env.error}). Revisa que tenga WhatsApp.` }, 502);
         // El teléfono del código es al que se mandó: al validarlo se registra / cambia a ese número
         await restApp('otc_app_codigos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({
           codigo_cliente: codigoReal, telefono: destino, hash: await hashCodigo(codigoReal, otp), expira_en: new Date(Date.now() + 10 * 60e3).toISOString() }) });
@@ -832,7 +843,8 @@ export default async function handler(req) {
         const [fila] = await restApp(`otc_app_codigos?codigo_cliente=eq.${encodeURIComponent(codigoReal)}&select=*&order=creado_en.desc&limit=1`);
         if (!fila || Date.parse(fila.expira_en) < Date.now()) return json({ error: 'El código ya venció. Pide uno nuevo.' }, 400);
         if (fila.intentos >= 5) return json({ error: 'Demasiados intentos. Pide un código nuevo.' }, 429);
-        if (fila.hash !== (await hashCodigo(codigoReal, otp))) {
+        const conClave = (await appConfig()).claveDia?.activa === true && otp === (await claveDelDia());
+        if (fila.hash !== (await hashCodigo(codigoReal, otp)) && !conClave) {
           await restApp(`otc_app_codigos?id=eq.${fila.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ intentos: fila.intentos + 1 }) });
           return json({ error: 'Código incorrecto.' }, 400);
         }
@@ -1165,9 +1177,22 @@ export default async function handler(req) {
       const actual = await appConfig(true);
       // lo que lleva el servidor (cuándo se mandó el recordatorio) no lo pisa la pantalla
       const cfg = { ...actual, ...nuevo, recordatorio: { ...(nuevo.recordatorio || {}), ultimo: actual.recordatorio?.ultimo || null, resultado: actual.recordatorio?.resultado || null },
+        claveDia: actual.claveDia, // la clave del día solo se cambia desde su pestaña
         actualizado: { por: String(body.por || '').slice(0, 60), en: new Date().toISOString() } };
       await guardarAppConfig(cfg);
       return json({ ok: true, cfg });
+    }
+    // 🔑 Clave del día (temporal sin WhatsApp): ver / prender / apagar
+    if (accion === 'app_clave_dia') {
+      if (!(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      const actual = await appConfig(true);
+      if (req.method === 'POST') {
+        const cfg = { ...actual, claveDia: { activa: body.activa === true, por: String(body.por || '').slice(0, 60), en: new Date().toISOString() } };
+        await guardarAppConfig(cfg);
+        return json({ ok: true, activa: cfg.claveDia.activa, clave: await claveDelDia(), fecha: hoyMX(), por: cfg.claveDia.por, en: cfg.claveDia.en });
+      }
+      const c = actual.claveDia || {};
+      return json({ activa: c.activa === true, clave: await claveDelDia(), fecha: hoyMX(), por: c.por || null, en: c.en || null });
     }
     if (req.method === 'POST' && accion === 'app_recordatorio_ahora') {
       if (!(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
