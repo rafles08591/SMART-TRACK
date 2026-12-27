@@ -14,6 +14,7 @@ import {
   calcularVisitasVsObjetivo, todayISO, fechaHoyISO, blankObjetivos,
   normalizarActividades, nuevaActividad, creditosPendientes,
 } from "../utils";
+import ImagenClo from "./ImagenClo";
 import { RoadProgress, KpiCard, MarcasBreakdown, PegarTextoBox, BotonGuardarImagen, ModalTablaCompleta } from "./ui";
 import NeonObjetivoTabs from "./NeonObjetivoTabs";
 import SwipeBackScreen from "./SwipeBackScreen";
@@ -582,7 +583,8 @@ export default function StaffView({ data, persist, persistFresco, persistCargas,
             >
           {objTab === "dia" ? (
             <div ref={capturaDiaCompleto.capturaRef}>
-              <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
+              <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "flex-start", gap: 10, marginBottom: 10, flexWrap: "wrap" }} data-html2canvas-ignore="true">
+                <ImagenClo stats={stats} data={data} />
                 <BotonGuardarImagen captura={capturaDiaCompleto} nombreArchivo={`dia_${fechaHoyISO()}.png`} etiqueta="Guardar / enviar DÍA" />
               </div>
               <div style={{ fontSize: 12, color: "#9AA7BD", marginBottom: 10 }}>Avance del {stats.total.hoy.fecha}</div>
