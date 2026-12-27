@@ -137,8 +137,8 @@ export default function ImagenClo({ stats, data }) {
       const hoy = stats?.total?.hoy || {};
       const fecha = hoy.fecha || fechaHoyISO();
       // Ruby Mix = artículo FA04505 (en el avance llega como "CHAM EXTRA BLOSS SUMM"); su objetivo es el mismo de Summer Mix
-      const rutas = new Set((data?.vendedores || []).map((v) => v.name));
-      const ruby = (data?.avanceDia || []).filter((r) => r.fecha === fecha && (!rutas.size || rutas.has(r.vendedor)) && String(r.marca || "").trim().toLowerCase() === MARCA_CHAM_EXTRA_BLOSS_SUMM).reduce((s, r) => s + (Number(r.paquetes) || 0), 0);
+      const rutas = new Set((data?.vendedores || []).map((v) => String(v.name).trim().toLowerCase()));
+      const ruby = (data?.avanceDia || []).filter((r) => r.fecha === fecha && (!rutas.size || rutas.has(String(r.vendedor || "").trim().toLowerCase())) && String(r.marca || "").trim().toLowerCase() === MARCA_CHAM_EXTRA_BLOSS_SUMM).reduce((s, r) => s + (Number(r.paquetes) || 0), 0);
       const mix = {
         iceMix: hoy.marcas?.iceMix || { vendido: 0, objetivo: 0 },
         summMix: hoy.marcas?.summMix || { vendido: 0, objetivo: 0 },
