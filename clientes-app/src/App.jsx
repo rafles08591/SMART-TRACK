@@ -12,12 +12,15 @@ import Pedidos from './pantallas/Pedidos';
 import Cuenta from './pantallas/Cuenta';
 import Rascadito from './pantallas/Rascadito';
 import Ruleta from './pantallas/Ruleta';
+import Avisos from './pantallas/Avisos';
+import Detalle from './pantallas/Detalle';
+import { DetalleCtx } from './detalle';
 import { linea, dinero } from './precios';
 import { rebotar } from './animar';
 import { IcoInicio, IcoCatalogo, IcoPromo, IcoPedidos, IcoCuenta, IcoCarrito, IcoCampana, IcoChevron, IcoFlama } from './iconos';
 
 const TABS = [['inicio', IcoInicio, 'Inicio'], ['catalogo', IcoCatalogo, 'Catálogo'], ['promos', IcoPromo, 'Promociones'], ['pedidos', IcoPedidos, 'Pedidos'], ['cuenta', IcoCuenta, 'Cuenta']];
-const TITULOS = { carrito: 'Tu carrito' };
+const TITULOS = { carrito: 'Tu carrito', avisos: 'Avisos' };
 
 export default function App() {
   const [sesion, setSesion] = useState(undefined); // undefined = cargando, null = sin sesión
@@ -30,6 +33,10 @@ export default function App() {
   const [error, setError] = useState('');
   const [act, setAct] = useState(null); // aviso de versión nueva { fase, pct }
   const [juego, setJuego] = useState(null); // 'rasca' | 'ruleta' | null (pantalla completa)
+  const [detalle, setDetalle] = useState(null); // id del producto abierto en grande
+  const [avisos, setAvisos] = useState(null); // 🔔 bandeja de la campanita
+  const [vistos, setVistos] = useState(new Set());
+  const [errAvisos, setErrAvisos] = useState('');
   const yaAbrioRasca = useRef(false);
   const historial = useRef([]);
 
@@ -37,6 +44,7 @@ export default function App() {
 
   useEffect(() => { (async () => {
     setCarrito(await leer('carrito', {}));
+    setVistos(new Set(await leer('avisos_vistos', [])));
     setSesion(await leer('sesion', null));
   })(); }, []);
   useEffect(() => { if (sesion !== undefined) guardar('carrito', carrito); }, [carrito, sesion]);
@@ -61,15 +69,35 @@ export default function App() {
     }
   }, [sesion, salir]);
 
+  // 🔔 Avisos: se piden al abrir y al regresar a la app; el puntito de la campanita = avisos sin abrir
+  const cargarAvisos = useCallback(async () => {
+    if (!sesion) return;
+    try { setAvisos((await get({ accion: 'app_avisos', c: sesion.c })).avisos || []); setErrAvisos(''); }
+    catch (e) { if (e.status === 401) return; setErrAvisos('No pudimos cargar tus avisos. Revisa tu internet.'); setAvisos((a) => a || []); }
+  }, [sesion]);
+  const marcarVistos = useCallback((ids) => setVistos((v) => {
+    const n = new Set([...v, ...ids]);
+    if (n.size === v.size) return v;
+    guardar('avisos_vistos', [...n].slice(-300));
+    return n;
+  }), []);
+  const sinLeer = (avisos || []).filter((a) => !vistos.has(String(a.id))).length;
+
   // Al terminar un pedido que ganó giro de ruleta, se abre la ruleta
   const abrirRuletaTrasPedido = useCallback(() => setJuego('ruleta'), []);
-  const alTocarAviso = useCallback((d) => irA(d?.tipo === 'pedido' ? 'pedidos' : 'inicio'), [irA]);
+  // Tocar una notificación: si trae producto se abre su detalle; si es de un pedido, "Mis pedidos"; si no, los avisos
+  const alTocarAviso = useCallback((d) => {
+    const pid = Number(d?.producto_id) || null;
+    if (d?.tipo === 'pedido') return irA('pedidos');
+    irA(pid ? 'promos' : 'avisos');
+    if (pid) setDetalle(pid);
+  }, [irA]);
 
   useEffect(() => {
     if (!sesion) return;
-    cargar();
+    cargar(); cargarAvisos();
     activarAvisos(sesion.c, alTocarAviso);
-    const sub = CapApp.addListener('resume', cargar);
+    const sub = CapApp.addListener('resume', () => { cargar(); cargarAvisos(); });
     return () => { sub.then((s) => s.remove()).catch(() => {}); };
   }, [sesion]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -83,13 +111,16 @@ export default function App() {
   // Botón "atrás" de Android: regresa a la pestaña anterior; en Inicio cierra la app
   useEffect(() => {
     const sub = CapApp.addListener('backButton', () => {
-      const ant = historial.current.pop();
+      if (cerrarDetalle.current) return cerrarDetalle.current();
       if (cerrarJuego.current) return cerrarJuego.current();
+      const ant = historial.current.pop();
       if (ant) setTab(ant); else CapApp.exitApp();
     });
     return () => { sub.then((s) => s.remove()).catch(() => {}); };
   }, []);
 
+  const cerrarDetalle = useRef(null);
+  cerrarDetalle.current = detalle ? () => setDetalle(null) : null;
   const cerrarJuego = useRef(null);
   cerrarJuego.current = juego ? () => setJuego(null) : null;
 
@@ -114,8 +145,9 @@ export default function App() {
   const porId = new Map(productos.map((p) => [p.id, p]));
   const enCarrito = Object.entries(carrito).filter(([id, c]) => porId.has(Number(id)) && c > 0);
   const totalCarrito = enCarrito.reduce((s, [id, c]) => s + linea(porId.get(Number(id)), c).importe, 0);
-  const hayPromos = productos.some((p) => p.promo);
+  const prodDetalle = detalle ? porId.get(Number(detalle)) : null;
   return (
+    <DetalleCtx.Provider value={setDetalle}>
     <div className="app">
       <header className="barra">
         <button className="marca" onClick={() => irA('inicio')} aria-label="Inicio">
@@ -124,7 +156,7 @@ export default function App() {
         </button>
         {TITULOS[tab] && <span className="barra-tit">{TITULOS[tab]}</span>}
         <div className="barra-acc">
-          <button aria-label="Avisos" onClick={() => irA('promos')}><IcoCampana />{hayPromos && <i className="punto" />}</button>
+          <button aria-label={sinLeer ? `Avisos (${sinLeer} sin leer)` : 'Avisos'} onClick={() => irA('avisos')}><IcoCampana />{sinLeer > 0 && <i className="num">{sinLeer > 9 ? '9+' : sinLeer}</i>}</button>
           <button aria-label="Carrito" data-destino-carrito onClick={() => irA('carrito')}><IcoCarrito />{piezas > 0 && <i className="num">{piezas > 99 ? '99+' : piezas}</i>}</button>
         </div>
       </header>
@@ -138,6 +170,8 @@ export default function App() {
           modificando={modificando} cancelarModificar={() => { setModificando(null); setCarrito({}); }} alTerminar={(t) => { cargar(); irA('inicio' === t ? 'inicio' : t); if (t === 'inicio') abrirRuletaTrasPedido(); }} />}
         {tab === 'pedidos' && <Pedidos sesion={sesion} cargarEnCarrito={cargarEnCarrito} alExpirar={salir} />}
         {tab === 'cuenta' && <Cuenta sesion={sesion} salir={salir} alTocarAviso={alTocarAviso} />}
+        {tab === 'avisos' && <Avisos avisos={avisos} vistos={vistos} marcarVistos={marcarVistos} recargar={cargarAvisos} error={errAvisos}
+          abrirProducto={(id) => { if (porId.has(Number(id))) setDetalle(Number(id)); else irA('promos'); }} irA={irA} />}
       </main>
       {piezas > 0 && tab !== 'carrito' && tab !== 'cuenta' && (
         <button className="barra-carrito" data-destino-carrito onClick={() => irA('carrito')}>
@@ -148,6 +182,7 @@ export default function App() {
       )}
       {juego === 'rasca' && <Rascadito sesion={sesion} hayRuleta={!!rasca?.ruleta} alCerrar={(cambio) => { setJuego(null); if (cambio) cargar(); }} />}
       {juego === 'ruleta' && <Ruleta sesion={sesion} ruleta={rasca?.ruleta} alCerrar={(cambio) => { setJuego(null); if (cambio) cargar(); }} />}
+      {prodDetalle && <Detalle p={prodDetalle} cantidad={carrito[prodDetalle.id] || 0} cambiar={cambiar} cerrar={() => setDetalle(null)} />}
       <nav className="tabs">
         {TABS.map(([k, Ico, txt]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={(e) => { rebotar(e.currentTarget.querySelector('.ico')); irA(k); }}>
@@ -156,6 +191,7 @@ export default function App() {
         ))}
       </nav>
     </div>
+    </DetalleCtx.Provider>
   );
 }
 

@@ -2,6 +2,8 @@ import { dinero, textoPromo, fechaCorta } from '../precios';
 import ImgSinFondo from '../ImgSinFondo';
 import { IcoMas, IcoMenos, IcoEstrella } from '../iconos';
 import { volarAlCarrito } from '../animar';
+import { useContext } from 'react';
+import { DetalleCtx } from '../detalle';
 
 // % de descuento de un producto en promoción de precio (si aplica)
 export function pctDescuento(p) {
@@ -10,7 +12,7 @@ export function pctDescuento(p) {
   return 0;
 }
 export const precioActual = (p) => (p.promo?.tipo === 'precio' ? p.promo.precio : p.precio);
-const primeraCantidad = (p) => (p.promo?.tipo === 'precio' ? Math.max(1, p.promo.min || 1) : 1);
+export const primeraCantidad = (p) => (p.promo?.tipo === 'precio' ? Math.max(1, p.promo.min || 1) : 1);
 
 // Botón + / contador (se usa en tarjetas y en el carrito)
 export function Contador({ p, cantidad, cambiar, chico }) {
@@ -33,12 +35,13 @@ export function Insignia({ p }) {
 // Tarjeta vertical (carruseles de Inicio, cuadrícula de Catálogo y Promociones)
 export default function Producto({ p, cantidad, cambiar, i = 0 }) {
   const pct = pctDescuento(p);
+  const abrir = useContext(DetalleCtx);
   return (
     <div className={`pcard entra${p.promo || p.destacado ? ' brilla' : ''}${cantidad ? ' en-carrito' : ''}`} style={{ '--i': Math.min(i, 12) }}>
       <Insignia p={p} />
       {pct > 0 && <span className="pct">−{pct}%</span>}
-      <div className="pcard-img">{p.imagen ? <ImgSinFondo src={p.imagen} /> : <span className="sin-img">🛒</span>}</div>
-      <div className="pcard-nombre">{p.nombre}</div>
+      <div className="pcard-img" onClick={() => abrir?.(p.id)}>{p.imagen ? <ImgSinFondo src={p.imagen} /> : <span className="sin-img">🛒</span>}</div>
+      <div className="pcard-nombre" onClick={() => abrir?.(p.id)}>{p.nombre}</div>
       {p.presentacion && <div className="pcard-pres">{p.presentacion}</div>}
       {p.promo && p.promo.tipo !== 'precio' && <div className="pcard-promo">{p.promo.texto || textoPromo(p.promo)}</div>}
       {p.promo?.tipo === 'precio' && p.promo.min > 1 && <div className="pcard-promo">llevando {p.promo.min}+{p.promo.hasta ? ` · hasta ${fechaCorta(p.promo.hasta)}` : ''}</div>}

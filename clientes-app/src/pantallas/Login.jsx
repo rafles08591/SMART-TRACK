@@ -15,6 +15,7 @@ export default function Login({ alEntrar }) {
   const [tel, setTel] = useState('');
   const [telActual, setTelActual] = useState('');
   const [otp, setOtp] = useState('');
+  const [telConf, setTelConf] = useState(''); // ✅ doble captura del número para evitar errores
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
   const [ocupado, setOcupado] = useState(false);
@@ -38,11 +39,13 @@ export default function Login({ alEntrar }) {
   function registrar(e) {
     e.preventDefault();
     if (soloNum(tel).length !== 10) return setError('Escribe tu número de WhatsApp a 10 dígitos.');
+    if (soloNum(telConf) !== soloNum(tel)) return setError('Los dos números no coinciden. Revísalos.');
     pedir({ telefono: soloNum(tel) });
   }
   function cambiar(e) {
     e.preventDefault();
     if (soloNum(telActual).length !== 10 || soloNum(tel).length !== 10) return setError('Escribe los dos números a 10 dígitos.');
+    if (soloNum(telConf) !== soloNum(tel)) return setError('El número nuevo no coincide en las dos casillas. Revísalo.');
     pedir({ telefono: soloNum(tel), telefono_actual: soloNum(telActual) });
   }
   async function verificar(e) {
@@ -52,7 +55,9 @@ export default function Login({ alEntrar }) {
     try { const r = await post({ accion: 'app_verificar', codigo: codigo.trim(), otp }); alEntrar({ c: r.c, cliente: r.cliente }); }
     catch (err) { setError(err.message); setOcupado(false); }
   }
-  const volver = () => { setPaso('codigo'); setError(''); setInfo(null); setTel(''); setTelActual(''); };
+  const volver = () => { setPaso('codigo'); setError(''); setInfo(null); setTel(''); setTelActual(''); setTelConf(''); };
+  const coincide = soloNum(tel).length === 10 && soloNum(telConf) === soloNum(tel);
+  const marcaConf = soloNum(telConf).length === 10 ? (coincide ? <p className="ayuda ok">✓ Los números coinciden</p> : <p className="ayuda rojo">✗ No coinciden</p>) : null;
   const hola = info?.nombre ? `Hola ${info.nombre} 👋` : 'Hola 👋';
 
   return (
@@ -75,7 +80,10 @@ export default function Login({ alEntrar }) {
           <p className="ayuda">{hola} Todavía no tienes un número registrado. Escribe tu número de <b>WhatsApp</b>: te mandaremos ahí un código para confirmarlo.</p>
           <label htmlFor="tel">Tu número de WhatsApp</label>
           <input id="tel" value={tel} onChange={(e) => setTel(soloNum(e.target.value).slice(0, 10))} inputMode="tel" autoComplete="tel-national" placeholder="10 dígitos" autoFocus />
-          <button className="btn" disabled={ocupado}>{ocupado ? 'Enviando…' : 'Mandarme el código'}</button>
+          <label htmlFor="telConf" style={{ marginTop: 12 }}>Escríbelo otra vez para confirmar</label>
+          <input id="telConf" value={telConf} onChange={(e) => setTelConf(soloNum(e.target.value).slice(0, 10))} onPaste={(e) => e.preventDefault()} inputMode="tel" autoComplete="off" placeholder="10 dígitos" />
+          {marcaConf}
+          <button className="btn" disabled={ocupado || !coincide}>{ocupado ? 'Enviando…' : 'Mandarme el código'}</button>
           <button type="button" className="btn-link" onClick={volver}>Cambiar código de cliente</button>
         </form>
       )}
@@ -87,15 +95,18 @@ export default function Login({ alEntrar }) {
           <input id="telActual" value={telActual} onChange={(e) => setTelActual(soloNum(e.target.value).slice(0, 10))} inputMode="tel" placeholder="10 dígitos" autoFocus />
           <label htmlFor="telNuevo" style={{ marginTop: 12 }}>Número nuevo de WhatsApp</label>
           <input id="telNuevo" value={tel} onChange={(e) => setTel(soloNum(e.target.value).slice(0, 10))} inputMode="tel" placeholder="10 dígitos" />
+          <label htmlFor="telNuevoConf" style={{ marginTop: 12 }}>Confirma el número nuevo</label>
+          <input id="telNuevoConf" value={telConf} onChange={(e) => setTelConf(soloNum(e.target.value).slice(0, 10))} onPaste={(e) => e.preventDefault()} inputMode="tel" autoComplete="off" placeholder="10 dígitos" />
+          {marcaConf}
           <p className="ayuda">Si ya no tienes el número registrado, pídele el cambio a tu vendedor.</p>
-          <button className="btn" disabled={ocupado}>{ocupado ? 'Enviando…' : 'Mandar código al número nuevo'}</button>
+          <button className="btn" disabled={ocupado || !coincide}>{ocupado ? 'Enviando…' : 'Mandar código al número nuevo'}</button>
           <button type="button" className="btn-link" onClick={() => { setPaso('otp'); setError(''); }}>Regresar</button>
         </form>
       )}
 
       {paso === 'otp' && (
         <form onSubmit={verificar} className="login-caja">
-          <p className="ayuda">{hola} Te mandamos un código por WhatsApp al número <b>{info?.tel}</b>.</p>
+          <p className="ayuda">{hola} Te mandamos un código por WhatsApp al número <b>{info?.tel}</b>.{info?.clave ? ' Si no te llega, escribe la clave del día que te da tu vendedor.' : ''}</p>
           <label htmlFor="otp">Código de 6 números</label>
           <input id="otp" value={otp} onChange={(e) => setOtp(soloNum(e.target.value).slice(0, 6))} inputMode="numeric"
             autoComplete="one-time-code" placeholder="••••••" className="otp" autoFocus />

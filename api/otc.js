@@ -767,6 +767,7 @@ async function bandejaAvisos(tel) {
   const nombre = String(cli?.nombre || '').split(/\s+/).slice(0, 3).join(' ') || 'cliente';
   const prueba = esPrueba(cli?.codigo_cliente);
   const filas = await restApp(`otc_app_avisos?select=*&order=id.desc&limit=300`).catch(() => []);
+  const links = (await appConfig().catch(() => ({}))).avisoLinks || {};
   const lista = [];
   for (const a of filas) {
     const fecha = a.creado_en || a.created_at || a.enviado_en || null;
@@ -782,7 +783,7 @@ async function bandejaAvisos(tel) {
     }
     if (!toca) continue;
     const llenar = (t) => String(t || '').replaceAll('{dia}', BONITO_DIA[dia] || 'día de visita').replaceAll('{nombre}', nombre);
-    lista.push({ id: a.id, tipo: a.tipo || 'promo', titulo: llenar(a.titulo), cuerpo: llenar(a.cuerpo), fecha });
+    lista.push({ id: a.id, tipo: a.tipo || 'promo', titulo: llenar(a.titulo), cuerpo: llenar(a.cuerpo), fecha, producto_id: links[a.id] || null });
     if (lista.length >= 60) break;
   }
   return [...lista, { ...BIENVENIDA_APP, fecha: null }];
@@ -866,7 +867,8 @@ export default async function handler(req) {
         await restApp('otc_app_codigos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({
           codigo_cliente: codigoReal, telefono: destino, hash: await hashCodigo(codigoReal, otp), expira_en: new Date(Date.now() + 10 * 60e3).toISOString() }) });
       }
-      return json({ ok: true, modo, tel: telOculto(destino), nombre });
+      const claveAct = (await appConfig()).claveDia?.activa === true;
+      return json({ ok: true, modo, tel: telOculto(destino), nombre, ...(claveAct ? { clave: true } : {}) });
     }
 
     if (req.method === 'POST' && accion === 'app_verificar') {
@@ -1222,6 +1224,7 @@ export default async function handler(req) {
       // lo que lleva el servidor (cuándo se mandó el recordatorio) no lo pisa la pantalla
       const cfg = { ...actual, ...nuevo, recordatorio: { ...(nuevo.recordatorio || {}), ultimo: actual.recordatorio?.ultimo || null, resultado: actual.recordatorio?.resultado || null },
         claveDia: actual.claveDia, // la clave del día solo se cambia desde su pestaña
+        avisoLinks: actual.avisoLinks,
         actualizado: { por: String(body.por || '').slice(0, 60), en: new Date().toISOString() } };
       await guardarAppConfig(cfg);
       return json({ ok: true, cfg });
@@ -1296,10 +1299,19 @@ export default async function handler(req) {
         tokens = await tokensDe({ ruta, dia });
         if (dia && !tokens.length) return json({ error: `No hay clientes con la app que se visiten el ${dia.toLowerCase()}${ruta ? ` en ${ruta}` : ''}.` }, 404);
       }
-      const r = await avisarTokens(tokens, { titulo, cuerpo, datos: { tipo: 'promo' }, imagen: body.imagen || null });
-      await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ titulo, cuerpo,
+      // 🔗 opcional: el aviso lleva a un producto/promo (al tocarlo en la app se abre su detalle)
+      const productoId = Number(body.producto_id) || null;
+      const r = await avisarTokens(tokens, { titulo, cuerpo, datos: { tipo: 'promo', producto_id: productoId }, imagen: body.imagen || null });
+      const guardado = await restApp('otc_app_avisos', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ titulo, cuerpo,
         ruta: telUno ? null : body.prueba ? 'PRUEBA' : ([ruta, dia].filter(Boolean).join(' · ') || null), telefono: telUno || null,
-        tipo: telUno ? 'cliente' : body.prueba ? 'prueba' : dia ? 'recordatorio' : 'promo', por: String(body.por || '').slice(0, 60) || null, ...r }) }).catch(() => {});
+        tipo: telUno ? 'cliente' : body.prueba ? 'prueba' : dia ? 'recordatorio' : 'promo', por: String(body.por || '').slice(0, 60) || null, ...r }) }).catch(() => null);
+      if (productoId && guardado?.[0]?.id) {
+        try {
+          const cfgL = await appConfig(true);
+          const links = Object.entries({ ...(cfgL.avisoLinks || {}), [guardado[0].id]: productoId }).slice(-300);
+          await guardarAppConfig({ ...cfgL, avisoLinks: Object.fromEntries(links) });
+        } catch { /* el enlace es extra */ }
+      }
       return json({ ok: true, celulares: tokens.length, ...r });
     }
 
