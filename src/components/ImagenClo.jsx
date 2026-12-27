@@ -29,7 +29,8 @@ async function leerFf(fecha) {
   const { data: { session } } = await supabase.auth.getSession();
   const r = await fetch(`/api/mesa-control?accion=fulfillment&fecha=${fecha}`, { headers: { Authorization: `Bearer ${session?.access_token || ""}` } });
   const j = await r.json().catch(() => ({}));
-  return r.ok && j.hay && j.pedidos > 0 ? j : null;
+  // Solo por paquetes: si el reporte guardado aún no trae las columnas de paquetes, FF sale "sin dato"
+  return r.ok && j.hay && j.porPaquetes ? j : null;
 }
 
 // ITO = clientes del objetivo de hoy que sí se visitaron (corte más reciente de Sin visita del día)
@@ -105,7 +106,7 @@ function dibujar(d) {
   const ffEnt = d.ff ? (d.ff.porPaquetes ? d.ff.paqEntregado : d.ff.entregados) : 0;
   const ffPed = d.ff ? (d.ff.porPaquetes ? d.ff.paqPedido : d.ff.pedidos) : 0;
   const pF = d.ff ? pct(ffEnt, ffPed) : null;
-  anillo(ctx, 880, 540, 92, 20, ffPed ? ffEnt / ffPed : 0, colorPct(pF), "FF", pF == null ? "—" : `${pF}%`, d.ff ? `${fmt(ffEnt)} / ${fmt(ffPed)}${d.ff.porPaquetes ? " paq" : " ped."}` : "sin dato");
+  anillo(ctx, 880, 540, 92, 20, ffPed ? ffEnt / ffPed : 0, colorPct(pF), "FF", pF == null ? "—" : `${pF}%`, d.ff ? `${fmt(ffEnt)} / ${fmt(ffPed)} paq` : "sin dato");
   texto(ctx, "FULFILLMENT EORDERING", 880, 690, { size: 18, alin: "center", color: C.gris, peso: 700, esp: 3 });
   texto(ctx, "CLIENTES VISITADOS", 600, 690, { size: 18, alin: "center", color: C.gris, peso: 700, esp: 3 });
 
