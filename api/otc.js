@@ -751,6 +751,43 @@ async function avisoPedido(id) {
   return r;
 }
 
+// 🔔 BANDEJA DE AVISOS del cliente (la usará la campanita de la próxima versión de la app).
+// Sale del registro que ya se guarda de cada envío (otc_app_avisos): avisos a todos, a su ruta o a su día,
+// los que van solo a él (pedido, regalo, aviso personal) y los recordatorios de su día. Solo desde AVISOS_DESDE
+// (no se muestran los de antes) + un aviso de bienvenida fijo, siempre al final, que explica la app.
+const AVISOS_DESDE = '2026-12-27';
+const BIENVENIDA_APP = {
+  id: 'bienvenida-app', tipo: 'info',
+  titulo: 'Bienvenido a Marjus Pedidos',
+  cuerpo: 'Gracias por usar nuestra aplicación. Desde aquí puede:\n\n• Hacer su pedido en cualquier momento; su vendedor se lo entrega en su día de visita.\n• Consultar el catálogo completo con precios actualizados.\n• Aprovechar las promociones vigentes y las ofertas exclusivas para su negocio.\n• Revisar el estado de sus pedidos y su historial de compras.\n• Recibir avisos de nuevas promociones y recordatorios para hacer su pedido a tiempo.\n\nSi tiene alguna duda, su vendedor con gusto le atiende. ¡Gracias por su preferencia!',
+};
+async function bandejaAvisos(tel) {
+  const [cli] = await rest(`clientes_otc?telefono=eq.${tel}&select=nombre,ruta,dia_visita,codigo_cliente`).catch(() => []);
+  const ruta = normRuta(cli?.ruta || ''), dia = normDia(cli?.dia_visita || '');
+  const nombre = String(cli?.nombre || '').split(/\s+/).slice(0, 3).join(' ') || 'cliente';
+  const prueba = esPrueba(cli?.codigo_cliente);
+  const filas = await restApp(`otc_app_avisos?select=*&order=id.desc&limit=300`).catch(() => []);
+  const lista = [];
+  for (const a of filas) {
+    const fecha = a.creado_en || a.created_at || a.enviado_en || null;
+    if (!fecha || String(fecha).slice(0, 10) < AVISOS_DESDE) continue;
+    let toca = false;
+    if (a.telefono) toca = a.telefono === tel;
+    else if (a.tipo === 'prueba') toca = prueba;
+    else if (a.tipo === 'recordatorio') toca = !!dia && String(a.ruta || '').toUpperCase().split(/\s*·\s*/).some((x) => normDia(x) === dia) && (!/J\d/i.test(a.ruta || '') || String(a.ruta).toUpperCase().includes(ruta));
+    else {
+      const partes = String(a.ruta || '').toUpperCase().split(/\s*·\s*/).filter(Boolean);
+      const rr = partes.find((x) => /^J\d+$/.test(normRuta(x))), dd = partes.find((x) => normDia(x) && !/^J\d/.test(x));
+      toca = (!rr || normRuta(rr) === ruta) && (!dd || normDia(dd) === dia);
+    }
+    if (!toca) continue;
+    const llenar = (t) => String(t || '').replaceAll('{dia}', BONITO_DIA[dia] || 'día de visita').replaceAll('{nombre}', nombre);
+    lista.push({ id: a.id, tipo: a.tipo || 'promo', titulo: llenar(a.titulo), cuerpo: llenar(a.cuerpo), fecha });
+    if (lista.length >= 60) break;
+  }
+  return [...lista, { ...BIENVENIDA_APP, fecha: null }];
+}
+
 export default async function handler(req) {
   const url = new URL(req.url);
   if (req.method === 'OPTIONS') return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'GET,POST' } });
@@ -869,6 +906,13 @@ export default async function handler(req) {
       const c0 = cli || otc || {};
       return json({ ok: true, c: `${tel}.${await firma(tel)}`,
         cliente: { nombre: c0.nombre || '', ruta: normRuta(c0.ruta), dia_visita: c0.dia_visita || '', codigo: c0.codigo_cliente || codigoReal } });
+    }
+
+    // 🔔 Bandeja de avisos (campanita)
+    if (req.method === 'GET' && accion === 'app_avisos') {
+      const tel = await telDeLink(url.searchParams.get('c'));
+      if (!tel) return json({ error: 'Vuelve a entrar con tu código de cliente.' }, 401);
+      return json({ avisos: await bandejaAvisos(tel) });
     }
 
     if (req.method === 'GET' && accion === 'app_pedidos') {
