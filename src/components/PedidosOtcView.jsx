@@ -136,7 +136,7 @@ function TarjetaPedido({ p, puedeCambiar, onEstado, mostrarRuta }) {
           <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => onEstado(p, "entregado")}>✅ Entregado</button>
         )}
         {puedeCambiar && p.estado !== "cancelado" && (
-          <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => onEstado(p, "cancelado")}>✕ Cancelar</button>
+          <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => { if (window.confirm(`¿Cancelar el pedido de ${p.nombre || p.codigo_cliente || "este cliente"}${p.total ? ` por $${Number(p.total).toLocaleString("es-MX")}` : ""}?\n\nSi el cliente tiene la app, le llegará el aviso de que se canceló.`)) onEstado(p, "cancelado"); }}>✕ Cancelar</button>
         )}
         {puedeCambiar && p.estado !== "nuevo" && (
           <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => onEstado(p, "nuevo")}>↺ Regresar a nuevo</button>
