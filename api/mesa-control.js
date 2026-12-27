@@ -35,7 +35,6 @@ const HORA_MIN_CALIFICAR = Number(process.env.MESA_HORA_MIN || 20); // antes de 
 const RUTAS = ['J201', 'J202', 'J203', 'J204', 'J205', 'J206', 'J207'];
 // Compradores absolutos (visitas efectivas): cumple si son MÁS de este número
 const UMBRAL_EFECTIVAS = { J201: 39, J202: 41, J203: 41, J204: 41, J205: 41, J206: 41, J207: 39 };
-// FF (fulfillment): estas rutas cuentan siempre al 100% (entregado = pedido); las demás según su desempeño
 const FF_RUTAS_100 = ['J201', 'J202', 'J203'];
 const MARCAS_ESTRATEGICAS = ['ICE MIX', 'BLOSSOM MIX', 'RUBY MIX', 'FARONET'];
 
