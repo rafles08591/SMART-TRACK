@@ -1,6 +1,7 @@
 // @ts-nocheck
 // 🚀 Imagen "CLO VALLARTA" del día (pestaña DÍA del staff): volumen general vs objetivo, VE (Ice + Summer + Blossom + Ruby Mix,
-// por separado y total), ITO (% de clientes del objetivo que se visitaron, de Sin visita de PowerStreet) y FF (Faronet).
+// por separado y total), ITO (% de clientes del objetivo que se visitaron, de Sin visita de PowerStreet) y FF (fulfillment:
+// pedidos eOrdering entregados vs pedidos, del reporte que baja el robot).
 // Se dibuja en un canvas (1080×1350) con estilo futurista y se comparte / guarda como PNG.
 import React, { useState } from "react";
 import { Rocket, Download } from "lucide-react";
@@ -21,6 +22,14 @@ const fmt = (n) => Math.round(Number(n) || 0).toLocaleString("es-MX");
 const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : null);
 const colorPct = (p) => (p == null ? C.cian : p >= 100 ? C.lima : p >= 85 ? C.ambar : C.rojo);
 const fechaLarga = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+// FF (fulfillment) = pedidos eOrdering entregados vs pedidos del día (lo baja el robot en la mesa de control)
+async function leerFf(fecha) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const r = await fetch(`/api/mesa-control?accion=fulfillment&fecha=${fecha}`, { headers: { Authorization: `Bearer ${session?.access_token || ""}` } });
+  const j = await r.json().catch(() => ({}));
+  return r.ok && j.hay && j.pedidos > 0 ? j : null;
+}
 
 // ITO = clientes del objetivo de hoy que sí se visitaron (corte más reciente de Sin visita del día)
 async function leerIto(fecha) {
@@ -92,9 +101,9 @@ function dibujar(d) {
   anillo(ctx, 250, 520, 128, 26, d.vol.objetivo ? d.vol.vendido / d.vol.objetivo : 0, colorPct(pV), "VOL GRAL", pV == null ? fmt(d.vol.vendido) : `${pV}%`, `${fmt(d.vol.vendido)} / ${fmt(d.vol.objetivo)} paq`);
   const pI = d.ito ? Math.round(d.ito.pct) : null;
   anillo(ctx, 600, 540, 92, 20, d.ito ? d.ito.pct / 100 : 0, colorPct(pI), "ITO", pI == null ? "—" : `${pI}%`, d.ito ? `${fmt(d.ito.visitados)} de ${fmt(d.ito.objetivo)}` : "sin dato");
-  const pF = pct(d.ff.vendido, d.ff.objetivo);
-  anillo(ctx, 880, 540, 92, 20, d.ff.objetivo ? d.ff.vendido / d.ff.objetivo : 0, colorPct(pF), "FF", pF == null ? fmt(d.ff.vendido) : `${pF}%`, `${fmt(d.ff.vendido)} / ${fmt(d.ff.objetivo)} paq`);
-  texto(ctx, "FARONET", 880, 690, { size: 18, alin: "center", color: C.gris, peso: 700, esp: 3 });
+  const pF = d.ff ? pct(d.ff.entregados, d.ff.pedidos) : null;
+  anillo(ctx, 880, 540, 92, 20, d.ff ? d.ff.entregados / d.ff.pedidos : 0, colorPct(pF), "FF", pF == null ? "—" : `${pF}%`, d.ff ? `${fmt(d.ff.entregados)} de ${fmt(d.ff.pedidos)}` : "sin dato");
+  texto(ctx, "PEDIDOS EORDERING", 880, 690, { size: 18, alin: "center", color: C.gris, peso: 700, esp: 3 });
   texto(ctx, "CLIENTES VISITADOS", 600, 690, { size: 18, alin: "center", color: C.gris, peso: 700, esp: 3 });
 
   // 2) VE: barras por mix + total
@@ -122,7 +131,7 @@ function dibujar(d) {
   });
 
   // Pie
-  texto(ctx, `Volumen y marcas: avance del día${d.ito?.corte ? ` · ITO: Sin visita de PowerStreet ${new Date(d.ito.corte).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}` : ""}`, W / 2, H - 70, { size: 20, alin: "center", color: C.gris, peso: 600 });
+  texto(ctx, `Volumen y marcas: avance del día · FF: eOrdering${d.ito?.corte ? ` · ITO: Sin visita de PowerStreet ${new Date(d.ito.corte).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })}` : ""}`, W / 2, H - 70, { size: 20, alin: "center", color: C.gris, peso: 600 });
   texto(ctx, "J&MARJUS · DISTRIBUCIÓN", W / 2, H - 38, { size: 18, alin: "center", color: C.cian + "aa", peso: 800, esp: 6 });
   return cv;
 }
@@ -145,8 +154,8 @@ export default function ImagenClo({ stats, data }) {
         blossMix: hoy.marcas?.blossMix || { vendido: 0, objetivo: 0 },
         rubyMix: { vendido: ruby, objetivo: hoy.marcas?.summMix?.objetivo || 0 },
       };
-      const ito = await leerIto(fecha).catch(() => null);
-      const cv = dibujar({ fecha, vol: hoy.volumen || { vendido: 0, objetivo: 0 }, ff: hoy.marcas?.faronet || { vendido: 0, objetivo: 0 }, mix, ito });
+      const [ito, ff] = await Promise.all([leerIto(fecha).catch(() => null), leerFf(fecha).catch(() => null)]);
+      const cv = dibujar({ fecha, vol: hoy.volumen || { vendido: 0, objetivo: 0 }, ff, mix, ito });
       const blob = await new Promise((res) => cv.toBlob(res, "image/png"));
       setImg({ blob, url: URL.createObjectURL(blob), nombre: `CLO_${CLO}_${fecha}.png` });
     } catch (e) { setErr(e.message || String(e)); }

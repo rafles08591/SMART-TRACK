@@ -975,6 +975,23 @@ export default async function handler(req) {
       const equipo = (await listaContactos(cfgBot)).filter((c) => c.tipo !== 'vendedor').map((c) => ({ id: c.id, nombre: c.nombre || c.grupo, tipo: c.tipo, riesgo: c.riesgo }));
       return json({ fecha, config: cfg, programadas: prog, resultados: res, datos: datos.map((d) => ({ ruta: d.ruta, visitas: (d.visitas || []).length, actualizado_en: d.actualizado_en })), equipo });
     }
+    // 📦 FF (fulfillment) del día: pedidos eOrdering entregados vs pedidos (reporte que baja el robot)
+    if (accion === 'fulfillment') {
+      const fecha = esFecha(q.get('fecha')) ? q.get('fecha') : hoyMX();
+      const datos = await sb(`mesa_control_datos?fecha=eq.${fecha}&select=ruta,pedidos,actualizado_en`);
+      let pedidos = 0, malos = 0, parciales = 0, hay = false, actualizado = null;
+      const porRuta = {};
+      for (const d of datos) {
+        if (!Array.isArray(d.pedidos)) continue;
+        hay = true;
+        const m = d.pedidos.filter((p) => /rechaz|cancel|no entreg|devuel/i.test(p.status)).length;
+        const pa = d.pedidos.filter((p) => /parcial/i.test(p.status)).length;
+        pedidos += d.pedidos.length; malos += m; parciales += pa;
+        porRuta[d.ruta] = { pedidos: d.pedidos.length, entregados: d.pedidos.length - m };
+        if (!actualizado || d.actualizado_en > actualizado) actualizado = d.actualizado_en;
+      }
+      return json({ fecha, hay, pedidos, entregados: pedidos - malos, noEntregados: malos, parciales, porRuta, actualizado });
+    }
     // Lee del ERP lo que realmente quedó guardado en esa mesa (misma consulta que usa el ERP en "Ejecución de calidad")
     if (accion === 'ver_erp') {
       const ruta = claveRuta(q.get('ruta'));
