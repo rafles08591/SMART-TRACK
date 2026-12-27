@@ -35,6 +35,7 @@ const HORA_MIN_CALIFICAR = Number(process.env.MESA_HORA_MIN || 20); // antes de 
 const RUTAS = ['J201', 'J202', 'J203', 'J204', 'J205', 'J206', 'J207'];
 // Compradores absolutos (visitas efectivas): cumple si son MÁS de este número
 const UMBRAL_EFECTIVAS = { J201: 39, J202: 41, J203: 41, J204: 41, J205: 41, J206: 41, J207: 39 };
+const FF_RUTAS_100 = ['J201', 'J202', 'J203'];
 const MARCAS_ESTRATEGICAS = ['ICE MIX', 'BLOSSOM MIX', 'RUBY MIX', 'FARONET'];
 
 // Los 11 puntos tal como vienen en el formulario del ERP (pregunta 20), en orden
@@ -113,7 +114,11 @@ function pedidosPorRuta(celdas) {
     const celdasTxt = f.map((x) => String(x ?? '').trim());
     const status = celdasTxt.find((x) => /^(entregad|parcial|pendien|rechaz|cancel|no entreg|devuel|surtid)/i.test(x)) || celdasTxt[5] || '';
     const motivo = celdasTxt.find((x) => /^[A-Z]{1,3}\s*-\s*\S/.test(x) && !/^\d/.test(x) && !/CLICK|PEDIDO -/i.test(x)) || '';
-    (por[ruta] ||= []).push({ cliente: celdasTxt[2], nombre: celdasTxt[3], documento: celdasTxt[4], status, motivo, total: n(celdasTxt.find((x) => /^-?[\d,]+\.\d{2}$/.test(x)) ?? f[7]) });
+    // Después del status y el motivo vienen: Total pedido, Paquetes pedido, Total entregado, Paquetes entregado, contado, crédito
+    const si = celdasTxt.indexOf(status);
+    const nums = celdasTxt.slice(si >= 0 ? si + 1 : 6).filter((x) => /^-?[\d,]+(\.\d+)?$/.test(x)).map((x) => n(x));
+    (por[ruta] ||= []).push({ cliente: celdasTxt[2], nombre: celdasTxt[3], documento: celdasTxt[4], status, motivo, total: n(celdasTxt.find((x) => /^-?[\d,]+\.\d{2}$/.test(x)) ?? f[7]),
+      ...(nums.length >= 4 ? { paq_pedido: nums[1] || 0, paq_entregado: nums[3] || 0, total_entregado: nums[2] || 0 } : {}) });
   }
   return por;
 }
@@ -974,6 +979,32 @@ export default async function handler(req) {
       ]);
       const equipo = (await listaContactos(cfgBot)).filter((c) => c.tipo !== 'vendedor').map((c) => ({ id: c.id, nombre: c.nombre || c.grupo, tipo: c.tipo, riesgo: c.riesgo }));
       return json({ fecha, config: cfg, programadas: prog, resultados: res, datos: datos.map((d) => ({ ruta: d.ruta, visitas: (d.visitas || []).length, actualizado_en: d.actualizado_en })), equipo });
+    }
+    // 📦 FF (fulfillment) del día: pedidos eOrdering entregados vs pedidos (reporte que baja el robot)
+    if (accion === 'fulfillment') {
+      const fecha = esFecha(q.get('fecha')) ? q.get('fecha') : hoyMX();
+      const datos = await sb(`mesa_control_datos?fecha=eq.${fecha}&select=ruta,pedidos,actualizado_en`);
+      // En PAQUETES: entregados / pedidos. "Cambio Contado" cuenta como entregado (se le vendió de contado).
+      // Reportes viejos sin columnas de paquetes → se cuenta por pedidos.
+      let pedidos = 0, malos = 0, paqPed = 0, paqEnt = 0, conPaq = true, hay = false, actualizado = null;
+      const porRuta = {};
+      for (const d of datos) {
+        if (!Array.isArray(d.pedidos)) continue;
+        hay = true;
+        const m = d.pedidos.filter((p) => /rechaz|cancel|no entreg|devuel/i.test(p.status)).length;
+        let pp = 0, pe = 0;
+        for (const p of d.pedidos) {
+          if (p.paq_pedido == null) { conPaq = false; continue; }
+          pp += Number(p.paq_pedido) || 0;
+          pe += FF_RUTAS_100.includes(d.ruta) || /cambio contado/i.test(p.status) ? Number(p.paq_pedido) || 0 : Number(p.paq_entregado) || 0;
+        }
+        pedidos += d.pedidos.length; malos += m; paqPed += pp; paqEnt += pe;
+        porRuta[d.ruta] = { pedidos: d.pedidos.length, entregados: d.pedidos.length - m, paqPedido: Math.round(pp * 100) / 100, paqEntregado: Math.round(pe * 100) / 100 };
+        if (!actualizado || d.actualizado_en > actualizado) actualizado = d.actualizado_en;
+      }
+      const porPaquetes = hay && conPaq && paqPed > 0;
+      return json({ fecha, hay, porPaquetes, pedidos, entregados: pedidos - malos, noEntregados: malos,
+        paqPedido: Math.round(paqPed * 100) / 100, paqEntregado: Math.round(paqEnt * 100) / 100, porRuta, actualizado });
     }
     // Lee del ERP lo que realmente quedó guardado en esa mesa (misma consulta que usa el ERP en "Ejecución de calidad")
     if (accion === 'ver_erp') {
