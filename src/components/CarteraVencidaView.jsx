@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { AlertTriangle, Clock, CreditCard, UploadCloud, ChevronDown, ChevronUp, Copy, RefreshCw } from "lucide-react";
 import { supabase } from "../supabaseClient";
+import * as XLSX from "xlsx";
 import { money } from "../utils";
 import { KpiCard } from "./ui";
 import {
@@ -439,6 +440,90 @@ function BuscadorCartera({ registros, hoy, diasUmbral, busca, setBusca }) {
   );
 }
 
+// 📥 Excel de la cartera con filtros: vencido / por vencer / al corriente, por ruta y 2BOX
+const es2Box = (r) => /\b2\s*-?\s*BOX\b/i.test(`${r.clienteNombre || ""}`);
+const fechaTxt = (f) => { const d = f instanceof Date ? f : f ? new Date(f) : null; return d && !isNaN(d) ? d.toLocaleDateString("es-MX", { day: "2-digit", month: "2-digit", year: "numeric" }) : ""; };
+function ExcelCartera({ registros, hoy, diasUmbral }) {
+  const [abierto, setAbierto] = useState(false);
+  const [estados, setEstados] = useState({ vencido: true, porVencer: true, corriente: false });
+  const [rutasSel, setRutasSel] = useState([]); // vacío = todas
+  const [box, setBox] = useState("todos"); // todos | solo | sin
+  const rutas = useMemo(() => [...new Set(registros.map((r) => r.rutaCodigo).filter(Boolean))].sort(), [registros]);
+  const clasificar = (r) => (Number(r.saldo) <= 0 ? null : esVencido(r) ? "vencido" : esProximoAVencer(r, diasUmbral, hoy) ? "porVencer" : esCreditoActivo(r) ? "corriente" : null);
+  const ETQ = { vencido: "VENCIDO", porVencer: "POR VENCER", corriente: "AL CORRIENTE" };
+  const filas = useMemo(() => registros.map((r) => ({ r, e: clasificar(r) })).filter(({ r, e }) => e && estados[e]
+    && (!rutasSel.length || rutasSel.includes(r.rutaCodigo))
+    && (box === "todos" || (box === "solo" ? es2Box(r) : !es2Box(r)))), [registros, estados, rutasSel, box, diasUmbral]); // eslint-disable-line react-hooks/exhaustive-deps
+  const total = filas.reduce((s, x) => s + (Number(x.r.saldo) || 0), 0);
+
+  function descargar() {
+    const orden = { vencido: 0, porVencer: 1, corriente: 2 };
+    const det = [...filas].sort((a, b) => String(a.r.rutaCodigo).localeCompare(String(b.r.rutaCodigo)) || orden[a.e] - orden[b.e] || (diasParaVencer(a.r.vence, hoy) ?? 0) - (diasParaVencer(b.r.vence, hoy) ?? 0))
+      .map(({ r, e }) => {
+        const d = diasParaVencer(r.vence, hoy);
+        return { Ruta: r.rutaCodigo, Vendedor: r.vendedorNombre || "", "Código cliente": r.clienteCodigo, Cliente: r.clienteNombre, "2BOX": es2Box(r) ? "SÍ" : "", Documento: r.documento,
+          Fecha: fechaTxt(r.fecha), Vence: fechaTxt(r.vence), Estatus: ETQ[e], "Días vencido": d != null && d < 0 ? -d : "", "Días para vencer": d != null && d >= 0 ? d : "",
+          Importe: Number(r.importe) || 0, Saldo: Number(r.saldo) || 0 };
+      });
+    const porRuta = {};
+    for (const { r, e } of filas) {
+      const g = (porRuta[r.rutaCodigo] ||= { Ruta: r.rutaCodigo, Vendedor: r.vendedorNombre || "", "Vencidos (docs)": 0, "Saldo vencido": 0, "Por vencer (docs)": 0, "Saldo por vencer": 0, "Al corriente (docs)": 0, "Saldo al corriente": 0, "2BOX (docs)": 0, "Saldo 2BOX": 0, "Saldo total": 0 });
+      const sal = Number(r.saldo) || 0;
+      if (e === "vencido") { g["Vencidos (docs)"] += 1; g["Saldo vencido"] += sal; }
+      if (e === "porVencer") { g["Por vencer (docs)"] += 1; g["Saldo por vencer"] += sal; }
+      if (e === "corriente") { g["Al corriente (docs)"] += 1; g["Saldo al corriente"] += sal; }
+      if (es2Box(r)) { g["2BOX (docs)"] += 1; g["Saldo 2BOX"] += sal; }
+      g["Saldo total"] += sal;
+    }
+    const res = Object.values(porRuta).sort((a, b) => a.Ruta.localeCompare(b.Ruta));
+    if (res.length > 1) {
+      const t = { Ruta: "TOTAL", Vendedor: "" };
+      for (const k of Object.keys(res[0]).slice(2)) t[k] = res.reduce((s, x) => s + x[k], 0);
+      res.push(t);
+    }
+    const wb = XLSX.utils.book_new();
+    const hoja = (datos, anchos) => { const ws = XLSX.utils.json_to_sheet(datos); ws["!cols"] = anchos.map((w) => ({ wch: w })); ws["!autofilter"] = { ref: ws["!ref"] }; return ws; };
+    XLSX.utils.book_append_sheet(wb, hoja(res, [8, 26, 10, 14, 12, 16, 12, 16, 10, 12, 14]), "Por ruta");
+    XLSX.utils.book_append_sheet(wb, hoja(det, [7, 24, 14, 32, 6, 26, 11, 11, 13, 8, 9, 12, 12]), "Detalle");
+    const boxes = det.filter((x) => x["2BOX"]);
+    if (box !== "sin" && boxes.length) XLSX.utils.book_append_sheet(wb, hoja(boxes, [7, 24, 14, 32, 6, 26, 11, 11, 13, 8, 9, 12, 12]), "2BOX");
+    const partes = [estados.vencido && "vencido", estados.porVencer && "por-vencer", estados.corriente && "al-corriente"].filter(Boolean).join("_");
+    const f = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+    XLSX.writeFile(wb, `CARTERA_${partes}${rutasSel.length ? `_${rutasSel.join("-")}` : ""}${box === "solo" ? "_2BOX" : box === "sin" ? "_sin2BOX" : ""}_${f}.xlsx`);
+  }
+
+  const chip = (on) => ({ padding: "6px 12px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, cursor: "pointer", border: `1px solid ${on ? "#7C5CFF" : COLOR_BORDE}`, background: on ? "rgba(124,92,255,.18)" : "transparent", color: on ? "#E7ECF7" : COLOR_MUTED });
+  return (
+    <div className="card" style={{ padding: 14 }}>
+      <button className="btn-ghost" onClick={() => setAbierto(!abierto)}>📥 Descargar Excel de cartera {abierto ? "▲" : "▼"}</button>
+      {abierto && (
+        <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 10, textAlign: "left" }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <span style={{ fontSize: 12, color: COLOR_MUTED, width: 70 }}>Estatus</span>
+            {[["vencido", "🔴 Vencido"], ["porVencer", `🟡 Por vencer (${diasUmbral} días)`], ["corriente", "🟢 Al corriente"]].map(([k, t]) => (
+              <span key={k} style={chip(estados[k])} onClick={() => setEstados({ ...estados, [k]: !estados[k] })}>{t}</span>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <span style={{ fontSize: 12, color: COLOR_MUTED, width: 70 }}>Rutas</span>
+            <span style={chip(!rutasSel.length)} onClick={() => setRutasSel([])}>Todas</span>
+            {rutas.map((r) => <span key={r} style={chip(rutasSel.includes(r))} onClick={() => setRutasSel(rutasSel.includes(r) ? rutasSel.filter((x) => x !== r) : [...rutasSel, r])}>{r}</span>)}
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <span style={{ fontSize: 12, color: COLOR_MUTED, width: 70 }}>2BOX</span>
+            {[["todos", "Todos los clientes"], ["solo", "Solo 2BOX"], ["sin", "Sin 2BOX"]].map(([k, t]) => <span key={k} style={chip(box === k)} onClick={() => setBox(k)}>{t}</span>)}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 12.5, color: COLOR_MUTED }}>{filas.length} documentos · saldo {money(total)}</span>
+            <button className="btn" disabled={!filas.length} onClick={descargar}>📥 Descargar Excel</button>
+          </div>
+          <div style={{ fontSize: 11.5, color: COLOR_MUTED }}>El Excel trae 3 hojas: "Por ruta" (resumen con totales), "Detalle" (cada documento) y "2BOX" (solo sus documentos). Todas con filtros.</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function CarteraVencidaView({ data, persistFresco, rol, puesto, rutaPropia, identidad, revisorNombre, soloLectura = false }) {
   // Acepta tanto `identidad` (VendorView) como `revisorNombre` (StaffView),
   // según quién lo esté invocando.
@@ -660,6 +745,7 @@ export default function CarteraVencidaView({ data, persistFresco, rol, puesto, r
       )}
 
       <BuscadorCartera registros={registros} hoy={hoy} diasUmbral={diasUmbral} busca={busca} setBusca={setBusca} />
+      <ExcelCartera registros={registros} hoy={hoy} diasUmbral={diasUmbral} />
 
       <div>
         <div className="display" style={{ fontSize: 13, color: COLOR_MUTED, marginBottom: 10 }}>
