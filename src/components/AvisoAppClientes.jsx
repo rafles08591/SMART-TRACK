@@ -3,6 +3,7 @@
 // y todos los días de visita o uno (para el recordatorio de pedido un día antes de la visita). No se puede anunciar tabaco.
 import React, { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient";
+import CorregirTexto from "./CorregirTexto";
 
 const RUTAS = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
 const DIAS = ["LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"];
@@ -146,8 +147,9 @@ export default function AvisoAppClientes({ abiertoInicial = false }) {
               <span key={d} style={chip(dia === d)} onClick={() => setDia(d)}>{BONITO[d]}{cuantos(d) != null ? ` (${cuantos(d)})` : ""}</span>
             ))}
           </div>}
-          <input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={120} placeholder="Título (ej. 🎉 Vualá Vainilla 11x10 esta semana)" style={{ padding: "8px 10px", fontSize: 13 }} />
-          <textarea value={cuerpo} onChange={(e) => setCuerpo(e.target.value)} maxLength={500} rows={3} placeholder="Mensaje (opcional)" style={{ padding: "8px 10px", fontSize: 13 }} />
+          <input value={titulo} onChange={(e) => setTitulo(e.target.value)} spellCheck lang="es" maxLength={120} placeholder="Título (ej. 🎉 Vualá Vainilla 11x10 esta semana)" style={{ padding: "8px 10px", fontSize: 13 }} />
+          <textarea value={cuerpo} onChange={(e) => setCuerpo(e.target.value)} spellCheck lang="es" maxLength={500} rows={3} placeholder="Mensaje (opcional)" style={{ padding: "8px 10px", fontSize: 13 }} />
+          <CorregirTexto titulo={titulo} cuerpo={cuerpo} onCambio={(t, c) => { setTitulo(t); setCuerpo(c); }} />
           <select value={productoId} onChange={(e) => setProductoId(e.target.value)} style={{ padding: "8px 10px", fontSize: 13 }} title="Al tocar el aviso en la app (versión 1.26 o más nueva) se abre este producto">
             <option value="">🔗 Al tocarlo abre… (sin producto: abre sus avisos)</option>
             {productos.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.presentacion ? ` (${p.presentacion})` : ""}</option>)}

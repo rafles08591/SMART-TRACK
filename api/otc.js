@@ -1229,6 +1229,29 @@ export default async function handler(req) {
       await guardarAppConfig(cfg);
       return json({ ok: true, cfg });
     }
+    // ✍️ Corrector ortográfico de avisos (OpenAI): corrige ortografía, acentos y puntuación sin cambiar el sentido
+    if (req.method === 'POST' && accion === 'app_corregir') {
+      if (!(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
+      const titulo = String(body.titulo || '').slice(0, 200), cuerpo = String(body.cuerpo || '').slice(0, 800);
+      if (!titulo.trim() && !cuerpo.trim()) return json({ error: 'No hay texto que corregir.' }, 400);
+      const key = process.env.OPENAI_API_KEY;
+      if (!key) return json({ error: 'Falta OPENAI_API_KEY en Vercel.' }, 500);
+      const r = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.OPENAI_MODEL_BOT || 'gpt-4.1-mini', temperature: 0, response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: 'Eres corrector de estilo en español de México. Corrige SOLO ortografía, acentos, mayúsculas y puntuación de un aviso para clientes (tienditas). No cambies el sentido, el tono, los emojis, los precios, los nombres de productos/marcas ni las etiquetas {dia} y {nombre}. Si un texto está todo en mayúsculas, déjalo en formato de oración normal. Responde JSON: {"titulo": "...", "cuerpo": "...", "cambios": ["lista corta de lo que corregiste"]}. Si un campo viene vacío, devuélvelo vacío.' },
+            { role: 'user', content: JSON.stringify({ titulo, cuerpo }) },
+          ],
+        }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return json({ error: j?.error?.message || `OpenAI ${r.status}` }, 502);
+      let out = {};
+      try { out = JSON.parse(j.choices?.[0]?.message?.content || '{}'); } catch { /* */ }
+      return json({ titulo: String(out.titulo ?? titulo).slice(0, 120), cuerpo: String(out.cuerpo ?? cuerpo).slice(0, 500), cambios: Array.isArray(out.cambios) ? out.cambios.slice(0, 8).map(String) : [] });
+    }
     // 🔑 Clave del día (temporal sin WhatsApp): ver / prender / apagar
     if (accion === 'app_clave_dia') {
       if (!(await sesionValida(req))) return json({ error: 'no autorizado' }, 401);
