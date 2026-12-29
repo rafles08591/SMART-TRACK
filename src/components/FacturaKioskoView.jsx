@@ -667,6 +667,7 @@ export default function FacturaKioskoView() {
         const esMonto = q && /^[$\d.,\s]+$/.test(q) && Number.isFinite(num) && num > 0;
         const filtrada = historial.filter((h) => {
           if (filtroH === "manual" && !h.manual) return false;
+          if (filtroH === "hechoMano" && !h.hechoAMano) return false;
           if (filtroH === "error" && (h.estado !== "error" || h.manual)) return false;
           if (filtroH === "creada" && h.estado !== "creada") return false;
           if (!q) return true;
@@ -676,6 +677,7 @@ export default function FacturaKioskoView() {
           return esMonto && h.total != null && (Math.abs(Number(h.total) - num) < 1 || String(Number(h.total).toFixed(2)).includes(q.replace(/[$,\s]/g, "")));
         });
         const nManual = historial.filter((h) => h.manual).length;
+        const nHechos = historial.filter((h) => h.hechoAMano).length;
         const yaManual = async (h) => {
           setQuitando(h.id); setMsg(null);
           try { await api({ accion: "excluir", cliente: h.codigo_cliente, ticket: h.ticket, fecha: h.fecha_ticket, importe: h.total, motivo: "Facturado a mano (el kiosko no lo admite)" }, true); setMsg({ tipo: "ok", t: `Ticket ${h.ticket} marcado como facturado a mano.` }); await cargar(); }
@@ -685,14 +687,14 @@ export default function FacturaKioskoView() {
           <div>
             <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
               <input style={{ flex: "1 1 260px" }} value={buscaH} onChange={(e) => setBuscaH(e.target.value)} placeholder="🔎 Buscar por código, nombre, ticket, ruta o monto" />
-              {[["", "Todos"], ["creada", "✓ Facturadas"], ["error", "✗ Errores"], ["manual", `🖐 A mano${nManual ? ` (${nManual})` : ""}`]].map(([k, t]) => (
+              {[["", "Todos"], ["creada", "✓ Facturadas"], ["error", "✗ Errores"], ["manual", `🖐 Por facturar a mano${nManual ? ` (${nManual})` : ""}`], ["hechoMano", `✔ Facturados a mano${nHechos ? ` (${nHechos})` : ""}`]].map(([k, t]) => (
                 <button key={k} className={filtroH === k ? "btn" : "btn-ghost"} style={{ fontSize: 12.5 }} onClick={() => setFiltroH(k)}>{t}</button>
               ))}
             </div>
             {historial.length === 0 && <div style={{ color: "#9AA7BD", fontSize: 13 }}>Aún no se ha facturado nada desde SMART-TRACK.</div>}
             {historial.length > 0 && filtrada.length === 0 && <div style={{ color: "#9AA7BD", fontSize: 13 }}>Nada coincide con la búsqueda.</div>}
             {filtrada.map((h) => {
-              const color = h.estado === "creada" ? "#22c55e" : h.estado === "excluida" ? "#64748b" : h.manual ? "#fbbf24" : "#f87171";
+              const color = h.estado === "creada" || h.hechoAMano ? "#22c55e" : h.estado === "excluida" ? "#64748b" : h.manual ? "#fbbf24" : "#f87171";
               const razon = porCodigo[h.codigo_cliente]?.legal_name;
               return (
                 <div key={h.id} className="card" style={{ padding: 10, marginBottom: 8, borderLeft: `3px solid ${color}` }}>
@@ -710,7 +712,7 @@ export default function FacturaKioskoView() {
                       )}
                       {verOtc === h.id && <DetalleOtc h={h} />}
                     </div>
-                    <div style={{ color, fontWeight: 700, fontSize: 12.5, whiteSpace: "nowrap" }}>{h.estado === "creada" ? "✓ Facturada" : h.estado === "excluida" ? "⊘ Quitada (otro medio)" : h.manual ? "🖐 Facturar a mano" : "✗ Error"}</div>
+                    <div style={{ color, fontWeight: 700, fontSize: 12.5, whiteSpace: "nowrap" }}>{h.estado === "creada" ? "✓ Facturada" : h.hechoAMano ? "✔ Facturada a mano" : h.estado === "excluida" ? "⊘ Quitada (otro medio)" : h.manual ? "🖐 Facturar a mano" : "✗ Error"}</div>
                   </div>
                   {h.factura_id && <Acciones facturaId={h.factura_id} cliente={h.codigo_cliente} fiscal={porCodigo[h.codigo_cliente]} onMsg={setMsg} />}
                 </div>
