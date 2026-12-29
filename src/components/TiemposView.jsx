@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { ahora } from "../relojServidor";
+import { useMetaRegreso } from "../metaClo";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Truck,
@@ -196,7 +197,8 @@ function etapaDe(r, now) {
   return { k: "nada", txt: "Sin registrar hoy", color: "#64748b", icon: "⏸️", ms: null };
 }
 
-const META_CLO_MIN = 45;
+// La meta del regreso (cierre en CLO) se ajusta en Avisos → Avisos de retraso
+const META_CLO_BASE = 45;
 const FILTROS = [
   { k: "todas", txt: "Todas" },
   { k: "manana", txt: "🏁 Preparando" },
@@ -208,6 +210,7 @@ const FILTROS = [
 
 // 🟢 Tablero en vivo: una tarjeta por ruta con su avance, reloj y el botón de la SIGUIENTE acción
 function TableroVivo({ rutas, rutasHoy, now, accionesDisponibles, esRutaSuplente, registrar, registrando, kmSalida, setKmSalida, paquetesSalida, setPaquetesSalida, filtro, setFiltro, onMas, erpKm = null, setErpKm = () => {}, mandarKmAlErp = () => {} }) {
+  const META_CLO_MIN = useMetaRegreso() || META_CLO_BASE;
   const [confirmar, setConfirmar] = useState(null);     // "ruta|accion" esperando el 2º toque
   const [capturaKm, setCapturaKm] = useState(null);     // ruta que está capturando km/paquetes
   useEffect(() => { if (!confirmar) return undefined; const t = setTimeout(() => setConfirmar(null), 3500); return () => clearTimeout(t); }, [confirmar]);
