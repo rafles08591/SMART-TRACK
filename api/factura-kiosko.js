@@ -338,9 +338,17 @@ async function historial() {
       if (k && !porCliente.has(k)) porCliente.set(k, { ruta: r.rutaCodigo, nombre: r.clienteNombre });
     }
   } catch { /* sin cartera */ }
-  return filas.map((f) => {
-    const x = porTicket.get(`${normCod(f.codigo_cliente)}|${f.ticket}`) || porCliente.get(normCod(f.codigo_cliente)) || {};
-    return { ...f, ruta: x.ruta || null, cliente_nombre: x.cliente || x.nombre || null, manual: f.estado === 'error' && String(f.error || '').includes(MARCA_MANUAL) };
+  // Un ticket ya resuelto (facturado o marcado "ya lo facturé a mano") deja de salir como pendiente a mano:
+  // de cada ticket resuelto solo se deja su registro final (los intentos/avisos viejos se ocultan)
+  const resueltos = new Map();
+  for (const f of filas) if (f.estado === 'creada' || f.estado === 'excluida') { const k = `${normCod(f.codigo_cliente)}|${f.ticket}`; if (!resueltos.has(k)) resueltos.set(k, f.estado); }
+  const eraManual = new Set(filas.filter((f) => f.estado === 'error' && String(f.error || '').includes(MARCA_MANUAL)).map((f) => `${normCod(f.codigo_cliente)}|${f.ticket}`));
+  return filas.filter((f) => !(f.estado === 'error' && resueltos.has(`${normCod(f.codigo_cliente)}|${f.ticket}`))).map((f) => {
+    const k = `${normCod(f.codigo_cliente)}|${f.ticket}`;
+    const x = porTicket.get(k) || porCliente.get(normCod(f.codigo_cliente)) || {};
+    return { ...f, ruta: x.ruta || null, cliente_nombre: x.cliente || x.nombre || null,
+      manual: f.estado === 'error' && String(f.error || '').includes(MARCA_MANUAL),
+      hechoAMano: f.estado === 'excluida' && (eraManual.has(k) || /a mano/i.test(String(f.error || ''))) };
   });
 }
 
