@@ -4,6 +4,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient";
 import AvisoAppClientes from "./AvisoAppClientes";
+import CorregirTexto from "./CorregirTexto";
 
 const RUTAS = ["J201", "J202", "J203", "J204", "J205", "J206", "J207"];
 const DIAS = ["LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"];
@@ -205,11 +206,12 @@ export default function AppClientesView({ quien }) {
           <label style={lbl}>Hora de envío</label>
           <input type="time" style={{ ...inp, width: 140 }} value={rec.hora || "18:00"} onChange={(e) => setRec("hora", e.target.value)} />
           <label style={lbl}>Título</label>
-          <input style={inp} maxLength={120} value={rec.titulo || ""} onChange={(e) => setRec("titulo", e.target.value)} placeholder="🛒 Mañana te visitamos" />
+          <input style={inp} maxLength={120} spellCheck lang="es" value={rec.titulo || ""} onChange={(e) => setRec("titulo", e.target.value)} placeholder="🛒 Mañana te visitamos" />
           <label style={lbl}>Mensaje</label>
-          <textarea style={inp} rows={3} maxLength={500} value={rec.cuerpo || ""} onChange={(e) => setRec("cuerpo", e.target.value)}
+          <textarea style={inp} rows={3} maxLength={500} spellCheck lang="es" value={rec.cuerpo || ""} onChange={(e) => setRec("cuerpo", e.target.value)}
             placeholder="Haz hoy tu pedido en la app y tu vendedor te lo lleva mañana {dia}. ¡Revisa las promociones de la semana!" />
           <div style={{ fontSize: 11.5, color: "#9AA7BD", marginTop: 4 }}>Puedes usar <b>{"{dia}"}</b> (el día de la visita) y <b>{"{nombre}"}</b> (el nombre del negocio).</div>
+          <div style={{ marginTop: 6 }}><CorregirTexto titulo={rec.titulo || ""} cuerpo={rec.cuerpo || ""} onCambio={(t, c) => setCfg((x) => ({ ...x, recordatorio: { ...x.recordatorio, titulo: t, cuerpo: c } }))} /></div>
           <div style={{ marginTop: 10, padding: 10, borderRadius: 12, background: "#0b1220", border: "1px solid #1E2A42" }}>
             <div style={{ fontSize: 11, color: "#9AA7BD", marginBottom: 4 }}>Así se ve:</div>
             <div style={{ fontWeight: 800, fontSize: 13.5 }}>{vista(rec.titulo || "🛒 Mañana te visitamos")}</div>
