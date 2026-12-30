@@ -1,0 +1,4 @@
+# Las funciones /api ya no corren en Vercel: viven en Easypanel (servidor/server.mjs) y Vercel las reenvía (vercel.json)
+api
+servidor
+Dockerfile
