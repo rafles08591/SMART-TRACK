@@ -156,14 +156,21 @@ async function enviarPdfWhatsApp(facturaId, telefono, nombre) {
   if (!r.ok) throw new Error(`No se pudo descargar el PDF (${r.status})`);
   const buf = new Uint8Array(await r.arrayBuffer());
   let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-  const num = String(telefono).replace(/\D/g, '');
-  const numero = num.length === 10 ? `52${num}` : num;
-  const e = await fetch(`${base}/message/sendMedia/${encodeURIComponent(inst)}`, {
-    method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ number: numero, mediatype: 'document', mimetype: 'application/pdf', fileName: `Factura_${facturaId}.pdf`,
-      caption: `🧾 Factura${nombre ? ` de ${nombre}` : ''} · J&MARJUS`, media: btoa(bin) }),
-  });
-  if (!e.ok) throw new Error(`WhatsApp (Evolution) respondió ${e.status}`);
+  // 📱 Se pueden poner varios números separados por coma (o espacio): el PDF se manda a cada uno
+  const numeros = [...new Set(String(telefono || '').split(/[,;/\s]+/).map((t) => t.replace(/\D/g, '')).filter((n) => n.length >= 10)
+    .map((n) => (n.length === 10 ? `52${n}` : n)))];
+  if (!numeros.length) throw new Error('Número de WhatsApp no válido');
+  const fallos = [];
+  for (const numero of numeros) {
+    const e = await fetch(`${base}/message/sendMedia/${encodeURIComponent(inst)}`, {
+      method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ number: numero, mediatype: 'document', mimetype: 'application/pdf', fileName: `Factura_${facturaId}.pdf`,
+        caption: `🧾 Factura${nombre ? ` de ${nombre}` : ''} · J&MARJUS`, media: btoa(bin) }),
+    }).catch(() => null);
+    if (!e?.ok) fallos.push(`${numero.slice(-10)} (${e ? e.status : 'sin conexión'})`);
+  }
+  if (fallos.length === numeros.length) throw new Error(`WhatsApp (Evolution) no lo mandó: ${fallos.join(', ')}`);
+  if (fallos.length) throw new Error(`se mandó a ${numeros.length - fallos.length} de ${numeros.length}; falló ${fallos.join(', ')}`);
 }
 
 // Errores del kiosko en texto entendible (a veces regresa una página HTML de nginx)

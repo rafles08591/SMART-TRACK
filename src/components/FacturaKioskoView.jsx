@@ -316,7 +316,7 @@ function FormCliente({ inicial, onGuardado, onCancelar, existentes }) {
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 10 }}>
         {campo("email", "Correo(s) * (separa con coma)", { flex: "2 1 260px" })}
         {campo("phone", "Teléfono", { flex: "1 1 140px", props: { inputMode: "tel" } })}
-        {campo("whatsapp", "WhatsApp para mandar el PDF", { flex: "1 1 160px", props: { inputMode: "tel", placeholder: "10 dígitos" } })}
+        {campo("whatsapp", "WhatsApp para mandar el PDF (varios: separa con coma)", { flex: "1 1 160px", props: { inputMode: "tel", placeholder: "3221234567, 3229876543" } })}
       </div>
       <div style={{ fontSize: 12, color: "#9AA7BD", margin: "14px 0 6px", fontWeight: 700 }}>Dirección fiscal</div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
