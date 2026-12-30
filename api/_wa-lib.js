@@ -281,19 +281,12 @@ export const PLANTILLAS_DEFAULT = {
     '{retro_unidades}',
   ].join('\n'),
   grupo_dia: [
-    '📦 *AVANCE DEL DÍA · EQUIPO* · corte {hora}',
+    '📦 *AVANCE DEL DÍA* · corte {hora}',
+    '📦 Volumen *{vol_vendido}* de {vol_objetivo} ({vol_pct})',
+    '💵 OTC {otc_vendido} de {otc_objetivo} · 🛒 {visitas_hoy} visitas',
+    '🏆 Va arriba: {lider}',
     '',
-    '📦 Volumen: *{vol_vendido}* de {vol_objetivo}',
-    '{marcas_equipo}',
-    '💵 OTC: {otc_vendido} de {otc_objetivo}',
-    '🧃 Sin Vuala: {sv_piezas} piezas · {sv_cubiertas} de {total_rutas} rutas cubiertas',
-    '🛒 Visitas efectivas: {visitas_hoy}',
-    '',
-    '🏆 *Más volumen hoy:*',
-    '{top_volumen}',
-    '',
-    '🔻 *Retro, lo que les falta hoy:*',
-    '{retro_dia}',
+    '📊 _Detalle por ruta y lo que les falta: en la imagen_ 👆',
   ].join('\n'),
   riesgo: [
     '🚨 *RUTAS EN RIESGO* · corte {fecha}',
@@ -317,30 +310,16 @@ export const PLANTILLAS_DEFAULT = {
     '✅ Ya cubrieron su meta del día: {rutas_ok}',
   ].join('\n'),
   dia: [
-    '📦 *Avance del día* · corte {hora}',
-    '{nombre}, llevas *{dia_vendido}* de {dia_objetivo} (*{pct_dia}*)',
-    '',
-    '🎯 Efectividad: {efectividad} · {visitas} visitas efectivas',
-    '🏁 Lugar {lugar_dia} de {total_rutas} en el día {medalla_dia}',
+    '📦 *{nombre}* · corte {hora}',
+    'Llevas *{dia_vendido}* de {dia_objetivo} (*{pct_dia}*) · lugar {lugar_dia} de {total_rutas} {medalla_dia}',
     '{sin_vuala}',
-    '',
-    '{retro_sin_vuala}',
-    '',
-    '{frase_dia}',
   ].join('\n'),
   equipo_dia: [
     '📦 *Avance del día · Equipo* · corte {hora}',
+    'Equipo *{pct_dia_equipo}* ({dia_vendido_equipo} de {dia_objetivo_equipo}) · {rutas_meta_dia} de {total_rutas} rutas con meta cumplida',
+    '⚠️ Atención: {abajo_dia_corto}',
     '',
-    'Equipo: *{pct_dia_equipo}* ({dia_vendido_equipo} de {dia_objetivo_equipo})',
-    'Rutas con meta del día cumplida: {rutas_meta_dia} de {total_rutas}',
-    '',
-    '🏆 Arriba hoy:',
-    '{top_dia}',
-    '',
-    '⚠️ Atención:',
-    '{abajo_dia}',
-    '',
-    '🧃 OTC Sin Vuala pendiente: {sin_vuala_pendientes}',
+    '📊 _Detalle por ruta: en la imagen_ 👆',
   ].join('\n'),
 };
 
@@ -630,6 +609,7 @@ export function varsEquipoDia(eq) {
     total_rutas: String(conPct.length),
     top_dia: conPct.slice(0, 3).map((r, i) => `${medalla(i + 1)} ${nom(r)} – ${pct(r.m.pctDia)}`).join('\n'),
     abajo_dia: conPct.slice(-3).reverse().map((r) => `🔻 ${nom(r)} – ${pct(r.m.pctDia)}`).join('\n'),
+    abajo_dia_corto: conPct.length ? conPct.slice(-3).reverse().map((r) => `${r.ruta} ${pct(r.m.pctDia)}`).join(' · ') : null,
     ranking_dia: conPct.map((r, i) => `${i + 1}. ${nom(r)} – ${pct(r.m.pctDia)}`).join('\n'),
     sin_vuala_pendientes: (() => {
       const conSv = eq.rutasDia.map((r) => ({ r, sv: sinVualaDe(r.fila) })).filter((x) => x.sv);
@@ -846,6 +826,8 @@ export function varsGrupoDia(g) {
     visitas_hoy: String(g.visitas || 0),
     top_volumen: g.rutas.slice(0, 3).map((r, i) => `${medalla(i + 1)} ${nom(r)} – ${miles(r.vol.v)} paq`).join('\n'),
     retro_dia: bajos.map((r) => `• *${nom(r)}*: ${r.faltas.length ? 'le faltan ' + r.faltas.slice(0, 4).join(', ') : 'ya cumplió todo hoy 💪'}.`).join('\n'),
+    vol_pct: g.vol.o ? `${Math.round((g.vol.v / g.vol.o) * 100)}%` : null,
+    lider: g.rutas[0] && g.rutas[0].vol.v > 0 ? `${nom(g.rutas[0])} con ${miles(g.rutas[0].vol.v)} paq` : null,
   };
 }
 

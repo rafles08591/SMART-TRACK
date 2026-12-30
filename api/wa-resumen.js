@@ -539,6 +539,16 @@ function textoVualaRuta(v) {
   const arts = Object.entries(v.articulos).sort((a, b) => b[1] - a[1]).map(([a, pz]) => `${a} ${pz}`).join(' · ');
   return `🥤 *Vuala hoy:* ✅ ${v.piezas} pz · $${v.pesos.toLocaleString('es-MX')}\n${arts}`;
 }
+// 🥤 Una sola línea (el detalle por ruta ya va en la imagen)
+function lineaVualaEquipo(vu, todos) {
+  const rutas = [...new Set((todos || []).filter((c) => c.tipo === 'vendedor' && c.activo !== false).map((c) => claveRuta(c.ruta)))];
+  if (!rutas.length) return '';
+  const faltan = rutas.filter((r) => !vu[r]?.piezas).sort();
+  return `🥤 Vuala: ${rutas.length - faltan.length}/${rutas.length} rutas${faltan.length && faltan.length <= 4 ? ` · faltan ${faltan.join(', ')}` : ''}`;
+}
+function lineaVualaRuta(v) {
+  return v?.piezas ? `🥤 Vuala hoy: ✅ ${v.piezas} pz · $${v.pesos.toLocaleString('es-MX')}` : '🥤 Vuala hoy: ❌ todavía no vendes';
+}
 function textoVualaEquipo(vu, todos) {
   const rutas = (todos || []).filter((c) => c.tipo === 'vendedor' && c.activo !== false)
     .map((c) => ({ ruta: claveRuta(c.ruta), nombre: primerNombre(c.nombre, claveRuta(c.ruta)) }))
@@ -577,11 +587,10 @@ async function modoDia(req) {
       if (!g.rutas.length) continue;
       mensajes.push({
         ruta: 'GRUPO', tipo: 'grupo', numero: destino(c),
+        // Texto corto: los números por ruta y lo que les falta ya van en la imagen
         caption: junta(
-          llenarPlantilla(plantilla(cfg, 'grupo_dia'), varsGrupoDia(g)),
-          tablaReto,
-          textoVualaEquipo(vuala, todos),
-          await textoOTCDesglose(fecha, todos)
+          llenarPlantilla(plantilla(cfg, 'grupo_dia'), varsGrupoDia(g)).replace(/\n\n📊/, `\n${lineaVualaEquipo(vuala, todos)}\n\n📊`),
+          tablaReto
         ),
         tarjeta_url: await urlTarjeta(req, 'GRUPO', fecha, g.actualizado, 'dia'),
       });
@@ -593,7 +602,7 @@ async function modoDia(req) {
       if (!eq.rutasDia.length) continue;
       mensajes.push({
         ruta: 'EQUIPO', tipo: 'equipo', numero: destino(c),
-        caption: junta(llenarPlantilla(plantilla(cfg, 'equipo_dia'), { ...varsEquipoDia(eq), nombre: primerNombre(c.nombre, '') }), tablaReto, textoVualaEquipo(vuala, todos)),
+        caption: junta(llenarPlantilla(plantilla(cfg, 'equipo_dia'), { ...varsEquipoDia(eq), nombre: primerNombre(c.nombre, '') }).replace(/\n\n📊/, `\n${lineaVualaEquipo(vuala, todos)}\n\n📊`), tablaReto),
         tarjeta_url: await urlTarjeta(req, 'EQUIPO', fecha, eq.actualizado, 'dia'),
       });
       mensajes.push(...msjReto(c, 'equipo'));
@@ -606,10 +615,8 @@ async function modoDia(req) {
     mensajes.push({
       ruta: c.ruta, tipo: 'vendedor', numero: destino(c),
       caption: junta(
-        llenarPlantilla(plantilla(cfg, 'dia'), varsDia(fila, m, filas, c)),
-        textoRetoVendedor(av, c.ruta),
-        textoVualaRuta(vuala[claveRuta(c.ruta)]),
-        await textoOTCDesglose(fecha, todos, c.ruta)
+        [llenarPlantilla(plantilla(cfg, 'dia'), varsDia(fila, m, filas, c)), lineaVualaRuta(vuala[claveRuta(c.ruta)])].join('\n'),
+        textoRetoVendedor(av, c.ruta)
       ),
       tarjeta_url: await urlTarjeta(req, fila.ruta, fecha, fila.actualizado_en, 'dia'),
     });
@@ -1312,20 +1319,10 @@ function textoRetroFijo(d) {
     });
     L.push('_Rendimiento general = todos los indicadores con su valor. Se salvan las 3 mejores y quien pase de 60%._');
   }
-  L.push('', '━━━━━━━━━━━━━━━');
-  for (const r of d.rutas) {
-    L.push('', `${sem(r.venta_dia, r.obj)} *${ruta(r)} ${r.nombre}* · *${vm(r.venta_dia, r.obj)} paq* (${r.pct_dia ?? '—'}%)`);
-    const marcas = [mk('ICE', r.ice), mk('BLOSS', r.blossom), mk('SUMM', r.summer), mk('FARO', r.faronet)].filter(Boolean);
-    if (marcas.length) L.push(`   ${marcas.join(' · ')}`);
-    const sv = r.sinVuala ? `S/Vuala ${r.sinVuala.piezas}/${r.sinVuala.minimo} ${r.sinVuala.piezas >= r.sinVuala.minimo ? '✅' : '❌'}` : null;
-    L.push(`   OTC ${dinero(r.otc)}${r.otc_meta ? `/${dinero(r.otc_meta)}` : ''}${sv ? ` · ${sv}` : ''} · Vuala ${r.vuala ? `${r.vuala} pz ✅` : '❌'}`);
-    // 1 Swich y 1 Vualá Vainilla por cada 10 clientes visitados
-    const pv = (nom, x) => (x && x.meta ? `${nom} ${x.avance}/${x.meta} ${x.avance >= x.meta ? '✅' : '❌'}` : null);
-    const porVis = [pv('Swich', r.swich), pv('Vainilla', r.vainilla)].filter(Boolean);
-    if (porVis.length) L.push(`   ${porVis.join(' · ')} _(${r.swich?.visitas ?? r.vainilla?.visitas} visitas)_`);
-  }
-  L.push('', '━━━━━━━━━━━━━━━', '🟢 meta del día cubierta · 🟡 80% o más · 🔴 abajo');
-  if (d.rutas.some((r) => r.swich?.meta || r.vainilla?.meta)) L.push('Swich / Vainilla: 1 por cada 10 clientes visitados');
+  // El detalle por ruta (paquetes, marcas, OTC, Vuala) ya va en la IMAGEN del avance: aquí solo lo importante
+  const atras = d.rutas.filter((r) => r.obj && r.venta_dia < r.obj * 0.8).sort((x, y) => (x.pct_dia ?? 0) - (y.pct_dia ?? 0));
+  if (atras.length) L.push('', `🔴 *Abajo del 80% hoy:* ${atras.map((r) => `${tag(r)} ${r.pct_dia ?? 0}%`).join(' · ')}`);
+  L.push('', '📊 _El detalle por ruta va en la imagen del avance_');
   L.push('¡Vamos equipo, a cerrar fuerte! 💪');
   return L.join('\n');
 }
