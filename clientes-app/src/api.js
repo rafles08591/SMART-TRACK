@@ -1,5 +1,5 @@
-// Todo pasa por /api/otc de SMART-TRACK (Vercel). La sesión es el "c" firmado que regresa app_verificar.
-const API = import.meta.env.VITE_API || 'https://smart-track-orpin.vercel.app/api/otc';
+// Todo pasa por /api/otc de SMART-TRACK (servidor en Easypanel; Vercel agregaba ~10 s por llamada). La sesión es el "c" firmado que regresa app_verificar.
+const API = import.meta.env.VITE_API || 'https://n8n-smart-track-api.u4ld49.easypanel.host/api/otc';
 
 async function leer(r) {
   const j = await r.json().catch(() => ({}));
