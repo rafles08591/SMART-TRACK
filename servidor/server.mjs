@@ -27,6 +27,33 @@ async function cargar(nombre) {
   return h;
 }
 
+// 🌐 La app llama directo a este servidor (sin pasar por Vercel, que agregaba ~10 s por llamada), así que se permite CORS.
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Expose-Headers', 'Date, Content-Disposition');
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', req.get('access-control-request-headers') || '*');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    return res.status(204).end();
+  }
+  next();
+});
+
+// 🔎 Diagnóstico: ¿este servidor alcanza al ERP? (no usa ni muestra contraseñas)
+app.get('/diag-erp', async (req, res) => {
+  const ERP = (process.env.ERP_API || 'https://jmdresources.blogdns.com/backend_api/api').replace(/\/+$/, '');
+  const t0 = Date.now();
+  let ip = null;
+  try { ip = (await (await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(8000) })).json()).ip; } catch {}
+  try {
+    const r = await fetch(`${ERP}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}', signal: AbortSignal.timeout(20000) });
+    res.json({ ok: true, alcanza: true, status: r.status, ms: Date.now() - t0, ip_servidor: ip, tiene_usuario: !!process.env.ERP_USUARIO, tiene_contrasena: !!process.env.ERP_CONTRASENA });
+  } catch (e) {
+    res.json({ ok: false, alcanza: false, ms: Date.now() - t0, ip_servidor: ip, error: e.message, causa: e.cause ? `${e.cause.code || ''} ${e.cause.message || ''}`.trim() : null });
+  }
+});
+
 app.get('/salud', (req, res) => res.json({ ok: true, hora: new Date().toISOString() }));
 
 app.all('/api/:fn', express.raw({ type: () => true, limit: '25mb' }), async (req, res) => {
