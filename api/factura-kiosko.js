@@ -156,14 +156,21 @@ async function enviarPdfWhatsApp(facturaId, telefono, nombre) {
   if (!r.ok) throw new Error(`No se pudo descargar el PDF (${r.status})`);
   const buf = new Uint8Array(await r.arrayBuffer());
   let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-  const num = String(telefono).replace(/\D/g, '');
-  const numero = num.length === 10 ? `52${num}` : num;
-  const e = await fetch(`${base}/message/sendMedia/${encodeURIComponent(inst)}`, {
-    method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ number: numero, mediatype: 'document', mimetype: 'application/pdf', fileName: `Factura_${facturaId}.pdf`,
-      caption: `🧾 Factura${nombre ? ` de ${nombre}` : ''} · J&MARJUS`, media: btoa(bin) }),
-  });
-  if (!e.ok) throw new Error(`WhatsApp (Evolution) respondió ${e.status}`);
+  // 📱 Se pueden poner varios números separados por coma (o espacio): el PDF se manda a cada uno
+  const numeros = [...new Set(String(telefono || '').split(/[,;/\s]+/).map((t) => t.replace(/\D/g, '')).filter((n) => n.length >= 10)
+    .map((n) => (n.length === 10 ? `52${n}` : n)))];
+  if (!numeros.length) throw new Error('Número de WhatsApp no válido');
+  const fallos = [];
+  for (const numero of numeros) {
+    const e = await fetch(`${base}/message/sendMedia/${encodeURIComponent(inst)}`, {
+      method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ number: numero, mediatype: 'document', mimetype: 'application/pdf', fileName: `Factura_${facturaId}.pdf`,
+        caption: `🧾 Factura${nombre ? ` de ${nombre}` : ''} · J&MARJUS`, media: btoa(bin) }),
+    }).catch(() => null);
+    if (!e?.ok) fallos.push(`${numero.slice(-10)} (${e ? e.status : 'sin conexión'})`);
+  }
+  if (fallos.length === numeros.length) throw new Error(`WhatsApp (Evolution) no lo mandó: ${fallos.join(', ')}`);
+  if (fallos.length) throw new Error(`se mandó a ${numeros.length - fallos.length} de ${numeros.length}; falló ${fallos.join(', ')}`);
 }
 
 // Errores del kiosko en texto entendible (a veces regresa una página HTML de nginx)
@@ -271,7 +278,15 @@ async function ticketsPendientes() {
   }
   // 🎟️ Tickets de CONTADO y crédito que arma el robot cada noche (movimientos del depósito + visitas)
   try {
-    const cods = [...porCod.values()].map((c) => `"${c.codigo_cliente}"`).join(',');
+    // El número de cliente puede venir con o sin ceros a la izquierda (10174362 vs 0010174362): se buscan las dos formas
+    const variantes = new Set();
+    for (const c of porCod.values()) {
+      const cod = String(c.codigo_cliente || '').trim();
+      const n = normCod(cod);
+      variantes.add(cod); variantes.add(n);
+      if (/^\d+$/.test(n)) for (let largo = n.length + 1; largo <= 10; largo++) variantes.add(n.padStart(largo, '0'));
+    }
+    const cods = [...variantes].filter(Boolean).map((x) => `"${x}"`).join(',');
     const tr = await sb(`tickets_ruta?codigo_cliente=in.(${cods})&fecha=gte.${desde}&fecha=lt.${hoy}&select=codigo_cliente,ticket,fecha,documento,tipo,paquetes`);
     for (const r of tr) {
       const c = porCod.get(normCod(r.codigo_cliente));
