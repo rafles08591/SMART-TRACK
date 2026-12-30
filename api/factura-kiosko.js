@@ -271,7 +271,15 @@ async function ticketsPendientes() {
   }
   // 🎟️ Tickets de CONTADO y crédito que arma el robot cada noche (movimientos del depósito + visitas)
   try {
-    const cods = [...porCod.values()].map((c) => `"${c.codigo_cliente}"`).join(',');
+    // El número de cliente puede venir con o sin ceros a la izquierda (10174362 vs 0010174362): se buscan las dos formas
+    const variantes = new Set();
+    for (const c of porCod.values()) {
+      const cod = String(c.codigo_cliente || '').trim();
+      const n = normCod(cod);
+      variantes.add(cod); variantes.add(n);
+      if (/^\d+$/.test(n)) for (let largo = n.length + 1; largo <= 10; largo++) variantes.add(n.padStart(largo, '0'));
+    }
+    const cods = [...variantes].filter(Boolean).map((x) => `"${x}"`).join(',');
     const tr = await sb(`tickets_ruta?codigo_cliente=in.(${cods})&fecha=gte.${desde}&fecha=lt.${hoy}&select=codigo_cliente,ticket,fecha,documento,tipo,paquetes`);
     for (const r of tr) {
       const c = porCod.get(normCod(r.codigo_cliente));
