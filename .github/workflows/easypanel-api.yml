@@ -1,0 +1,17 @@
+# 🚀 Publica el servidor /api en Easypanel cuando cambia algo del servidor en main
+name: Desplegar /api en Easypanel
+on:
+  push:
+    branches: [main]
+    paths: ["api/**", "servidor/**", "Dockerfile", "package.json", "package-lock.json"]
+  workflow_dispatch:
+jobs:
+  desplegar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Avisar a Easypanel
+        env:
+          URL: ${{ secrets.EASYPANEL_DEPLOY_URL }}
+        run: |
+          if [ -z "$URL" ]; then echo "Falta el secreto EASYPANEL_DEPLOY_URL"; exit 1; fi
+          curl -fsS -X POST "$URL" -o /dev/null -w "Easypanel respondió %{http_code}\n"
