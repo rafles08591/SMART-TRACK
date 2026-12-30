@@ -1,5 +1,5 @@
 {
-  "crons": [
-    { "path": "/api/factura-kiosko?accion=automatica", "schedule": "15 15 * * *" }
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://n8n-smart-track-api.u4ld49.easypanel.host/api/:path*" }
   ]
 }
