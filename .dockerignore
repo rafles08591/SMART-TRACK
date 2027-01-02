@@ -5,3 +5,4 @@ android-app
 .git
 public
 src
+!src/carteraVencidaParser.js
