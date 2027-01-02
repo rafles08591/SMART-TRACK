@@ -180,10 +180,15 @@ export function aFecha(valor) {
 // Solo clientes/documentos cuya fecha (de la venta/factura, no del
 // vencimiento) sea del mismo año en curso — descarta cartera vieja
 // (ej. saldos de 2018/2019/2023 que ya no son cartera activa real).
+// "De este año" = del año actual O de los últimos 120 días. Así, en enero no se pierden los créditos
+// de noviembre/diciembre que siguen vivos (antes, el 1 de enero la cartera quedaba en ceros).
+export const DIAS_CARTERA_RECIENTE = 120;
 export function esDeEsteAno(r, hoy = new Date()) {
   const f = aFecha(r.fecha);
   const h = aFecha(hoy) || new Date();
-  return !!f && f.getFullYear() === h.getFullYear();
+  if (!f) return false;
+  if (f.getFullYear() === h.getFullYear()) return true;
+  return h - f <= DIAS_CARTERA_RECIENTE * 86400000;
 }
 
 // Plazo original del crédito, en días (de la fecha del documento a su
