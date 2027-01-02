@@ -3,7 +3,7 @@ name: Desplegar /api en Easypanel
 on:
   push:
     branches: [main]
-    paths: ["api/**", "servidor/**", "Dockerfile", "package.json", "package-lock.json"]
+    paths: ["api/**", "servidor/**", "Dockerfile", "src/carteraVencidaParser.js", "package.json", "package-lock.json"]
   workflow_dispatch:
 jobs:
   desplegar:
